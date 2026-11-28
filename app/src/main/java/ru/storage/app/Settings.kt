@@ -170,6 +170,7 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
         "Просмотр накладных" -> ViewerSettings { section = null }
         "Рабочее время" -> WorkSettingsScreen { section = null }
         "Доступ по месту и времени" -> AccessSettingsScreen { section = null }
+        "Настройки COGLAS" -> CoglasScreen(prefs, "settings") { section = null }
         else -> SettingsHome(onBack) { section = it }
     }
 }
@@ -194,7 +195,8 @@ private fun SettingsHome(onBack: () -> Unit, onOpen: (String) -> Unit) {
         "Вибрация" to "Тап и прокрутка: сила и длительность",
         "Просмотр накладных" to "Листать сверху вниз или слева направо",
         "Рабочее время" to "Учёт по геолокации, зона подхода, полные и короткие дни",
-        "Доступ по месту и времени" to "Рабочая точка, радиус (5 км) и часы, вне которых у сотрудников приложение закрыто"
+        "Доступ по месту и времени" to "Рабочая точка, радиус (5 км) и часы, вне которых у сотрудников приложение закрыто",
+        "Настройки COGLAS" to "Язык сайта, справка Info, перевод и вид сайта COGLAS"
     ).filter {
         Session.isAdmin || it.first !in setOf("Google Диск", "Распознавание документов", "Подключения", "Доступ по месту и времени", "Порядок данных", "Контроль каталога")
     }

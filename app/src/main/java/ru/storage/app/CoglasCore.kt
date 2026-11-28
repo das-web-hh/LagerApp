@@ -115,6 +115,22 @@ class CgBridge {
     }
 
     /** Короткое сообщение от страницы (например, «товар не найден»). */
+    /** Сканы текущей партии для окна «Оприходование»: [{code, article, name, count}]. */
+    @JavascriptInterface
+    fun scanCounts(): String {
+        val arr = JSONArray()
+        try {
+            ScanSession.items.toList().forEach {
+                arr.put(JSONObject().put("code", it.code).put("article", it.article).put("name", it.name).put("count", it.count))
+            }
+        } catch (e: Exception) { }
+        return arr.toString()
+    }
+
+    /** Автоприём (ИИ) идёт: окно «Оприходование» заполняет он, скрипт окна не вмешивается. */
+    @JavascriptInterface
+    fun autoRunning(): Boolean = try { CoglasAuto.running } catch (e: Exception) { false }
+
     /** Товар найден по коду и отмечен галочкой: вибрация и большая галочка на экране. */
     @JavascriptInterface
     fun found() {
@@ -725,7 +741,10 @@ object CoglasWeb {
 
         val dict = CoglasTr.dictJson(app).replace("\\", "\\\\").replace("'", "\\'")
         zoomSaved = CoglasTr.zoom(app, desktop)
-        script = asset(app, "hook.js") + "\n" + asset(app, "bar.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
+        // bar.js (увеличенная шапка, полоса окон, кнопка сканера в шапке) не подключается: шапка сайта не переделывается.
+        // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
+        // Кнопка «Скан» — запасная кнопка приложения (siteBar = false).
+        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),

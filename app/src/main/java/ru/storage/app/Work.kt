@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 
 /*
  * Вкладка «Работа»: разделы склада, внутри каждого — кнопки действий.
- * Прежнее содержимое «Работы» (Ручной, Автоприём, Coglas…) теперь в «Прочее».
+ * Прежнее содержимое «Работы» (Ручной, Автоприём…) теперь в «Прочее».
  *
  * live — какое готовое окно приложения открывает кнопка; null — окна пока нет: откроется заглушка «Окно в разработке»,
  * чтобы позже подключить действие, заменив null на ключ из workLive().
@@ -196,7 +196,7 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                     Text("Поиск товара / ячейки", style = MaterialTheme.typography.titleMedium)
                 }
                 Spacer(Modifier.height(16.dp))
-                TileGrid(WORK_SECTIONS.map { s -> TileSpec(s.title, s.icon) { section = s.title } })
+                TileGrid(listOf(TileSpec("COGLAS", Icons.Default.Place) { live = "coglas" }) + WORK_SECTIONS.map { s -> TileSpec(s.title, s.icon) { section = s.title } })
             }
         }
     }

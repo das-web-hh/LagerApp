@@ -72,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
@@ -212,11 +213,18 @@ object CoglasState {
     }
 }
 
+/**
+ * mode: "site" — открытие кнопкой COGLAS на вкладке «Работа»: сразу сайт, без нижних кнопок;
+ * "app" — окно App (вкладка «Прочее»); "settings" — настройки COGLAS (приложение → Настройки).
+ */
 @Composable
-fun CoglasScreen(prefs: Prefs, onBack: () -> Unit) {
+fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     val st = CoglasState
     val ctx = LocalContext.current
     val isAdmin = Session.isAdmin
+    val forcedTab = when (mode) { "app" -> 0; "settings" -> 2; else -> 1 }
+    remember(mode) { st.tab = forcedTab; 0 }
+    SideEffect { if (st.tab != forcedTab) st.tab = forcedTab }
     // ландшафт: больше места под работу — нижние кнопки уходят, шапка приложения сжимается до «Назад» и «Скан»,
     // шапка сайта прокручивается вместе со страницей
     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
@@ -256,7 +264,7 @@ fun CoglasScreen(prefs: Prefs, onBack: () -> Unit) {
             st.tab == 0 && st.appPage.isNotEmpty() -> st.appPage = ""
             // на сайте системная «Назад» нажимает кнопку «Назад» самой страницы; нет её — шаг назад по истории, потом выход
             st.tab == 1 -> CoglasWeb.siteBack { clicked -> if (!clicked && !CoglasWeb.goBack()) onBack() }
-            st.tab == 2 -> st.tab = 0
+            st.tab == 2 -> onBack()
             else -> onBack()
         }
     }
@@ -299,8 +307,7 @@ fun CoglasScreen(prefs: Prefs, onBack: () -> Unit) {
     }
 
     // «App» и «Настройки» видит только админ; у рабочего одно окно — «Сайт» (плюс кнопки «Язык» и «Info» на нижней панели)
-    val tab = if (!isAdmin && st.tab != 1) 1 else st.tab
-    LaunchedEffect(isAdmin, st.tab) { if (!isAdmin && st.tab != 1) st.tab = 1 }
+    val tab = forcedTab
     // экран не гаснет, пока сайт грузится и переводится (иначе при переводе телефон «засыпает»)
     KeepScreenOn(resetKey = CoglasWeb.progress / 20 + CoglasWeb.trBusy + CoglasScan.done)
     // после возврата в приложение будим WebView, чтобы сайт не оставался пустым
@@ -340,41 +347,7 @@ fun CoglasScreen(prefs: Prefs, onBack: () -> Unit) {
             }
         }
     }
-    val navBar: @Composable (Modifier) -> Unit = { m ->
-        NavigationBar(modifier = m) {
-            if (isAdmin) {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = {
-                        // повторное нажатие на «App» возвращает в главное меню App
-                        if (st.tab == 0) { st.closeOrder(); st.appPage = "" }
-                        st.tab = 0
-                    },
-                    icon = { Icon(Icons.Default.Menu, contentDescription = "App") }, label = { Text("App") }
-                )
-            }
-            NavigationBarItem(
-                selected = tab == 1, onClick = { st.tab = 1 },
-                icon = { Icon(Icons.Default.Home, contentDescription = "Сайт") }, label = { Text("Сайт") }
-            )
-            if (isAdmin) {
-                NavigationBarItem(
-                    selected = tab == 2, onClick = { st.tab = 2 },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = "Настройки") }, label = { Text("Настройки") }
-                )
-            } else {
-                // у рабочего вместо «App» и «Настройки»: выбор языка и справка
-                NavigationBarItem(
-                    selected = false, onClick = { langDlg = true },
-                    icon = { Text(if (CoglasWeb.trOn) "RU" else "DE", fontWeight = FontWeight.Bold) }, label = { Text("Язык") }
-                )
-                NavigationBarItem(
-                    selected = false, onClick = { helpOpen = true },
-                    icon = { Icon(Icons.Default.Info, contentDescription = "Info") }, label = { Text("Info") }
-                )
-            }
-        }
-    }
+    val navBar: @Composable (Modifier) -> Unit = { }
     if (langDlg) {
         AlertDialog(
             onDismissRequest = { langDlg = false },
@@ -416,7 +389,8 @@ fun CoglasScreen(prefs: Prefs, onBack: () -> Unit) {
         return
     }
     // где можно прятать нижние кнопки: на сайте (в любом положении) и в ландшафте на любой вкладке
-    val navHideable = tab == 1 || landscape
+    // нижних кнопок («App», «Сайт», «Настройки») в окне больше нет: App — во вкладке «Прочее», настройки — в Настройки приложения
+    val navHideable = false
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // на вкладке «Сайт» своей шапки у приложения нет: наверху шапка самого сайта (домик, окна, гамбургер, скан)
         if (tab != 1) CgTopBar(
@@ -564,7 +538,15 @@ fun CoglasScreen(prefs: Prefs, onBack: () -> Unit) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when (tab) {
                         0 -> AppTab(onCamera = { scanFor = "info" }, goSite = { st.tab = 1 })
-                        else -> SettingsTab { st.tab = 1 }
+                        else -> Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { langDlg = true }, modifier = Modifier.weight(1f)) {
+                                    Text("Язык сайта: " + if (CoglasWeb.trOn) "RU" else "DE")
+                                }
+                                OutlinedButton(onClick = { helpOpen = true }, modifier = Modifier.weight(1f)) { Text("Справка Info") }
+                            }
+                            if (isAdmin) Box(Modifier.weight(1f)) { SettingsTab { } }
+                        }
                     }
                 }
             }

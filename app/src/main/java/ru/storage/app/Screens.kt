@@ -125,11 +125,11 @@ fun OtherScreen(prefs: Prefs, receiver: String = "") {
                     TileSpec("По наименованию", Icons.Default.Search, nameCount) { oldMode = "По наименованию" },
                     TileSpec("Автоприём", Icons.Default.Refresh, autoCount) { oldMode = "Автоприём" },
                     TileSpec("Приём B-Ware", Icons.Default.Add) { oldMode = "Приём B-Ware" },
+                    *(if (Session.isAdmin) arrayOf(TileSpec("COGLAS App", Icons.Default.Menu) { oldMode = "CoglasApp" }) else emptyArray<TileSpec>()),
                     TileSpec("Инвентаризация", Icons.Default.Done) { oldMode = "Инвентаризация" },
                     TileSpec("Инвентарь B-Ware", Icons.Default.Warning) { oldMode = "Инвентарь B-Ware" },
                     TileSpec("Отправка", Icons.AutoMirrored.Filled.Send) { oldMode = "Отправка" },
                     TileSpec("Выгрузка", Icons.Default.ShoppingCart) { oldMode = "Выгрузка" },
-                    TileSpec("Coglas", Icons.Default.Place) { oldMode = "Coglas" },
                     TileSpec("Партии", Icons.Default.Add) { section = "Партии" },
                     TileSpec("Сборка", Icons.Default.ShoppingCart) { section = "Сборка" },
                     TileSpec("Списки с iPhone", Icons.Default.Share) { section = "Списки с iPhone" },
@@ -332,6 +332,10 @@ fun ReceiveScreen(prefs: Prefs, receiver: String) {
     }
     if (current == "Coglas") {
         CoglasScreen(prefs) { mode = null }
+        return
+    }
+    if (current == "CoglasApp") {
+        CoglasScreen(prefs, "app") { mode = null }
         return
     }
     if (current == "Автоприём" && showFiles) {
