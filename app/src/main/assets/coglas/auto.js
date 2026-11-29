@@ -7,7 +7,9 @@
  * Кнопку «Провести» (Buchen) скрипт НИКОГДА не нажимает.
  */
 (function(){
-  if (window.__cgOpenDocTick) return;
+  // версия скрипта: если на странице остался старый скрипт, он заменяется новым
+  if (window.__cgAutoVer === 2) return;
+  window.__cgAutoVer = 2;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -912,7 +914,11 @@
           if (k !== 'note') {
             res = (now - S.at > 15000) ? { status: 'error', msg: 'На сайте не открыта страница накладной. Ничего не нажато.' } : { status: 'wait', msg: '' };
           } else if (!selectedCount()) {
-            res = { status: 'error', msg: 'На сайте ни одна позиция не отмечена. Отметьте позицию галочкой (в приложении или на сайте) и нажмите «Далее».' };
+            // ничего не отмечено: как человек — «Выбрать все на текущей странице» (в накладной обычно 1-2 позиции)
+            var sab = findBtn(/alle auswählen auf aktueller seite|выбрать все на текущей/);
+            if (!S.allClicked && sab) { S.allClicked = now; click(sab); res = { status: 'acted', msg: 'Отмечаю позиции…' }; }
+            else if (S.allClicked && now - S.allClicked < 3000) res = { status: 'wait', msg: '' };
+            else res = { status: 'error', msg: 'На сайте не удалось отметить позиции. Отметьте галочкой позицию на сайте и нажмите «Далее».' };
           } else {
             var mbn = findMainBtn(RX_MANUAL_POS);
             if (!mbn) res = (bump(st, 'nomanual') > 10) ? { status: 'error', msg: 'Не нашёл кнопку «Ручное оприходование (поз.)».' } : { status: 'wait', msg: '' };
