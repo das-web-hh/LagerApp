@@ -571,8 +571,21 @@
 
     async function run(code){
       window.__wmsAllowFocus = false;
-      var inp = gtinInput();
-      if (!inp) {
+      // «@A:артикул» — у товара нет штрихкода: ищем его по артикулу в общей строке поиска окна
+      var bySearch = false;
+      if (typeof code === 'string' && code.indexOf('@A:') === 0) { bySearch = true; code = code.slice(3); }
+      // прошлый поиск другого вида мешает новому (фильтр GTIN и строка поиска действуют вместе): очищаем «чужое» поле
+      try {
+        var other = bySearch ? gtinInput() : searchInput();
+        if (other && other.value) {
+          var ocb = clearBtn(other);
+          if (ocb) { try { ocb.click(); } catch (x) { tap(ocb); } await sleep(250); }
+          if (other.value) { setVal(other, ''); pressEnter(other); }
+          await sleep(400);
+        }
+      } catch (x) {}
+      var inp = bySearch ? searchInput() : gtinInput();
+      if (!inp && !bySearch) {
         var opened = await openFilter();
         if (opened) inp = await waitFor(gtinInput, 3000, 100);
       }
@@ -594,7 +607,7 @@
         if (inp.value) { setVal(inp, ''); pressEnter(inp); }
         await waitFor(function(){ var t = total(); return t !== null && t !== before; }, 2500, 100);
         await sleep(300);
-        inp = gtinInput() || searchInput() || inp;
+        inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
       }
       var base = total();
       // одно нажатие на строку, потом набор кода

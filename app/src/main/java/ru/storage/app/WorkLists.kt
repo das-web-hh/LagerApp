@@ -174,6 +174,7 @@ object WorkLists {
     private fun artOf(p: JSONObject): JSONObject? = p.optJSONObject("Calculated")?.optJSONObject("Article") ?: p.optJSONObject("Article")
 
     fun gtinOf(p: JSONObject): String = artOf(p)?.optString("GTIN").orEmpty()
+    fun articleOf(p: JSONObject): String = artOf(p)?.optString("Number").orEmpty().trim()
 
     /** Имя поставщика записи списка (без слова «Lieferant»); пусто, если сайт его не прислал. */
     private fun supplierOf(f: List<Pair<String, String>>): String =
@@ -583,11 +584,13 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
         val pickedRows = d.items.filter { ss.picked.contains(WorkLists.posKey(it)) }
         val pickList = pickedRows.mapNotNull { p ->
             val g = WorkLists.gtinOf(p)
-            if (g.isEmpty()) null else g to WorkLists.qtyOf(p)
+            val a = WorkLists.articleOf(p)
+            // нет штрихкода: ищем товар на сайте по артикулу
+            if (g.isNotEmpty()) g to WorkLists.qtyOf(p) else if (a.isNotEmpty()) ("@A:" + a) to WorkLists.qtyOf(p) else null
         }
         if (OrderScan.enabled) ScanPanel(ss, pickList) { ss.picked.clear() }
         if (OrderScan.enabled && pickedRows.size > pickList.size) {
-            Text("У ${pickedRows.size - pickList.size} выбранных нет штрихкода: они будут пропущены.", fontSize = 12.sp, color = Color(0xFFB26A00))
+            Text("У ${pickedRows.size - pickList.size} выбранных нет ни штрихкода, ни артикула: они будут пропущены.", fontSize = 12.sp, color = Color(0xFFB26A00))
         }
         if (OrderScan.enabled && d.items.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

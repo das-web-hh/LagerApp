@@ -166,9 +166,10 @@ object OrderScan {
 
     private fun handle(s: Sess, code: String, r: JSONObject?, manual: Boolean) {
         s.busy = ""
+        val shown = code.removePrefix("@A:")
         when (r?.optString("v").orEmpty()) {
             "ok" -> addItem(s, code, r!!, manual)
-            "zero" -> { s.error = "Товар с кодом $code на сайте не найден."; s.extra.remove(code) }
+            "zero" -> { s.error = "Товар с кодом $shown на сайте не найден."; s.extra.remove(code) }
             "many" -> {
                 val a = r!!.optJSONArray("cands")
                 val list = ArrayList<Cand>()
@@ -178,10 +179,10 @@ object OrderScan {
                 }
                 s.candCode = code
                 s.cands = list
-                s.warn = "По коду $code найдено позиций: ${r.optInt("total", list.size)}. Ничего не отмечено, выберите нужную."
+                s.warn = "По коду $shown найдено позиций: ${r.optInt("total", list.size)}. Ничего не отмечено, выберите нужную."
             }
-            "timeout" -> { s.error = "Сайт не успел найти товар по коду $code. Ничего не отмечено."; s.extra.remove(code) }
-            "nocheck", "nopick" -> { s.error = "Не удалось поставить галочку у найденного товара (код $code). Проверьте на вкладке «Сайт»."; s.extra.remove(code) }
+            "timeout" -> { s.error = "Сайт не успел найти товар по коду $shown. Ничего не отмечено."; s.extra.remove(code) }
+            "nocheck", "nopick" -> { s.error = "Не удалось поставить галочку у найденного товара (код $shown). Проверьте на вкладке «Сайт»."; s.extra.remove(code) }
             "noinput" -> { s.error = "На сайте нет ни фильтра «Artikel GTIN», ни строки поиска. Откройте вкладку «Позиции» на сайте."; s.extra.remove(code) }
             "busy" -> { s.error = "Сайт занят другой операцией. Повторите скан."; s.extra.remove(code) }
             else -> {
@@ -195,7 +196,7 @@ object OrderScan {
     private fun addItem(s: Sess, code: String, r: JSONObject, manual: Boolean) {
         val extra = s.extra.remove(code) ?: 0
         val art = r.optString("article")
-        val item = Item(code, art, r.optString("name"), r.optString("gtin").ifEmpty { code }, 1 + extra, manual)
+        val item = Item(code, art, r.optString("name"), r.optString("gtin").ifEmpty { if (code.startsWith("@A:")) "" else code }, 1 + extra, manual)
         s.items.add(item)
         announce(s, item)
         val warns = ArrayList<String>()
