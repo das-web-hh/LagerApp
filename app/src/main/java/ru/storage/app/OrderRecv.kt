@@ -48,7 +48,10 @@ import org.json.JSONObject
  * количество, «Разделить», штрихкод палеты (значок сканера сайта + сканер приложения), тип EURO, высота 1,4 м.
  * «Далее» заблокирована, пока не заполнено количество, срок годности (если поле есть) и штрихкод. Потом нажимается «Обработать».
  * Этап 5: сводка «Приход товара» (GoodsInReceipt) и окно «Изменить» (GoodsInReceiptPosition).
- * Кнопку «Провести» (Buchen / Register) этот код не нажимает никогда: такой команды нет и в скрипте recv.js.
+ * Кнопку «Провести» (Buchen / Register) приложение само не нажимает НИКОГДА: ни в цепочке, ни после «Далее», ни по таймеру.
+ * Единственное место — book(): только по тапу пользователя на кнопке «Провести» в сводке «Приход товара» и после подтверждения.
+ * Один тап = одно нажатие на сайте, повторно не нажимается. Учёт после успешного «Провести» ведёт BuchenLog через hook.js
+ * (нажатие и зелёное уведомление сайта), здесь он не вызывается, поэтому запись одна, без дублей.
  * Все команды сайту идут через window.__cgRecv (assets/coglas/recv.js).
  */
 private fun JSONObject.str(k: String): String = if (isNull(k)) "" else optString(k)
@@ -94,6 +97,11 @@ object OrderRecv {
     var edit by mutableStateOf<Edit?>(null)
     var docNumber by mutableStateOf("")
     var scanReq by mutableIntStateOf(0)          // запрос сканера приложения для окна «Изменить»
+    // «Провести» (только по тапу пользователя в приложении)
+    var bookMsg by mutableStateOf("")
+    var bookOk by mutableStateOf(false)
+    var bookedDoc by mutableStateOf("")          // документ, по которому «Провести» уже нажато: повторно не нажимаем
+    private var pendingRecs: List<NoteLinks.Rec>? = null
 
     private var docKey = ""
     private val openByArt = HashMap<String, Int>()
@@ -116,8 +124,19 @@ object OrderRecv {
             raw = OrderScan.js(script)
         }
         if (raw.isEmpty() || raw == "null" || raw == "nohook") return null
-        return try { JSONObject(raw) } catch (e: Exception) { null }
+        var o = try { JSONObject(raw) } catch (e: Exception) { null }
+        if (o != null && o.str("msg").startsWith("неизвестная команда")) {
+            // на странице осталась старая версия скрипта: ставим новую и повторяем
+            OrderScan.js("delete window.__cgRecv")
+            OrderScan.js(CoglasWeb.asset(app, "recv.js"))
+            raw = OrderScan.js(script)
+            o = try { JSONObject(raw) } catch (e: Exception) { null }
+        }
+        return o
     }
+
+    /** Что сейчас открыто на сайте: collect | receipt | position | other (пусто — сайт не ответил). */
+    internal suspend fun siteKind(app: Context): String = call(app, "kind")?.str("kind").orEmpty()
 
     private suspend fun waitKind(app: Context, want: Set<String>, ms: Long): String {
         val t0 = System.currentTimeMillis()
@@ -153,12 +172,17 @@ object OrderRecv {
     // ---------------------------------------------------------------- открытие / закрытие
 
     fun openDialog(ctx: Context) {
+        pendingRecs = null
         open = true
         refresh(ctx)
     }
 
-    /** После создания накладной (этап 3): окно оприходования открывается само. */
-    fun armAfterNote(ctx: Context) {
+    /**
+     * После создания накладной или кнопки в окне «Накладные»: окно оприходования открывается само.
+     * recs — товары сеанса окна (у них приоритет над связкой накладной при расчёте количества).
+     */
+    fun armAfterNote(ctx: Context, recs: List<NoteLinks.Rec>? = null) {
+        pendingRecs = recs
         open = true
         refresh(ctx, waitMs = 25000L)
     }
@@ -246,7 +270,8 @@ object OrderRecv {
     /** Количество: товар отсканирован больше одного раза — число сканов, иначе как предлагает сайт. */
     private suspend fun prefillQty(app: Context, num: String) {
         val link = if (num.isNotEmpty()) NoteLinks.get(app, num) else null
-        if (link == null) {
+        val recs: List<NoteLinks.Rec>? = pendingRecs?.takeIf { it.isNotEmpty() } ?: link?.items
+        if (recs == null) {
             info = "Связку накладной с отсканированными товарами не нашёл: количества как на сайте."
             return
         }
@@ -254,7 +279,7 @@ object OrderRecv {
         val notes = ArrayList<String>()
         for (r in rows.toList()) {
             if (!seen.add(r.article)) continue
-            val rec = link.items.firstOrNull { norm(it.article) == norm(r.article) } ?: continue
+            val rec = recs.firstOrNull { norm(it.article) == norm(r.article) } ?: continue
             if (rec.count <= 1) continue
             val openQty = openByArt[r.article] ?: 0
             if (rec.count != (r.qty.toIntOrNull() ?: 0)) {
@@ -485,6 +510,7 @@ object OrderRecv {
         if (r == null) { error = "Сайт не ответил. Нажмите «Обновить»."; return }
         if (r.str("kind") != "receipt") { error = "Страница «Приход товара» на сайте закрылась. Нажмите «Обновить»."; return }
         docNumber = r.str("number")
+        if (bookedDoc != bookKey()) { bookMsg = ""; bookOk = false }
         val arr = r.optJSONArray("items") ?: JSONArray()
         items.clear()
         for (i in 0 until arr.length()) {
@@ -492,6 +518,75 @@ object OrderRecv {
             items.add(RItem(o.optInt("idx", i), o.str("article"), o.str("name"), o.str("qty"), o.str("mhd"), o.str("barcode"), o.str("type")))
         }
         if (items.isEmpty()) warn = "Позиций в списке не нашёл. Проверьте вкладку «Сайт»."
+    }
+
+    // ---------------------------------------------------------------- «Провести» (только по тапу пользователя)
+
+    private fun bookKey() = docNumber.ifEmpty { "?" }
+
+    fun canBook(): Boolean = phase == "receipt" && busy.isEmpty() && !working && items.isNotEmpty() && bookedDoc != bookKey()
+
+    /**
+     * Единственное место, где приложение нажимает «Провести / Buchen» на сайте. Зовётся только после тапа пользователя
+     * и подтверждения. Нажимает один раз, потом читает ответ сайта и ничего больше не нажимает.
+     * Учёт в BuchenLog делает hook.js (нажатие и зелёное уведомление): запись одна.
+     */
+    fun book(ctx: Context) {
+        val app = ctx.applicationContext
+        if (!canBook()) return
+        guard {
+            bookMsg = ""
+            bookOk = false
+            busy = "Проверяю страницу «Приход товара»…"
+            if (siteKind(app) != "receipt") {
+                error = "На сайте сейчас не страница «Приход товара». «Провести» не нажато. Нажмите «Обновить»."
+                return@guard
+            }
+            busy = "Нажимаю «Провести» на сайте…"
+            val b = call(app, "book")
+            if (b == null) {
+                // непонятно, нажалось ли: повторно не нажимаем
+                bookedDoc = bookKey()
+                bookMsg = "Сайт не ответил на «Провести». Проверьте на вкладке «Сайт» и не нажимайте повторно."
+                return@guard
+            }
+            if (!b.optBoolean("ok")) {
+                error = b.str("msg").ifEmpty { "«Провести» не нажато." }
+                return@guard
+            }
+            bookedDoc = bookKey()
+            busy = "Жду ответ сайта…"
+            val t0 = System.currentTimeMillis()
+            var kindNow = "receipt"
+            while (System.currentTimeMillis() - t0 < 25000L) {
+                delay(600)
+                val st = call(app, "bookState") ?: continue
+                kindNow = st.str("kind")
+                val errs = st.optJSONArray("err")
+                val oks = st.optJSONArray("ok")
+                if (errs != null && errs.length() > 0) {
+                    // сайт явно отказал: проводки нет, можно исправить данные и нажать ещё раз
+                    bookedDoc = ""
+                    error = "Сайт не провёл приход: " + errs.optString(0) + ". Исправьте данные и попробуйте ещё раз."
+                    return@guard
+                }
+                if (oks != null && oks.length() > 0) {
+                    bookOk = true
+                    bookMsg = "Приход проведён. Сайт пишет: " + oks.optString(0)
+                    return@guard
+                }
+                val modal = st.str("modal")
+                if (modal.isNotEmpty()) {
+                    bookMsg = "Сайт показал окно: «$modal». Откройте вкладку «Сайт» и ответьте там, приложение само ничего больше не нажимает."
+                    return@guard
+                }
+            }
+            bookMsg = if (kindNow != "receipt") {
+                "Страница «Приход товара» закрылась, но сообщения сайта я не увидел. Проверьте на вкладке «Сайт»."
+            } else {
+                "Ответа сайта нет. Не нажимайте повторно, проверьте на вкладке «Сайт»."
+            }
+        }
     }
 
     fun openEdit(ctx: Context, item: RItem) {
@@ -640,6 +735,7 @@ fun RecvDialog() {
     val s = OrderRecv
     var pickRow by remember { mutableStateOf<Int?>(null) }
     var pickEdit by remember { mutableStateOf(false) }
+    var confirmBook by remember { mutableStateOf(false) }
     val title = when (s.phase) {
         "collect" -> "Оприходование" + (if (s.docNumber.isNotEmpty()) " · ${s.docNumber}" else "")
         "receipt" -> "Приход товара" + (if (s.docNumber.isNotEmpty()) " · ${s.docNumber}" else "")
@@ -733,8 +829,19 @@ fun RecvDialog() {
                                 }
                             }
                         }
+                        if (s.bookMsg.isNotEmpty()) {
+                            Text(
+                                s.bookMsg, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                color = if (s.bookOk) Color(0xFF2E7D32) else Color(0xFFB26A00)
+                            )
+                        }
+                        Button(
+                            onClick = { confirmBook = true },
+                            enabled = s.canBook(),
+                            modifier = Modifier.fillMaxWidth().height(56.dp)
+                        ) { Text("Провести", fontSize = 18.sp) }
                         Text(
-                            "Если всё верно, нажмите «Провести» сами на вкладке «Сайт». Приложение эту кнопку не нажимает.",
+                            "Приложение нажимает «Провести» на сайте только после вашего тапа здесь и подтверждения.",
                             fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -781,6 +888,22 @@ fun RecvDialog() {
             else TextButton(onClick = { s.close() }, enabled = s.busy.isEmpty(), modifier = Modifier.height(52.dp)) { Text("Закрыть", fontSize = 16.sp) }
         }
     )
+    if (confirmBook) {
+        AlertDialog(
+            onDismissRequest = { confirmBook = false },
+            title = { Text("Провести приход?") },
+            text = { Text("Провести приход? Отменить будет нельзя.") },
+            confirmButton = {
+                Button(
+                    onClick = { confirmBook = false; s.book(ctx) },
+                    modifier = Modifier.height(52.dp)
+                ) { Text("Провести", fontSize = 16.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBook = false }, modifier = Modifier.height(52.dp)) { Text("Отмена", fontSize = 16.sp) }
+            }
+        )
+    }
     val pr = pickRow
     if (pr != null) {
         val r = s.rows.firstOrNull { it.idx == pr }

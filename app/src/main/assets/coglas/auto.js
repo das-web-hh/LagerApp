@@ -741,8 +741,10 @@
   function openMenuVisible(){
     return all('.dropdown-menu.show,.dropdown-menu.open,.open>.dropdown-menu').filter(vis).length > 0;
   }
-  // Kotlin зовёт раз в ~0,6 с. job: {order, count, waybill, truck, date}. Кнопку «Провести» не трогает.
-  // Этапы: open (проверки, нажать «Добавить накладную … (поз.)») → fill (прочитать номер, вписать поля, перечитать) → submit → done.
+  // Kotlin зовёт раз в ~0,6 с. job: {order, number, mode, go, count, items, waybill, truck, date}. Кнопку «Провести» не трогает.
+  // mode 'form' (окно «Заказы»): open (проверки, нажать «Добавить накладную … (поз.)») → hold (форма открыта, номер прочитан,
+  //   ждём мини-окно: пока job.go не true, отвечаем status 'form') → fill (вписать поля, перечитать) → submit → select → done.
+  // mode 'manual' (окно «Накладные»): сразу select (снять выбор, отметить запомненные товары, «Ручное оприходование (поз.)»).
   window.__cgNoteTick = function(jobJson, stJson){
     var st = { s: {} };
     try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}
@@ -751,7 +753,10 @@
       var job = JSON.parse(jobJson);
       var k = kind();
       var now = Date.now();
-      if (!S.stage) S.stage = 'open';
+      if (!S.stage) {
+        if (job.mode === 'manual') { S.stage = 'select'; S.at = now; S.number = job.number || ''; }
+        else S.stage = 'open';
+      }
 
       if (S.stage === 'open') {
         if (!S.clicked) {
@@ -779,11 +784,33 @@
             }
           }
         } else if (k === 'addnote') {
-          S.stage = 'fill'; S.at = now;
+          S.stage = 'hold'; S.at = now;
         } else if (now - S.clicked > 12000) {
           res = { status: 'error', msg: 'Форма накладной не открылась.' + (openMenuVisible() ? ' Открылся выпадающий список (нажалась стрелка).' : '') + ' ' + alertText() };
         } else {
           res = { status: 'wait', msg: '' };
+        }
+      }
+
+      // форма открыта: читаем предложенный номер (не меняем) и ждём, пока пользователь заполнит мини-окно приложения
+      if (!res && S.stage === 'hold') {
+        if (k !== 'addnote') {
+          res = (now - S.at > 8000) ? { status: 'error', msg: 'Форма накладной пропала со страницы.' } : { status: 'wait', msg: '' };
+        } else {
+          var numH = inputByLabel(RX_L_NUM);
+          var nvH = numH ? String(numH.value || '').trim() : '';
+          if (!S.number) {
+            if (!nvH) {
+              if (bump(st, 'nonumh') > 14) res = { status: 'error', msg: 'Сайт не подставил номер накладной. Форма закрыта, накладная не создана.' };
+              else res = { status: 'wait', msg: '' };
+            } else if (norm(nvH).indexOf(norm(job.order)) !== 0) {
+              res = { status: 'error', msg: 'Номер на форме («' + nvH + '») не начинается с номера заказа ' + job.order + '. Накладная не создана.' };
+            } else S.number = nvH;
+          }
+          if (!res) {
+            if (job.go) { S.stage = 'fill'; S.at = now; }
+            else res = { status: 'form', msg: '' };
+          }
         }
       }
 
@@ -880,10 +907,14 @@
             : { status: 'wait', msg: '' };
         } else if (job.items.some(function(i){ return !i.article; })) {
           res = { status: 'error', msg: 'У части товаров неизвестен артикул, автоматически отметить их нельзя.' };
-        } else if (bodyText().indexOf(norm(S.number)) < 0) {
+        } else if (job.mode === 'manual' && k !== 'note') {
+          res = (now - S.at > 15000) ? { status: 'error', msg: 'На сайте не открыта страница накладной. Ничего не нажато.' } : { status: 'wait', msg: '' };
+        } else if (job.mode !== 'manual' && bodyText().indexOf(norm(S.number)) < 0) {
           res = (now - S.at > 15000) ? { status: 'error', msg: 'На сайте открыта не накладная ' + S.number + '.' } : { status: 'wait', msg: '' };
+        } else if (job.mode === 'manual' && !job.items.length && !selectedCount()) {
+          res = { status: 'error', msg: 'Запомненных товаров нет, и на сайте ничего не отмечено. Отметьте позиции на сайте или отсканируйте товары.' };
         } else {
-          var r3 = selectPositions(job, st);
+          var r3 = (job.mode === 'manual' && !job.items.length) ? { state: 'ready', warn: [] } : selectPositions(job, st);
           if (r3.state === 'error') res = { status: 'error', msg: r3.msg };
           else if (r3.state === 'wait') res = { status: 'wait', msg: r3.msg };
           else if (r3.state === 'acted') res = { status: 'acted', msg: r3.msg, warn: r3.warn };
@@ -903,6 +934,7 @@
     res.created = !!S.created;
     res.phase = S.stage || 'open';
     res.number = S.number || '';
+    res.selected = selectedCount();
     res.submitted = !!S.sub;
     return JSON.stringify(res);
   };

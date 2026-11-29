@@ -33,11 +33,12 @@ import org.json.JSONObject
 
 /*
  * «Автоматика заказов», этап 2: создание накладной из открытого заказа (окно «Заказы»).
- * Приложение: проверяет, что на сайте открыт этот заказ и отмечено не меньше позиций, чем запомнено,
- * на фоне нажимает «Добавить накладную … (поз.)» (скрипт __cgNoteTick в auto.js), читает номер накладной с формы
- * (его не меняет), вписывает «Накладная» (Ext. Nummer), «Номер грузовика» (LKW-Kennzeichen), «Дата приёма» (Anlieferdatum),
- * перечитывает значения и нажимает «Добавить накладную». Успех — сайт сам открыл страницу созданной накладной.
- * Кнопку «Провести» (Buchen) этот код не нажимает никогда.
+ * Порядок: кнопка «Оприходование / Приход товара» → приложение проверяет, что отмечены запомненные товары, на фоне нажимает
+ * «Добавить накладную … (поз.)» (скрипт __cgNoteTick в auto.js), ждёт открытия формы и читает номер (EB…-NN, не меняет),
+ * ТОЛЬКО ПОТОМ показывает мини-окно; «Далее» вписывает «Накладная» (Ext. Nummer), «Номер грузовика» (LKW-Kennzeichen),
+ * «Дата приёма» (Anlieferdatum), перечитывает значения и нажимает «Добавить накладную». Успех — сайт сам открыл накладную.
+ * Закрытие мини-окна = «Отмена» на форме сайта. В окне «Накладные» кнопка отмечает запомненные товары и нажимает
+ * «Ручное оприходование (поз.)». Кнопку «Провести» (Buchen) этот код не нажимает никогда.
  */
 
 /** Связка «номер накладной ↔ запомненные товары» для этапа 3. Хранится в SharedPreferences (JSON), переживает закрытие окна. */
@@ -113,28 +114,50 @@ object OrderNote {
 
     private fun q(s: String) = JSONObject.quote(s)
 
-    fun create(ctx: Context, s: OrderScan.Sess, waybill: String, truck: String, date: String) {
-        if (s.noteRunning || s.kind != "orders") return
+    /**
+     * Кнопка «Оприходование / Приход товара» в окнах «Заказы» и «Накладные».
+     *  — на сайте уже открыто «Оприходование», «Приход товара» или форма позиции: просто открывается окно приложения;
+     *  — открыт заказ: нажимается «Добавить накладную … (поз.)», после открытия формы читается номер и показывается мини-окно;
+     *  — открыта накладная: отмечаются запомненные товары и нажимается «Ручное оприходование (поз.)».
+     */
+    fun press(ctx: Context, s: OrderScan.Sess) {
+        if (s.noteRunning) return
         s.noteError = ""
         s.noteDone = ""
-        if (s.items.isEmpty()) { s.noteError = "Нет отсканированных товаров."; return }
+        s.noteAsk = false
+        s.noteGo = false
+        s.noteCancel = false
         if (s.working || s.queue.isNotEmpty() || s.cands.isNotEmpty()) {
             s.noteError = "Сначала дождитесь конца поиска товара или выберите товар в списке."
             return
         }
         val app = ctx.applicationContext
         s.noteRunning = true
-        s.noteBusy = "Открываю форму накладной…"
+        s.noteBusy = "Смотрю, что открыто на сайте…"
         scope.launch {
             try {
-                run(app, s, waybill.trim(), truck.trim(), date.trim())
+                val k = OrderRecv.siteKind(app)
+                if (k == "collect" || k == "receipt" || k == "position") {
+                    OrderRecv.openDialog(app)
+                } else if (s.kind == "orders") {
+                    if (s.items.isEmpty()) {
+                        s.noteError = "Нет отсканированных товаров. Отсканируйте товар в заказе, потом нажмите кнопку."
+                    } else {
+                        s.noteBusy = "Открываю форму накладной…"
+                        driveForm(app, s)
+                    }
+                } else {
+                    s.noteBusy = "Отмечаю товары…"
+                    driveManual(app, s)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                s.noteError = "Ошибка создания накладной: " + (e.message ?: "неизвестно")
+                s.noteError = "Ошибка автоматики: " + (e.message ?: "неизвестно")
             } finally {
                 s.noteRunning = false
                 s.noteBusy = ""
+                s.noteAsk = false
             }
         }
     }
@@ -144,30 +167,57 @@ object OrderNote {
     }
 
     private fun phaseText(p: String) = when (p) {
+        "hold" -> "Читаю номер накладной…"
         "fill" -> "Заполняю данные…"
         "submit" -> "Создаю накладную…"
         "select" -> "Отмечаю товары…"
         else -> "Открываю форму накладной…"
     }
 
-    private suspend fun run(app: Context, s: OrderScan.Sess, waybill: String, truck: String, date: String) {
+    private fun payload(s: OrderScan.Sess, manual: Boolean, recs: List<NoteLinks.Rec>, go: Boolean): String {
+        val its = JSONArray()
+        recs.forEach { its.put(JSONObject().put("article", it.article).put("name", it.name)) }
+        return JSONObject().put("order", s.number).put("number", s.number).put("mode", if (manual) "manual" else "form")
+            .put("count", recs.size).put("items", its).put("go", go)
+            .put("waybill", s.noteWb.trim()).put("truck", s.noteTruck.trim()).put("date", s.noteDate.trim()).toString()
+    }
+
+    private suspend fun driveForm(app: Context, s: OrderScan.Sess) {
+        val snapshot = s.items.toList()
+        val recs = snapshot.map { NoteLinks.Rec(it.code, it.article, it.name, it.gtin, it.count, it.manual) }
+        drive(app, s, false, recs, snapshot, null)
+    }
+
+    private suspend fun driveManual(app: Context, s: OrderScan.Sess) {
+        // приоритет у сеанса окна (что отсканировано), потом связка накладной
+        var recs = s.items.toList().map { NoteLinks.Rec(it.code, it.article, it.name, it.gtin, it.count, it.manual) }
+        var fromSession = true
+        if (recs.isEmpty()) {
+            val link = NoteLinks.get(app, s.number)
+            if (link != null && link.items.isNotEmpty()) { recs = link.items; fromSession = false }
+        }
+        drive(app, s, true, recs, emptyList(), if (fromSession && recs.isNotEmpty()) recs else null)
+    }
+
+    /** Общий цикл: страница нужного документа должна быть открыта на сайте; дальше команды скрипта auto.js (__cgNoteTick). */
+    private suspend fun drive(
+        app: Context, s: OrderScan.Sess, manual: Boolean, recs: List<NoteLinks.Rec>,
+        snapshot: List<OrderScan.Item>, sessionRecs: List<NoteLinks.Rec>?
+    ) {
         s.warn = ""
-        // нужный заказ должен быть открыт на сайте
         val err = OrderScan.ensurePage(app, s)
         if (err != null) { s.noteError = err; return }
-        val its = JSONArray()
-        s.items.toList().forEach { its.put(JSONObject().put("article", it.article).put("name", it.name)) }
-        val snapshot = s.items.toList()
-        val payload = JSONObject().put("order", s.number).put("count", s.items.size).put("items", its)
-            .put("waybill", waybill).put("truck", truck).put("date", date).toString()
+        if (manual && recs.isEmpty()) s.warn = "Запомненных товаров нет: беру то, что вы уже отметили на сайте."
         var st = "{\"s\":{}}"
-        val t0 = System.currentTimeMillis()
+        var t0 = System.currentTimeMillis()
         var lastProgress = t0
         var injected = false
         var submitted = false
         var created = false
         var lastPhase = ""
+        var go = false
         val warns = LinkedHashSet<String>()
+        if (s.warn.isNotEmpty()) warns.add(s.warn)
         suspend fun fail(msg: String) {
             if (!submitted) abort()
             s.noteError = when {
@@ -179,8 +229,8 @@ object OrderNote {
         while (true) {
             delay(600)
             val now = System.currentTimeMillis()
-            if (now - t0 > 240000L) { fail("Создание накладной заняло больше четырёх минут."); return }
-            val raw = OrderScan.js("(window.__cgNoteTick ? window.__cgNoteTick(" + q(payload) + "," + q(st) + ") : 'nohook')")
+            if (now - t0 > 240000L) { fail("Работа заняла больше четырёх минут."); return }
+            val raw = OrderScan.js("(window.__cgNoteTick ? window.__cgNoteTick(" + q(payload(s, manual, recs, go)) + "," + q(st) + ") : 'nohook')")
             if (raw == "nohook") {
                 if (injected) { fail("Скрипт сайта не загрузился. Откройте вкладку «Сайт» и повторите."); return }
                 injected = true
@@ -204,7 +254,7 @@ object OrderNote {
             }
             val phase = o.optString("phase")
             if (phase != lastPhase) { lastPhase = phase; lastProgress = now }
-            if (phase.isNotEmpty()) s.noteBusy = phaseText(phase)
+            if (phase.isNotEmpty() && phase != "hold") s.noteBusy = phaseText(phase)
             val wa = o.optJSONArray("warn")
             if (wa != null) {
                 for (i in 0 until wa.length()) { val w = wa.optString(i); if (w.isNotBlank()) warns.add(w) }
@@ -212,15 +262,39 @@ object OrderNote {
             }
             when (o.optString("status")) {
                 "acted" -> lastProgress = now
-                "error" -> { fail(o.optString("msg").ifEmpty { "Не удалось создать накладную." }); return }
+                "error" -> { fail(o.optString("msg").ifEmpty { "Не удалось выполнить." }); return }
+                "form" -> {
+                    // форма открыта на сайте, номер прочитан: показываем мини-окно и ждём пользователя
+                    s.noteNumber = o.optString("number")
+                    s.noteBusy = ""
+                    s.noteAsk = true
+                    val tw = System.currentTimeMillis()
+                    while (!s.noteGo && !s.noteCancel && System.currentTimeMillis() - tw < 20L * 60L * 1000L) delay(300)
+                    s.noteAsk = false
+                    if (!s.noteGo) {
+                        abort()
+                        s.noteError = "Накладная не создана: мини-окно закрыто, форма на сайте закрыта кнопкой «Отмена»."
+                        return
+                    }
+                    go = true
+                    s.noteBusy = "Заполняю данные…"
+                    t0 = System.currentTimeMillis()
+                    lastProgress = t0
+                    continue
+                }
                 "done" -> {
                     val number = o.optString("number")
-                    if (!created) NoteLinks.save(app, number, s.number, snapshot)
-                    s.noteDone = "Накладная $number создана, товары отмечены, на сайте открыто окно оприходования. Продолжайте на вкладке «Сайт»."
-                    s.items.clear()
-                    s.extra.clear()
-                    s.banner = ""
-                    try { OrderRecv.armAfterNote(app) } catch (e: Exception) { }
+                    if (!manual) {
+                        if (!created) NoteLinks.save(app, number, s.number, snapshot)
+                        s.noteDone = "Накладная $number создана, товары отмечены, на сайте открыто окно оприходования."
+                        s.items.clear()
+                        s.extra.clear()
+                        s.banner = ""
+                        try { OrderRecv.armAfterNote(app, null) } catch (e: Exception) { }
+                    } else {
+                        s.noteDone = "Товары отмечены, на сайте открыто окно оприходования."
+                        try { OrderRecv.armAfterNote(app, sessionRecs) } catch (e: Exception) { }
+                    }
                     return
                 }
             }
@@ -232,10 +306,13 @@ object OrderNote {
     }
 }
 
-/** Мини-окно «Новая накладная»: Накладная, Номер грузовика, Дата приёма. «Далее» запускает создание на сайте. */
+/**
+ * Мини-окно «Новая накладная»: Накладная, Номер грузовика, Дата приёма. Показывается ПОСЛЕ того, как приложение нажало
+ * «Добавить накладную … (поз.)» на сайте, форма открылась и номер (EB…-NN) прочитан. «Далее» вписывает значения в форму сайта;
+ * «Закрыть» закрывает форму на сайте кнопкой «Отмена», накладная не создаётся.
+ */
 @Composable
-fun NoteDialog(s: OrderScan.Sess, onClose: () -> Unit) {
-    val ctx = LocalContext.current
+fun NoteDialog(s: OrderScan.Sess) {
     var wb by remember { mutableStateOf(s.noteWb) }
     var tr by remember { mutableStateOf(s.noteTruck) }
     var date by remember { mutableStateOf(s.noteDate.ifBlank { ReceiveStore.today() }) }
@@ -249,17 +326,26 @@ fun NoteDialog(s: OrderScan.Sess, onClose: () -> Unit) {
     }
     val go: () -> Unit = {
         keep()
-        onClose()
-        OrderNote.create(ctx, s, wb.trim(), tr.trim(), date.trim())
+        s.noteGo = true
+        s.noteAsk = false
+    }
+    val close: () -> Unit = {
+        keep()
+        s.noteCancel = true
+        s.noteAsk = false
     }
     AlertDialog(
-        onDismissRequest = { keep(); onClose() },
+        onDismissRequest = close,
         title = { Text("Новая накладная") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     "Заказ ${s.number} · товаров: ${s.items.size}",
                     fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Номер накладной: ${s.noteNumber.ifEmpty { "—" }}",
+                    fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
                 )
                 OutlinedTextField(
                     value = wb, onValueChange = { wb = it }, singleLine = true,
@@ -274,7 +360,7 @@ fun NoteDialog(s: OrderScan.Sess, onClose: () -> Unit) {
                     Text(date.ifBlank { "Выбрать дату" }, fontSize = 17.sp)
                 }
                 Text(
-                    "Номер накладной (EB…-NN) сайт подставит сам, приложение его не меняет. Кнопку «Провести» приложение не нажимает.",
+                    "Номер накладной (EB…-NN) сайт подставил сам, приложение его не меняет. Кнопку «Провести» приложение само не нажимает.",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -282,12 +368,12 @@ fun NoteDialog(s: OrderScan.Sess, onClose: () -> Unit) {
         confirmButton = {
             Button(
                 onClick = { if (missing.isEmpty()) go() else confirm = true },
-                enabled = dateOk && s.items.isNotEmpty(),
+                enabled = dateOk,
                 modifier = Modifier.height(52.dp)
             ) { Text("Далее", fontSize = 16.sp) }
         },
         dismissButton = {
-            TextButton(onClick = { keep(); onClose() }, modifier = Modifier.height(52.dp)) { Text("Закрыть", fontSize = 16.sp) }
+            TextButton(onClick = close, modifier = Modifier.height(52.dp)) { Text("Закрыть", fontSize = 16.sp) }
         }
     )
     if (datePick) {

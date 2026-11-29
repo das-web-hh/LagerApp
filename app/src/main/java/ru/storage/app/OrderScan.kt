@@ -50,6 +50,11 @@ object OrderScan {
         var noteWb by mutableStateOf("")
         var noteTruck by mutableStateOf("")
         var noteDate by mutableStateOf("")
+        // порядок «Оприходование»: форма накладной открыта на сайте, номер прочитан, ждём мини-окно
+        var noteAsk by mutableStateOf(false)
+        var noteNumber by mutableStateOf("")
+        @Volatile var noteGo = false
+        @Volatile var noteCancel = false
         fun total(): Int = items.sumOf { it.count }
     }
 

@@ -354,7 +354,10 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
 @Composable
 private fun ScanPanel(s: OrderScan.Sess) {
     var list by remember { mutableStateOf(false) }
-    var noteDlg by remember { mutableStateOf(false) }
+    // окно закрыли, пока мини-окно «Новая накладная» ждало ответа: форму на сайте закрываем кнопкой «Отмена», накладная не создаётся
+    androidx.compose.runtime.DisposableEffect(s) {
+        onDispose { if (s.noteAsk) { s.noteCancel = true; s.noteAsk = false } }
+    }
     LaunchedEffect(s.bannerTick) {
         val t = s.bannerTick
         if (t > 0) {
@@ -383,23 +386,17 @@ private fun ScanPanel(s: OrderScan.Sess) {
         OutlinedButton(onClick = { list = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Отсканировано: ${s.total()} шт. · товаров: ${s.items.size}")
         }
-        // создание накладной нужно только в заказе; активна, когда есть запомненные товары
-        if (s.kind == "orders") {
-            Button(
-                onClick = { noteDlg = true },
-                enabled = s.items.isNotEmpty() && !s.noteRunning && s.busy.isEmpty() && s.cands.isEmpty(),
-                modifier = Modifier.fillMaxWidth().height(52.dp)
-            ) { Text("Создать накладную", fontSize = 16.sp) }
-        }
-        // этапы 4–5: окно «Оприходование» и сводка «Приход товара» (читают то, что открыто на сайте)
+        // одна кнопка вместо двух: «Заказы» — нажимает «Добавить накладную … (поз.)» и после открытия формы показывает мини-окно;
+        // «Накладные» — отмечает запомненные товары и нажимает «Ручное оприходование (поз.)»;
+        // если на сайте уже открыто «Оприходование», «Приход товара» или форма позиции — просто открывает окно приложения
         val rctx = LocalContext.current
-        OutlinedButton(
-            onClick = { OrderRecv.openDialog(rctx) },
-            enabled = !s.noteRunning && s.busy.isEmpty(),
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) { Text("Оприходование / Приход товара", fontSize = 15.sp) }
+        Button(
+            onClick = { OrderNote.press(rctx, s) },
+            enabled = !s.noteRunning && s.busy.isEmpty() && s.cands.isEmpty(),
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) { Text("Оприходование / Приход товара", fontSize = 16.sp) }
     }
-    if (noteDlg) NoteDialog(s) { noteDlg = false }
+    if (s.noteAsk) NoteDialog(s)
     if (OrderRecv.open) RecvDialog()
     if (list) {
         AlertDialog(

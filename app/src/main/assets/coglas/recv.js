@@ -2,7 +2,8 @@
  * «Автоматика заказов», этапы 4 и 5: окно «Оприходование» (GoodsInCollection), сводка «Приход товара» (GoodsInReceipt)
  * и форма «Изменить позицию» (GoodsInReceiptPosition).
  * Kotlin зовёт window.__cgRecv(команда, jsonАргументов) и получает JSON-строку. За один вызов делается одно действие.
- * Кнопку «Провести» (Buchen / Register) скрипт НИКОГДА не нажимает: такой команды здесь нет.
+ * Кнопку «Провести» (Buchen / Register) скрипт сам не нажимает никогда: единственное место — команда book,
+ * её Kotlin зовёт только после тапа пользователя по кнопке «Провести» в приложении и подтверждения. Один вызов = одно нажатие.
  * Подписи ищутся на немецком и русском, плюс по структуре страницы (порядок элементов после подписи).
  */
 (function(){
@@ -517,6 +518,64 @@
     if (!b) return { ok: false, msg: 'Не нашёл кнопку «Отмена».' };
     click(b);
     return { ok: true };
+  };
+  // ---------- «Провести» (Buchen): только по тапу пользователя в приложении ----------
+  var TOAST_SEL = '.toast,.toastr,.toast-message,.snackbar,.snack-bar,.notification,.notify,.noty,.noty_body,.growl,.alert,[role=alert],[role=status],[aria-live=polite],[aria-live=assertive],[class*=toast],[class*=Toast],[class*=notification],[class*=snackbar]';
+  function toastEls(){ return all(TOAST_SEL).filter(function(e){ return e.isConnected; }); }
+  function toastText(e){ return String(e.textContent || '').replace(/\s+/g, ' ').trim().replace(/^[×✕✖\s]+|[×✕✖\s]+$/g, ''); }
+  function toastKind(e, t){
+    var p = e, i;
+    for (i = 0; i < 4 && p && p.nodeType === 1; i++, p = p.parentElement) {
+      var c = '';
+      try { c = getComputedStyle(p).backgroundColor || ''; } catch (x) {}
+      var m = c.match(/rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)(?:[ ,\/]+([\d.]+))?/);
+      if (m && !(m[4] !== undefined && parseFloat(m[4]) < 0.3)) {
+        var r = +m[1], g = +m[2], b = +m[3];
+        if (g > r + 20 && g > b + 10) return 'ok';
+        if (r > 150 && g < 110 && b < 110) return 'err';
+        break;
+      }
+    }
+    var cl = '';
+    try { cl = String(e.className || '') + ' ' + String((e.parentElement && e.parentElement.className) || ''); } catch (x) {}
+    if (/danger|error|red/i.test(cl)) return 'err';
+    if (/success|green/i.test(cl)) return 'ok';
+    var tx = String(t || '').toLowerCase();
+    if (/fehler|error|ошибк|не удалось|nicht|невозможн|недопустим|failed/.test(tx)) return 'err';
+    if (/gebucht|проведен|erfolgreich|успешно|posted|booked|verarbeitet|обработан/.test(tx)) return 'ok';
+    return '';
+  }
+  CMD.book = function(){
+    if (kind() !== 'receipt') return { ok: false, msg: 'На сайте не страница «Приход товара». «Провести» не нажато.' };
+    var now = Date.now();
+    if (window.__cgBookAt && now - window.__cgBookAt < 90000) return { ok: false, msg: '«Провести» уже нажималось меньше минуты назад. Повторно не нажимаю: проверьте результат на вкладке «Сайт».' };
+    var all0 = all('button,a.btn,[role=button],input[type=button],input[type=submit]').filter(function(b){ return vis(b) && RX_BOOK.test(txt(b)); });
+    if (all0.length !== 1) return { ok: false, msg: all0.length ? 'На странице несколько кнопок «Провести» (' + all0.length + '). Не нажато.' : 'Кнопка «Провести» на странице не найдена. Не нажато.' };
+    var b = all0[0];
+    if (b.disabled || (b.classList && b.classList.contains('disabled'))) return { ok: false, msg: 'Кнопка «Провести» на сайте сейчас неактивна. Не нажато.' };
+    window.__cgBookBase = toastEls().map(function(e){ return { e: e, t: toastText(e) }; });
+    window.__cgBookSeen = { ok: [], err: [] };
+    window.__cgBookAt = now;
+    click(b);
+    return { ok: true };
+  };
+  // что сайт ответил после «Провести»: новые зелёные/красные уведомления, открытое окно подтверждения, текущая страница
+  CMD.bookState = function(){
+    var base = window.__cgBookBase || [];
+    var seen = window.__cgBookSeen || (window.__cgBookSeen = { ok: [], err: [] });
+    toastEls().forEach(function(e){
+      var t = toastText(e);
+      if (!t || t.length > 300) return;
+      for (var i = 0; i < base.length; i++) if (base[i].e === e && base[i].t === t) return;
+      var k = toastKind(e, t);
+      if (k === 'ok' && seen.ok.indexOf(t) < 0) seen.ok.push(t);
+      else if (k === 'err' && seen.err.indexOf(t) < 0) seen.err.push(t);
+    });
+    var modal = '';
+    all('.modal.show,.modal.in,[role=dialog],.swal2-popup,.bootbox').forEach(function(e){
+      if (!modal && vis(e)) { var t = (e.innerText || '').replace(/\s+/g, ' ').trim(); if (t) modal = t.slice(0, 200); }
+    });
+    return { kind: kind(), ok: seen.ok.slice(0, 3), err: seen.err.slice(0, 3), modal: modal };
   };
   CMD.alerts = function(){
     var out = [];
