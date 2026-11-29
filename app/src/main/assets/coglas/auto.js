@@ -913,12 +913,20 @@
           // «Далее»: как человек — нажать «Ручное оприходование (поз.)» с тем, что уже отмечено на сайте
           if (k !== 'note') {
             res = (now - S.at > 15000) ? { status: 'error', msg: 'На сайте не открыта страница накладной. Ничего не нажато.' } : { status: 'wait', msg: '' };
-          } else if (!selectedCount()) {
-            // ничего не отмечено: как человек — «Выбрать все на текущей странице» (в накладной обычно 1-2 позиции)
-            var sab = findBtn(/alle auswählen auf aktueller seite|выбрать все на текущей/);
-            if (!S.allClicked && sab) { S.allClicked = now; click(sab); res = { status: 'acted', msg: 'Отмечаю позиции…' }; }
-            else if (S.allClicked && now - S.allClicked < 3000) res = { status: 'wait', msg: '' };
-            else res = { status: 'error', msg: 'На сайте не удалось отметить позиции. Отметьте галочкой позицию на сайте и нажмите «Далее».' };
+          } else if (!selectedCount() && !st.s.sel && !job.items.length) {
+            res = { status: 'error', msg: 'Не выбрана позиция. Отметьте позицию галочкой (в приложении или на сайте) или отсканируйте штрихкод товара из этой накладной и нажмите «Далее».' };
+          } else if (st.s.sel || !selectedCount()) {
+            // на сайте ничего не отмечено: отмечаем только то, что выбрано/отсканировано в приложении (по артикулу)
+            var rn = selectPositions(job, st);
+            if (rn.state === 'error') res = { status: 'error', msg: rn.msg };
+            else if (rn.state === 'wait') res = { status: 'wait', msg: rn.msg };
+            else if (rn.state === 'acted') res = { status: 'acted', msg: rn.msg, warn: rn.warn };
+            else if (rn.warn && rn.warn.length) res = { status: 'error', msg: rn.warn.join(' ') + ' Отметьте нужное вручную.' };
+            else {
+              var mbm = findMainBtn(RX_MANUAL_POS);
+              if (!mbm) res = (bump(st, 'nomanual') > 10) ? { status: 'error', msg: 'Не нашёл кнопку «Ручное оприходование (поз.)».' } : { status: 'wait', msg: '' };
+              else { S.clicked2 = now; click(mbm); res = { status: 'acted', msg: 'Открываю окно оприходования…' }; }
+            }
           } else {
             var mbn = findMainBtn(RX_MANUAL_POS);
             if (!mbn) res = (bump(st, 'nomanual') > 10) ? { status: 'error', msg: 'Не нашёл кнопку «Ручное оприходование (поз.)».' } : { status: 'wait', msg: '' };

@@ -185,7 +185,9 @@ object OrderNote {
                 if (k == "collect" || k == "receipt" || k == "position") {
                     OrderRecv.openDialog(app)
                 } else {
-                    drive(app, s, true, emptyList(), emptyList(), null, direct = true)
+                    val recs = s.items.toList().filter { it.article.isNotBlank() }
+                        .map { NoteLinks.Rec(it.code, it.article, it.name, it.gtin, it.count, it.manual) }
+                    drive(app, s, true, recs, emptyList(), null, direct = true)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
