@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 2) return;
-  window.__cgAutoVer = 2;
+  if (window.__cgAutoVer === 3) return;
+  window.__cgAutoVer = 3;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -135,7 +135,7 @@
       var a = cb, found = null;
       for (var i = 0; i < 8 && a; i++, a = a.parentElement) {
         var raw = a.innerText || '';
-        if (/№:?\s*[A-Za-z0-9]/.test(raw)) { found = a; break; }
+        if (/(?:№|\bnr\.?)\s*:?\s*[A-Za-z0-9]/i.test(raw)) { found = a; break; }
       }
       if (!found) return;
       var t = txt(found);
@@ -143,7 +143,7 @@
       if (!/stck|mhd|шт\b/.test(t)) return;
       var boxes = all('input[type=checkbox],[role=checkbox]', found);
       if (boxes.length !== 1 || boxes[0] !== cb) return;
-      var m = /№:?\s*([A-Za-z0-9._\-]+)\s*,/.exec(found.innerText || '');
+      var m = /(?:№|\bnr\.?)\s*:?\s*([A-Za-z0-9._\-]+)\s*,?/i.exec(found.innerText || '');
       out.push({
         cb: cb, el: found, article: m ? m[1] : '',
         done: /выполнено|erledigt|abgeschlossen/.test(t)

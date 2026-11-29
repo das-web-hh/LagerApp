@@ -271,7 +271,7 @@ object OrderNote {
             delay(600)
             val now = System.currentTimeMillis()
             if (now - t0 > 240000L) { fail("Работа заняла больше четырёх минут."); return }
-            val raw = OrderScan.js("(window.__cgAutoVer === 2 && window.__cgNoteTick ? window.__cgNoteTick(" + q(payload(s, manual, recs, go, direct)) + "," + q(st) + ") : 'nohook')")
+            val raw = OrderScan.js("(window.__cgAutoVer === 3 && window.__cgNoteTick ? window.__cgNoteTick(" + q(payload(s, manual, recs, go, direct)) + "," + q(st) + ") : 'nohook')")
             if (raw == "nohook") {
                 if (injected) { fail("Скрипт сайта не загрузился. Откройте вкладку «Сайт» и повторите."); return }
                 injected = true
