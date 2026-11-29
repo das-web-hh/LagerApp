@@ -78,7 +78,7 @@
 
   var RX_ART = /^(артикул|artikel)$/;
   var RX_POS = /^(поз\.?|pos\.?|position)$/;
-  var RX_QTY = /^(количество|menge)$/;
+  var RX_QTY = /^(количество|menge|anzahl|кол-во|кол\.)\s*(\(.*\))?\s*[:*]*$/;
   var RX_UNIT = /^(грузовая единица|ladeeinheit|lagereinheit)$/;
   var RX_TYPE = /^(тип|typ)$/;
   var RX_MHD = /^(срок годности( \(mhd\))?|mhd)$/;
@@ -149,6 +149,41 @@
     }
     return '';
   }
+  // запасной поиск поля «Количество»: подпись не совпала — берём числовое поле в строке рядом с кнопками «−/+»,
+  // иначе единственное числовое поле, которое не дата, не штрихкод и не поле высоты/веса
+  function qtyFallback(el, skip){
+    var inps = all(INPUT, el).filter(function(e){
+      try {
+        if (!vis(e) || e.disabled || skip.indexOf(e) >= 0) return false;
+        if (!/^(text|number|tel|)$/i.test(e.type || '')) return false;
+        if (e.closest('.select2-container,.select2-dropdown,[class*=select2],[class*=codepicker]')) return false;
+        return true;
+      } catch (x) { return false; }
+    });
+    var withBtn = inps.filter(function(e){ var b = qtyButtons(e); return b.plus || b.minus; });
+    if (withBtn.length) return withBtn[0];
+    var nums = inps.filter(function(e){ return /^\d{1,6}$/.test(String(e.value || '').trim()); });
+    return nums.length === 1 ? nums[0] : null;
+  }
+  // сколько штук сайт показывает текстом («9 Stck»), если поля для ввода у строки нет
+  function shownQty(el){
+    try {
+      var raw = (el.innerText || '').replace(/\s+/g, ' ');
+      var m = /(\d+)\s*(?:stck|st\.|шт)/i.exec(raw);
+      return m ? m[1] : '';
+    } catch (x) { return ''; }
+  }
+  // что есть в строке: подписи, поля, кнопки (для сообщения об ошибке — по нему видно, чего не хватает)
+  function rowDump(el){
+    try {
+      var ins = all('input,textarea,select', el).map(function(e){
+        return e.tagName.toLowerCase() + (e.type ? ':' + e.type : '') + (vis(e) ? '' : '(скрыт)') + (e.readOnly ? '(ro)' : '') + '=' + String(e.tagName === 'SELECT' ? selText(e) : e.value).slice(0, 12);
+      });
+      var bs = all(BTN, el).filter(vis).map(function(b){ return (txt(b) || compactHtml(b.innerHTML, 40)); });
+      return 'поля: ' + (ins.join(', ') || 'нет') + '; кнопки: ' + (bs.join(' | ') || 'нет') + '; текст: «' + String(el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160) + '»';
+    } catch (x) { return ''; }
+  }
+  function compactHtml(h, n){ return String(h || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim().slice(0, n); }
   function collectRows(){
     var labs = all('label,div,span,td,th,b,strong,p').filter(function(e){ return vis(e) && e.children.length === 0 && RX_ART.test(txt(e)); });
     var pl = posLabels();
@@ -166,15 +201,22 @@
       var ent = enterLab ? all(BTN, el).filter(function(b){ return vis(b) && (enterLab.compareDocumentPosition(b) & 4); }) : [];
       rows.push({
         el: el, article: m ? m[1] : '', name: name, pos: posNumberFor(l, pl), text: raw,
-        qty: qtyLab ? nextAfter(qtyLab, INPUT, el) : null,
+        qty: null,
         date: mhdLab ? nextAfter(mhdLab, INPUT, el) : null,
         unit: unitLab ? nextAfter(unitLab, 'select', el) : null,
         type: typeLab ? nextAfter(typeLab, 'select', el) : null,
         split: splitLab ? nextAfter(splitLab, BTN, el) : null,
         bcBtn: ent.length ? ent[0] : null,
         enterLab: enterLab,
-        gewLab: gewLab
+        gewLab: gewLab,
+        qtyLab: qtyLab
       });
+    });
+    rows.forEach(function(r){
+      var q = r.qtyLab ? nextAfter(r.qtyLab, INPUT, r.el) : null;
+      if (q && r.date && q === r.date) q = null;
+      if (!q) q = qtyFallback(r.el, [r.date]);
+      r.qty = q;
     });
     return rows;
   }
@@ -203,7 +245,7 @@
   function rowView(r, i, codes){
     return {
       i: i, pos: r.pos, article: r.article, name: r.name,
-      qty: r.qty ? r.qty.value : null,
+      qty: r.qty ? r.qty.value : null, hasQty: !!r.qty, qtyShown: shownQty(r.el),
       hasMhd: !!r.date, mhd: r.date ? r.date.value : '',
       unit: r.unit ? selText(r.unit) : '', unitSet: !!(r.unit && r.unit.value && !RX_PH.test(norm(selText(r.unit)))),
       type: r.type ? selText(r.type) : '',
@@ -267,8 +309,16 @@
 
   CMD.setQty = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
-    var r = g.r; if (!r.qty) return { ok: false, msg: 'Нет поля «Количество» у «' + r.name + '».' };
+    var r = g.r;
     var v = parseInt(a.value, 10); if (isNaN(v) || v < 1) return { ok: false, msg: 'Количество должно быть числом больше нуля.' };
+    if (!r.qty) {
+      // у палеты на сайте нет поля ввода: количество показано текстом («9 Stck»), пока товар в одной палете
+      var sh = parseInt(shownQty(r.el), 10);
+      if (!isNaN(sh) && sh === v) return { ok: true, noField: true };
+      return { ok: false, msg: 'У строки ' + (a.i + 1) + ' «' + r.name + '» на сайте нет поля «Количество»' +
+        (!isNaN(sh) ? ' (сайт показывает ' + sh + ', нужно ' + v + '). Если принимаете меньше — нажмите «Разделить на палеты» и задайте количество у каждой палеты.' : '.') +
+        ' [' + rowDump(r.el) + ']' };
+    }
     if (qtyOf(r.qty) !== v) {
       window.__wmsAllowFocus = true;
       try { r.qty.focus(); } catch (x) {}
@@ -284,7 +334,12 @@
   // если сайт вернул прежнее число — «+» / «−» нужное число раз (до 200)
   CMD.fixQty = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
-    var inp = g.r.qty; if (!inp) return { ok: false, msg: 'Нет поля «Количество».' };
+    var inp = g.r.qty;
+    if (!inp) {
+      var sh2 = parseInt(shownQty(g.r.el), 10), v2 = parseInt(a.value, 10);
+      if (!isNaN(sh2) && sh2 === v2) return { ok: true, noField: true };
+      return { ok: false, msg: 'У строки ' + (a.i + 1) + ' на сайте нет поля «Количество». [' + rowDump(g.r.el) + ']' };
+    }
     var cur = qtyOf(inp), v = parseInt(a.value, 10), b = qtyButtons(inp);
     var step = cur < v ? b.plus : b.minus, n = Math.abs(v - cur);
     if (!n) return { ok: true };
@@ -447,8 +502,29 @@
     try { e.click(); } catch (x) {}
   }
   function codepicker(){
-    var l = all('codepicker,.codepicker').filter(vis);
+    var l = all('codepicker,.codepicker,[class*=codepicker]').filter(vis);
     return l.length ? l[0] : null;
+  }
+  // есть ли на странице хоть что-то от панели ввода (даже скрытое)
+  function panelAny(){
+    return all('codepicker,[class*=codepicker]').length > 0 || !!readyAnchor();
+  }
+  // нажатие «пальцем»: полная цепочка touch + pointer + mouse + click, сначала по значку внутри кнопки, затем по самой кнопке
+  function tapHard(b){
+    try { b.scrollIntoView({ block: 'center' }); } catch (x) {}
+    var r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    var tg = [b.querySelector('i,svg,span') || b, b];
+    tg.forEach(function(e){
+      try { e.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, view: window })); } catch (x) {}
+      ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(t){
+        try {
+          e.dispatchEvent(/^pointer/.test(t)
+            ? new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, view: window, clientX: cx, clientY: cy })
+            : new MouseEvent(t, { bubbles: true, cancelable: true, view: window, button: 0, clientX: cx, clientY: cy }));
+        } catch (x) {}
+      });
+      try { e.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, view: window })); } catch (x) {}
+    });
   }
   function compact(h, n){ return String(h || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim().slice(n < 0 ? n : 0, n < 0 ? undefined : n); }
   // Все видимые кликабельные элементы страницы (без повторов): по ним сравниваем «до» и «после» нажатия значка.
@@ -472,7 +548,8 @@
   }
   function bcDiag(r){
     var all1 = all('codepicker,.codepicker');
-    var d = 'codepicker: ' + all1.length + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
+    var any1 = all('[class*=codepicker]');
+    var d = 'codepicker: ' + all1.length + ' (любых классов codepicker: ' + any1.length + ', видимых ' + any1.filter(vis).length + '); панель «Bereit»: ' + (readyAnchor() ? 'есть' : 'нет') + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
     var f = freshIcons(r);
     d += '; новых элементов: ' + f.length + (f.length ? ' [' + f.slice(0, 5).map(brief).join(', ') + ']' : '');
     try { d += '; текст в конце строки: «' + String(r.el.innerText || '').replace(/\s+/g, ' ').trim().slice(-150) + '»'; } catch (x) {}
@@ -536,8 +613,16 @@
       }
     }
     if (!kb) {
+      // панели нет совсем (ни видимой, ни скрытой) и значок не включился: нажатие не дошло до сайта — повторяем более «настоящим» нажатием
+      var n = a.n || 0;
+      if (r.bcBtn && !bcOn(r.bcBtn) && !panelAny() && (n === 2 || n === 5 || n === 8)) {
+        window.__cgBcSnap = clk(); window.__cgSimScan = true; window.__cgNoCam = true;
+        setTimeout(function(){ window.__cgSimScan = false; window.__cgNoCam = false; }, 4000);
+        tapHard(r.bcBtn);
+        return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно (способ ' + (n === 2 ? 1 : n === 5 ? 2 : 3) + ')' };
+      }
       // значок штрихкода выключен и панели нет: мог переключиться обратно — нажимаем ещё раз (один раз)
-      if (a.retoggle && r.bcBtn && !bcOn(r.bcBtn)) { window.__cgBcSnap = clk(); tap(r.bcBtn); return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно' }; }
+      if (a.retoggle && r.bcBtn && !bcOn(r.bcBtn) && !panelAny()) { window.__cgBcSnap = clk(); tap(r.bcBtn); return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно' }; }
       return { ok: true, wait: true, dbg: bcDiag(r) };
     }
     window.__cgBcSnap2 = clk();

@@ -231,7 +231,7 @@ object OrderRecv {
             val o = arr.optJSONObject(i) ?: continue
             val prev = old.getOrNull(i)?.takeIf { it.article == o.str("article") }
             val row = Row(i, o.str("pos"), o.str("article"), o.str("name"))
-            row.qty = o.str("qty")
+            row.qty = o.str("qty").ifEmpty { o.str("qtyShown") }
             row.qtyIn = if (prev != null && prev.qtyIn != prev.qty) prev.qtyIn else row.qty
             row.hasMhd = o.optBoolean("hasMhd")
             row.mhd = o.str("mhd")
@@ -333,7 +333,7 @@ object OrderRecv {
         val r = call(app, "read", JSONObject().put("codes", JSONArray())) ?: return null
         val arr = r.optJSONArray("rows") ?: return null
         val o = arr.optJSONObject(idx) ?: return null
-        return o.str("qty").replace(Regex("[^0-9\\-]"), "").toIntOrNull()
+        return o.str("qty").ifEmpty { o.str("qtyShown") }.replace(Regex("[^0-9\\-]"), "").toIntOrNull()
     }
 
     private suspend fun setQtyVerified(app: Context, row: Row, v: Int): Boolean {
@@ -472,7 +472,7 @@ object OrderRecv {
             var kbdDbg = ""
             for (t in 0 until 12) {
                 delay(500)
-                st = call(app, "bcKbd", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 4).put("retoggle", t == 6))
+                st = call(app, "bcKbd", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 4).put("retoggle", t == 6).put("n", t))
                 if (st == null || !st.optBoolean("ok")) break
                 if (!st.optBoolean("wait")) break
                 kbdDbg = st.str("dbg")
