@@ -282,8 +282,28 @@ object OrderScan {
         }
     } ?: ""
 
-    /** null — нужная страница открыта; иначе текст ошибки по-русски. */
+    /**
+     * null — нужная страница открыта; иначе текст ошибки по-русски.
+     * Сначала работаем в фоновой вкладке. Если в ней открыть документ не вышло, на 10 минут возвращаемся на видимый сайт
+     * (как было раньше) и пробуем ещё раз: дальше все шаги идут уже на нём.
+     */
     internal suspend fun ensurePage(app: Context, s: Sess): String? {
+        val onBg = CoglasWeb.bgUsable()
+        val first = ensurePageOnce(app, s)
+        if (first == null || !onBg) return first
+        CoglasWeb.bgPause(10 * 60 * 1000L)
+        val second = ensurePageOnce(app, s) ?: return null
+        return second + " Фоновая вкладка тоже не смогла: " + first.takeLast(120)
+    }
+
+    private suspend fun ensurePageOnce(app: Context, s: Sess): String? {
+        val where = if (CoglasWeb.bgUsable()) "фон" else "сайт"
+        var dbg = ""
+        val r = ensurePageRun(app, s) { dbg = it }
+        return if (r == null) null else if (dbg.isEmpty()) r else "$r [$where: $dbg]"
+    }
+
+    private suspend fun ensurePageRun(app: Context, s: Sess, onDbg: (String) -> Unit): String? {
         var st = "{\"s\":{}}"
         var menuTries = 0
         var waitUntil = 0L
@@ -303,6 +323,7 @@ object OrderScan {
             if (raw.isEmpty() || raw == "null") continue
             val o = try { JSONObject(raw) } catch (e: Exception) { return raw.take(160) }
             o.optJSONObject("st")?.let { st = it.toString() }
+            o.optString("dbg").takeIf { it.isNotEmpty() }?.let(onDbg)
             when (o.optString("status")) {
                 "ready" -> return null
                 "error" -> return o.optString("msg").ifEmpty { "Не удалось открыть документ на сайте." }

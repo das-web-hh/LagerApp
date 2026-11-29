@@ -1162,7 +1162,12 @@ object CoglasWeb {
     @Volatile var bgReady = false
     private var bgReloads = 0
 
-    fun bgUsable(): Boolean = bgReady && bg != null
+    @Volatile private var bgPausedUntil = 0L
+
+    fun bgUsable(): Boolean = bgReady && bg != null && System.currentTimeMillis() >= bgPausedUntil
+
+    /** Фоновая вкладка не справилась: на это время автоматика работает на видимом сайте. */
+    fun bgPause(ms: Long) { bgPausedUntil = System.currentTimeMillis() + ms }
 
     private fun bgCheck(w: WebView) {
         w.evaluateJavascript("(document.querySelector('input[type=password]')?'login':'ok')") { raw ->

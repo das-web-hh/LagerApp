@@ -722,6 +722,8 @@
     } catch (e) {
       res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };
     }
+    // для диагностики: какой тип страницы и заголовок видит скрипт
+    try { res.dbg = kind() + ' | ' + String(title() || '').slice(0, 40); } catch (x) {}
     res.st = st;
     return JSON.stringify(res);
   };
