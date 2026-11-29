@@ -417,6 +417,8 @@
   }
   // поле для ручного ввода кода (после значка клавиатуры): видимое текстовое поле вне количества и даты строк
   function bcInput(){
+    var mi = all('.codepicker-manual-input input,.codepicker input').filter(function(e){ return vis(e) && !e.disabled && !e.readOnly && !RX_READY2.test((e.placeholder || '') + ' ' + (e.value || '')); });
+    if (mi.length) return mi[mi.length - 1];
     var skip = [];
     collectRows().forEach(function(r){ if (r.qty) skip.push(r.qty); if (r.date) skip.push(r.date); });
     var l = all(INPUT).filter(function(e){
@@ -442,15 +444,53 @@
     });
     try { e.click(); } catch (x) {}
   }
+  function codepicker(){
+    var l = all('codepicker,.codepicker').filter(vis);
+    return l.length ? l[0] : null;
+  }
+  function compact(h, n){ return String(h || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim().slice(n < 0 ? n : 0, n < 0 ? undefined : n); }
+  function bcDiag(r){
+    var all1 = all('codepicker,.codepicker');
+    var d = 'codepicker на странице: ' + all1.length + ' (видимых ' + all1.filter(vis).length + ')';
+    d += '; кнопка «Erfassen»: ' + (r.bcBtn ? compact(r.bcBtn.innerHTML, 90) || 'пустая' : 'нет');
+    try { d += '; конец строки: ' + compact(r.el.innerHTML, -220); } catch (x) {}
+    return d;
+  }
+  // открыть панель ввода: нажимаем значок штрихкода только если панель ещё не открыта (значок работает как переключатель)
+  CMD.bcOpen = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    if (codepicker() || readyAnchor()) return { ok: true, already: true };
+    if (!g.r.bcBtn) return { ok: false, msg: 'Нет значка штрихкода в строке ' + (a.i + 1) + '.' };
+    window.__cgSimScan = true;
+    setTimeout(function(){ window.__cgSimScan = false; }, 2500);
+    window.__cgNoCam = true;
+    setTimeout(function(){ window.__cgNoCam = false; }, 3000);
+    tap(g.r.bcBtn);
+    return { ok: true };
+  };
   CMD.bcKbd = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
     if (bcInput()) return { ok: true, state: 'input' };
-    var anc = readyAnchor();
-    var dbg = 'панель «Bereit zum scannen»: ' + (anc ? 'есть' : 'нет');
-    var kb = null, k, list = [];
-    if (anc) {
-      // значки панели: поднимаемся от надписи, пока рядом не найдутся значки; клавиатура — по имени, иначе левый
-      var p = anc, i;
+    var pn = codepicker(), anc = readyAnchor();
+    if (!pn && !anc) {
+      // панели нет: возможно, значок успел переключиться обратно — нажимаем его ещё раз (один раз)
+      if (a.retoggle && g.r.bcBtn) { tap(g.r.bcBtn); return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно' }; }
+      return { ok: true, wait: true, dbg: bcDiag(g.r) };
+    }
+    var kb = null, k, dbg = 'панель: ' + (pn ? 'codepicker' : 'по надписи');
+    if (pn) {
+      // клавиатура: значок с «keyboard» в имени; иначе кнопка панели, которая не камера и не галочка
+      var ks = all('[class*=keyboard]', pn).filter(vis);
+      if (ks.length) kb = tgtOf(ks[0]);
+      if (!kb) {
+        var bs = all('.codepicker-btn,a,button', pn).filter(function(e){
+          return vis(e) && !/camerabarcodescanner|manual-submit/.test(sigOf(e)) && !e.closest('.camerabarcodescanner-btn,.codepicker-manual-submit-btn');
+        });
+        if (bs.length) { bs.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; }); kb = bs[0]; }
+      }
+    }
+    if (!kb && anc) {
+      var p = anc, i, list = [];
       for (i = 0; i < 5 && p && p !== document.body && !list.length; i++, p = p.parentElement) {
         var seen = [];
         all(CLICKABLE2, p).forEach(function(e){
@@ -461,25 +501,13 @@
         });
         list = seen;
       }
-      dbg += ', значков рядом: ' + list.length;
       for (k = 0; k < list.length; k++) if (RX_KBD.test(sigOf(list[k]))) { kb = list[k]; break; }
       if (!kb && list.length) {
         list.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
         if (list.length >= 2 || a.fallback) kb = list[0];
       }
     }
-    if (!kb) {
-      // запасной поиск: значок клавиатуры по имени где угодно на странице (кроме верхней панели)
-      var any = all(CLICKABLE2).filter(vis).map(tgtOf).filter(function(e, i, arr){
-        return arr.indexOf(e) === i && RX_KBD.test(sigOf(e)) && !e.closest('header,nav,.navbar,.topbar,.navbar-mobile');
-      });
-      dbg += ', значков клавиатуры на странице: ' + any.length;
-      if (any.length) kb = any[any.length - 1];
-    }
-    if (!kb) {
-      var bb = g.r.bcBtn ? sigOf(g.r.bcBtn).slice(0, 120) : 'нет';
-      return { ok: true, wait: true, dbg: dbg + '; кнопка у «Erfassen»: ' + bb };
-    }
+    if (!kb) return { ok: true, wait: true, dbg: dbg + '; значок клавиатуры не найден; ' + bcDiag(g.r) };
     tap(kb);
     return { ok: true, state: 'kbd' };
   };
@@ -501,6 +529,8 @@
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
     var inp = bcInput();
     if (!inp) return { ok: true, wait: true };
+    var own = all('.codepicker-manual-submit-btn button,.codepicker-manual-submit-btn a,button.codepicker-manual-submit-btn,a.codepicker-manual-submit-btn,.codepicker .fa-check').filter(vis)[0];
+    if (own) { tap(tgtOf(own)); return { ok: true, done: true, via: 'site-check' }; }
     var ir = inp.getBoundingClientRect();
     var cand = all(CLICKABLE2).map(tgtOf).filter(function(b, i, arr){
       if (arr.indexOf(b) !== i || !vis(b) || b.disabled || b === inp || b.contains(inp)) return false;

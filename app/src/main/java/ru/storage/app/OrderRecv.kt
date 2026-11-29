@@ -460,7 +460,7 @@ object OrderRecv {
             pendingRow = row.idx
             pendingAt = System.currentTimeMillis()
             pendingMhd = row.mhd
-            val s = call(app, "bcClick", JSONObject().put("i", row.idx).put("article", row.article).put("noCam", true))
+            val s = call(app, "bcOpen", JSONObject().put("i", row.idx).put("article", row.article))
             if (s == null || !s.optBoolean("ok")) {
                 pendingRow = -1
                 error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }
@@ -471,7 +471,7 @@ object OrderRecv {
             var kbdDbg = ""
             for (t in 0 until 12) {
                 delay(500)
-                st = call(app, "bcKbd", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 4))
+                st = call(app, "bcKbd", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 4).put("retoggle", t == 6))
                 if (st == null || !st.optBoolean("ok")) break
                 if (!st.optBoolean("wait")) break
                 kbdDbg = st.str("dbg")
