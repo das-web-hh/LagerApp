@@ -430,7 +430,9 @@
         return true;
       } catch (x) { return false; }
     });
-    return l.length ? l[l.length - 1] : null;
+    var nl = l.filter(function(e){ return (window.__cgBcInps || []).indexOf(e) < 0; });
+    var pick = nl.length ? nl : l;
+    return pick.length ? pick[pick.length - 1] : null;
   }
   // нажатие «как пальцем»: полная цепочка событий (часть значков сайта слушает не click, а pointer/mouse)
   function tap(e){
@@ -449,45 +451,62 @@
     return l.length ? l[0] : null;
   }
   function compact(h, n){ return String(h || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ').trim().slice(n < 0 ? n : 0, n < 0 ? undefined : n); }
+  // Все видимые кликабельные элементы страницы (без повторов): по ним сравниваем «до» и «после» нажатия значка.
+  function clk(){
+    var seen = [];
+    all(CLICKABLE2).forEach(function(e){ if (!vis(e)) return; var t = tgtOf(e); if (seen.indexOf(t) < 0) seen.push(t); });
+    return seen;
+  }
+  function brief(e){
+    try { var c = typeof e.className === 'string' ? e.className : ((e.className && e.className.baseVal) || ''); return e.tagName.toLowerCase() + (c ? '.' + String(c).trim().split(/\s+/).slice(0, 3).join('.') : ''); } catch (x) { return '?'; }
+  }
+  // значок штрихкода в состоянии «включено»: на нём галочка вместо штрихкода
+  function bcOn(b){ return !!b && !/barcode/i.test(b.innerHTML || '') && /<i|<svg|<img/i.test(b.innerHTML || ''); }
+  // новые элементы панели ввода: появились после нажатия значка и лежат не выше него
+  function freshIcons(r){
+    var snap = window.__cgBcSnap || [], top = r.bcBtn ? r.bcBtn.getBoundingClientRect().top - 4 : 0;
+    return clk().filter(function(e){
+      if (snap.indexOf(e) >= 0 || e === r.bcBtn || (r.bcBtn && r.bcBtn.contains(e))) return false;
+      return e.getBoundingClientRect().top >= top;
+    });
+  }
   function bcDiag(r){
     var all1 = all('codepicker,.codepicker');
-    var d = 'codepicker на странице: ' + all1.length + ' (видимых ' + all1.filter(vis).length + ')';
-    d += '; кнопка «Erfassen»: ' + (r.bcBtn ? compact(r.bcBtn.innerHTML, 90) || 'пустая' : 'нет');
-    try { d += '; конец строки: ' + compact(r.el.innerHTML, -220); } catch (x) {}
+    var d = 'codepicker: ' + all1.length + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
+    var f = freshIcons(r);
+    d += '; новых элементов: ' + f.length + (f.length ? ' [' + f.slice(0, 5).map(brief).join(', ') + ']' : '');
     return d;
   }
-  // открыть панель ввода: нажимаем значок штрихкода только если панель ещё не открыта (значок работает как переключатель)
+  // открыть панель ввода (значок штрихкода — переключатель): запоминаем страницу ДО нажатия, чтобы потом найти, что появилось
   CMD.bcOpen = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
-    if (codepicker() || readyAnchor()) return { ok: true, already: true };
-    if (!g.r.bcBtn) return { ok: false, msg: 'Нет значка штрихкода в строке ' + (a.i + 1) + '.' };
-    window.__cgSimScan = true;
-    setTimeout(function(){ window.__cgSimScan = false; }, 2500);
-    window.__cgNoCam = true;
-    setTimeout(function(){ window.__cgNoCam = false; }, 3000);
-    tap(g.r.bcBtn);
+    var b = g.r.bcBtn;
+    if (!b) return { ok: false, msg: 'Нет значка штрихкода в строке ' + (a.i + 1) + '.' };
+    window.__cgSimScan = true; setTimeout(function(){ window.__cgSimScan = false; }, 4000);
+    window.__cgNoCam = true; setTimeout(function(){ window.__cgNoCam = false; }, 5000);
+    window.__cgBcInps = all(INPUT).filter(vis);
+    if (bcOn(b)) {
+      // уже включено (осталось от прошлой попытки): выключаем, запоминаем страницу и включаем снова
+      tap(b);
+      setTimeout(function(){
+        window.__cgBcSnap = clk(); window.__cgBcInps = all(INPUT).filter(vis);
+        var g2 = rowAt(a.i, a.article); if (!g2.err && g2.r.bcBtn) tap(g2.r.bcBtn);
+      }, 700);
+      return { ok: true, reopened: true };
+    }
+    window.__cgBcSnap = clk();
+    tap(b);
     return { ok: true };
   };
   CMD.bcKbd = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
     if (bcInput()) return { ok: true, state: 'input' };
+    var r = g.r, kb = null, k;
+    // 1) по именам сайта и по надписи (если они есть)
     var pn = codepicker(), anc = readyAnchor();
-    if (!pn && !anc) {
-      // панели нет: возможно, значок успел переключиться обратно — нажимаем его ещё раз (один раз)
-      if (a.retoggle && g.r.bcBtn) { tap(g.r.bcBtn); return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно' }; }
-      return { ok: true, wait: true, dbg: bcDiag(g.r) };
-    }
-    var kb = null, k, dbg = 'панель: ' + (pn ? 'codepicker' : 'по надписи');
     if (pn) {
-      // клавиатура: значок с «keyboard» в имени; иначе кнопка панели, которая не камера и не галочка
       var ks = all('[class*=keyboard]', pn).filter(vis);
       if (ks.length) kb = tgtOf(ks[0]);
-      if (!kb) {
-        var bs = all('.codepicker-btn,a,button', pn).filter(function(e){
-          return vis(e) && !/camerabarcodescanner|manual-submit/.test(sigOf(e)) && !e.closest('.camerabarcodescanner-btn,.codepicker-manual-submit-btn');
-        });
-        if (bs.length) { bs.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; }); kb = bs[0]; }
-      }
     }
     if (!kb && anc) {
       var p = anc, i, list = [];
@@ -502,12 +521,24 @@
         list = seen;
       }
       for (k = 0; k < list.length; k++) if (RX_KBD.test(sigOf(list[k]))) { kb = list[k]; break; }
-      if (!kb && list.length) {
-        list.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
-        if (list.length >= 2 || a.fallback) kb = list[0];
+      if (!kb && list.length >= 2) { list.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; }); kb = list[0]; }
+    }
+    // 2) по структуре: что появилось на странице после нажатия значка (клавиатура слева, сканер справа)
+    if (!kb) {
+      var fr = freshIcons(r);
+      var named = fr.filter(function(e){ return RX_KBD.test(sigOf(e)); });
+      if (named.length) kb = named[0];
+      else if (fr.length >= 2 || (fr.length === 1 && a.fallback)) {
+        fr.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
+        kb = fr[0];
       }
     }
-    if (!kb) return { ok: true, wait: true, dbg: dbg + '; значок клавиатуры не найден; ' + bcDiag(g.r) };
+    if (!kb) {
+      // значок штрихкода выключен и панели нет: мог переключиться обратно — нажимаем ещё раз (один раз)
+      if (a.retoggle && r.bcBtn && !bcOn(r.bcBtn)) { window.__cgBcSnap = clk(); tap(r.bcBtn); return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно' }; }
+      return { ok: true, wait: true, dbg: bcDiag(r) };
+    }
+    window.__cgBcSnap2 = clk();
     tap(kb);
     return { ok: true, state: 'kbd' };
   };
@@ -537,6 +568,9 @@
       var br = b.getBoundingClientRect();
       return br.top >= ir.bottom - 6 && br.top - ir.bottom < 220 && !RX_KBD.test(sigOf(b));
     });
+    var sn2 = window.__cgBcSnap2 || [];
+    var cn = cand.filter(function(b){ return sn2.indexOf(b) < 0; });
+    if (cn.length) cand = cn;
     var ok = null, i;
     for (i = 0; i < cand.length; i++) if (RX_CHECK.test(sigOf(cand[i]))) { ok = cand[i]; break; }
     if (!ok) {

@@ -467,6 +467,7 @@ object OrderRecv {
                 return@guard
             }
             // как человек: значок штрихкода -> значок клавиатуры -> поле -> набрать номер -> галочка
+            if (s.optBoolean("reopened")) delay(1000) // панель была включена: сначала выключается и включается заново
             var st: JSONObject? = null
             var kbdDbg = ""
             for (t in 0 until 12) {
