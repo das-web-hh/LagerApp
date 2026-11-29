@@ -756,7 +756,7 @@
       var k = kind();
       var now = Date.now();
       if (!S.stage) {
-        if (job.mode === 'manual') { S.stage = 'select'; S.at = now; S.number = job.number || ''; }
+        if (job.mode === 'manual' || job.mode === 'next') { S.stage = 'select'; S.at = now; S.number = job.number || ''; }
         else S.stage = 'open';
       }
 
@@ -907,6 +907,17 @@
           res = (now - S.clicked2 > 12000)
             ? { status: 'error', msg: 'Окно оприходования не открылось. ' + (openMenuVisible() ? 'Открылся выпадающий список (нажалась стрелка). ' : '') + alertText() }
             : { status: 'wait', msg: '' };
+        } else if (job.mode === 'next') {
+          // «Далее»: как человек — нажать «Ручное оприходование (поз.)» с тем, что уже отмечено на сайте
+          if (k !== 'note') {
+            res = (now - S.at > 15000) ? { status: 'error', msg: 'На сайте не открыта страница накладной. Ничего не нажато.' } : { status: 'wait', msg: '' };
+          } else if (!selectedCount()) {
+            res = { status: 'error', msg: 'На сайте ни одна позиция не отмечена. Отметьте позицию галочкой (в приложении или на сайте) и нажмите «Далее».' };
+          } else {
+            var mbn = findMainBtn(RX_MANUAL_POS);
+            if (!mbn) res = (bump(st, 'nomanual') > 10) ? { status: 'error', msg: 'Не нашёл кнопку «Ручное оприходование (поз.)».' } : { status: 'wait', msg: '' };
+            else { S.clicked2 = now; click(mbn); res = { status: 'acted', msg: 'Открываю окно оприходования…' }; }
+          }
         } else if (job.items.some(function(i){ return !i.article; })) {
           res = { status: 'error', msg: 'У части товаров неизвестен артикул, автоматически отметить их нельзя.' };
         } else if (job.mode === 'manual' && k !== 'note') {

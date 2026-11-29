@@ -162,6 +162,43 @@ object OrderNote {
         }
     }
 
+    /**
+     * Кнопка «Далее» в окне «Накладные»: на фоне нажимается «Ручное оприходование (поз.)» (Manuelle Vereinnahmung (Pos) offener Menge)
+     * с теми позициями, что уже отмечены на сайте. Никакого поиска и сверки артикулов. Следующее окно открывается и на сайте, и в приложении.
+     * Если на сайте уже открыто окно оприходования / приход товара / форма позиции — просто открывается окно приложения.
+     */
+    fun next(ctx: Context, s: OrderScan.Sess) {
+        if (s.noteRunning) return
+        s.noteError = ""
+        s.noteDone = ""
+        s.noteAsk = false
+        s.noteGo = false
+        s.noteCancel = false
+        s.warn = ""
+        s.error = ""
+        val app = ctx.applicationContext
+        s.noteRunning = true
+        s.noteBusy = "Открываю следующее окно…"
+        scope.launch {
+            try {
+                val k = OrderRecv.siteKind(app)
+                if (k == "collect" || k == "receipt" || k == "position") {
+                    OrderRecv.openDialog(app)
+                } else {
+                    drive(app, s, true, emptyList(), emptyList(), null, direct = true)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                s.noteError = "Ошибка автоматики: " + (e.message ?: "неизвестно")
+            } finally {
+                s.noteRunning = false
+                s.noteBusy = ""
+                s.noteAsk = false
+            }
+        }
+    }
+
     private suspend fun abort() {
         try { OrderScan.js("window.__cgNoteAbort ? window.__cgNoteAbort() : 'none'") } catch (e: Exception) { }
     }
@@ -174,10 +211,10 @@ object OrderNote {
         else -> "Открываю форму накладной…"
     }
 
-    private fun payload(s: OrderScan.Sess, manual: Boolean, recs: List<NoteLinks.Rec>, go: Boolean): String {
+    private fun payload(s: OrderScan.Sess, manual: Boolean, recs: List<NoteLinks.Rec>, go: Boolean, direct: Boolean = false): String {
         val its = JSONArray()
         recs.forEach { its.put(JSONObject().put("article", it.article).put("name", it.name)) }
-        return JSONObject().put("order", s.number).put("number", s.number).put("mode", if (manual) "manual" else "form")
+        return JSONObject().put("order", s.number).put("number", s.number).put("mode", if (direct) "next" else if (manual) "manual" else "form")
             .put("count", recs.size).put("items", its).put("go", go)
             .put("waybill", s.noteWb.trim()).put("truck", s.noteTruck.trim()).put("date", s.noteDate.trim()).toString()
     }
@@ -202,12 +239,12 @@ object OrderNote {
     /** Общий цикл: страница нужного документа должна быть открыта на сайте; дальше команды скрипта auto.js (__cgNoteTick). */
     private suspend fun drive(
         app: Context, s: OrderScan.Sess, manual: Boolean, recs: List<NoteLinks.Rec>,
-        snapshot: List<OrderScan.Item>, sessionRecs: List<NoteLinks.Rec>?
+        snapshot: List<OrderScan.Item>, sessionRecs: List<NoteLinks.Rec>?, direct: Boolean = false
     ) {
         s.warn = ""
         val err = OrderScan.ensurePage(app, s)
         if (err != null) { s.noteError = err; return }
-        if (manual && recs.isEmpty()) s.warn = "Запомненных товаров нет: беру то, что вы уже отметили на сайте."
+        if (manual && !direct && recs.isEmpty()) s.warn = "Запомненных товаров нет: беру то, что вы уже отметили на сайте."
         var st = "{\"s\":{}}"
         var t0 = System.currentTimeMillis()
         var lastProgress = t0
@@ -232,7 +269,7 @@ object OrderNote {
             delay(600)
             val now = System.currentTimeMillis()
             if (now - t0 > 240000L) { fail("Работа заняла больше четырёх минут."); return }
-            val raw = OrderScan.js("(window.__cgNoteTick ? window.__cgNoteTick(" + q(payload(s, manual, recs, go)) + "," + q(st) + ") : 'nohook')")
+            val raw = OrderScan.js("(window.__cgNoteTick ? window.__cgNoteTick(" + q(payload(s, manual, recs, go, direct)) + "," + q(st) + ") : 'nohook')")
             if (raw == "nohook") {
                 if (injected) { fail("Скрипт сайта не загрузился. Откройте вкладку «Сайт» и повторите."); return }
                 injected = true
@@ -295,7 +332,7 @@ object OrderNote {
                         s.banner = ""
                         try { OrderRecv.armAfterNote(app, null) } catch (e: Exception) { }
                     } else {
-                        s.noteDone = "Товары отмечены, на сайте открыто окно оприходования."
+                        s.noteDone = if (direct) "Открыто окно оприходования." else "Товары отмечены, на сайте открыто окно оприходования."
                         try { OrderRecv.armAfterNote(app, sessionRecs) } catch (e: Exception) { }
                     }
                     return

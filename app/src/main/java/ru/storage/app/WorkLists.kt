@@ -423,12 +423,22 @@ private fun ScanPanel(s: OrderScan.Sess, picks: List<Pair<String, Int>> = emptyL
         val rctx = LocalContext.current
         Button(
             onClick = {
-                if (picks.isNotEmpty()) { OrderScan.receiveSelected(rctx, s, picks); onPicksUsed() }
-                else OrderNote.press(rctx, s)
+                if (s.kind == "orders") {
+                    if (picks.isNotEmpty()) { OrderScan.receiveSelected(rctx, s, picks); onPicksUsed() }
+                    else OrderNote.press(rctx, s)
+                } else {
+                    // «Накладные»: «Далее» = нажать на сайте «Ручное оприходование (поз.)» и открыть следующее окно
+                    if (picks.isNotEmpty()) { OrderScan.receiveSelected(rctx, s, picks); onPicksUsed() }
+                    else OrderNote.next(rctx, s)
+                }
             },
             enabled = !s.noteRunning && s.busy.isEmpty() && s.cands.isEmpty(),
             modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text(if (picks.isNotEmpty()) "Оприходовать выбранные (${picks.size})" else "Оприходование / Приход товара", fontSize = 16.sp) }
+        ) { Text(
+            if (s.kind != "orders") "Далее"
+            else if (picks.isNotEmpty()) "Оприходовать выбранные (${picks.size})" else "Оприходование / Приход товара",
+            fontSize = 16.sp
+        ) }
     }
     if (s.noteAsk) NoteDialog(s)
     if (OrderRecv.open) RecvDialog()
