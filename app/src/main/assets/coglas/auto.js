@@ -887,7 +887,7 @@
         } else {
           var onNum = bodyText().indexOf(norm(S.number)) >= 0;
           var t = title();
-          if (k !== 'addnote' && onNum && (k === 'note' || /^(накладная|lieferschein)$/.test(t))) {
+          if (k !== 'addnote' && onNum && (k === 'note' || k === 'other' || /^(накладная|lieferschein|накладные|lieferscheine)$/.test(t))) {
             S.created = now; S.stage = 'select'; S.sel = null; S.at = now;
             res = { status: 'acted', msg: 'Накладная ' + S.number + ' создана. Отмечаю товары…' };
           } else if (k === 'addnote' && now - S.sub > 3000 && alertText()) {
@@ -932,6 +932,7 @@
     } catch (e) {
       res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };
     }
+    try { res.dbg = kind() + ' | ' + String(title() || '').slice(0, 40) + ' | номер на странице: ' + (S.number ? (bodyText().indexOf(norm(S.number)) >= 0 ? 'да' : 'нет') : '?'); } catch (x) {}
     res.st = st;
     res.created = !!S.created;
     res.phase = S.stage || 'open';

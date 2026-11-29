@@ -218,7 +218,9 @@ object OrderNote {
         var go = false
         val warns = LinkedHashSet<String>()
         if (s.warn.isNotEmpty()) warns.add(s.warn)
-        suspend fun fail(msg: String) {
+        var lastDbg = ""
+        suspend fun fail(msg0: String) {
+            val msg = if (lastDbg.isEmpty()) msg0 else "$msg0 [страница: $lastDbg]"
             if (!submitted) abort()
             s.noteError = when {
                 created -> "Накладная создана, но товары не отмечены автоматически: $msg Откройте её на вкладке «Сайт» и продолжите вручную."
@@ -243,6 +245,7 @@ object OrderNote {
             }
             val o = try { JSONObject(raw) } catch (e: Exception) { fail(raw.take(160)); return }
             o.optJSONObject("st")?.let { st = it.toString() }
+            o.optString("dbg").takeIf { it.isNotEmpty() }?.let { lastDbg = it }
             submitted = o.optBoolean("submitted", submitted)
             if (!created && o.optBoolean("created")) {
                 // накладная создана: запоминаем связку сразу, дальше идёт отметка товаров
