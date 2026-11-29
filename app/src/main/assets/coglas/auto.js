@@ -208,7 +208,7 @@
     if (S.stage === 'reset') {
       var cnt = selectedCount();
       if (cnt && !S.resetClicked) {
-        var rb = findBtn(/снять выбор со всех страниц|auswahl.*aller seiten/);
+        var rb = findBtn(/снять выбор со всех страниц|alle seiten abw|auswahl.*aller seiten/);
         S.resetClicked = now;
         if (rb) { click(rb); return { state: 'acted', msg: 'Снимаю старый выбор…' }; }
       }
@@ -859,7 +859,8 @@
           var onNum = bodyText().indexOf(norm(S.number)) >= 0;
           var t = title();
           if (k !== 'addnote' && onNum && (k === 'note' || /^(накладная|lieferschein)$/.test(t))) {
-            res = { status: 'done', msg: 'Накладная ' + S.number + ' создана.' };
+            S.created = now; S.stage = 'select'; S.sel = null; S.at = now;
+            res = { status: 'acted', msg: 'Накладная ' + S.number + ' создана. Отмечаю товары…' };
           } else if (k === 'addnote' && now - S.sub > 3000 && alertText()) {
             res = { status: 'error', msg: 'Сайт не создал накладную: ' + alertText() };
           } else if (now - S.sub > 25000) {
@@ -869,11 +870,37 @@
           }
         }
       }
+      // этап 3: страница накладной — снять старый выбор, отметить только запомненные товары по артикулу, «Ручное оприходование (поз.)»
+      if (!res && S.stage === 'select') {
+        if (k === 'collect') {
+          res = { status: 'done', msg: 'Накладная ' + S.number + ' создана, товары отмечены, открыто окно оприходования.' };
+        } else if (S.clicked2) {
+          res = (now - S.clicked2 > 12000)
+            ? { status: 'error', msg: 'Окно оприходования не открылось. ' + (openMenuVisible() ? 'Открылся выпадающий список (нажалась стрелка). ' : '') + alertText() }
+            : { status: 'wait', msg: '' };
+        } else if (job.items.some(function(i){ return !i.article; })) {
+          res = { status: 'error', msg: 'У части товаров неизвестен артикул, автоматически отметить их нельзя.' };
+        } else if (bodyText().indexOf(norm(S.number)) < 0) {
+          res = (now - S.at > 15000) ? { status: 'error', msg: 'На сайте открыта не накладная ' + S.number + '.' } : { status: 'wait', msg: '' };
+        } else {
+          var r3 = selectPositions(job, st);
+          if (r3.state === 'error') res = { status: 'error', msg: r3.msg };
+          else if (r3.state === 'wait') res = { status: 'wait', msg: r3.msg };
+          else if (r3.state === 'acted') res = { status: 'acted', msg: r3.msg, warn: r3.warn };
+          else if (r3.warn && r3.warn.length) res = { status: 'error', msg: r3.warn.join(' ') + ' Отметьте нужное вручную.' };
+          else {
+            var mb3 = findMainBtn(RX_MANUAL_POS);
+            if (!mb3) res = (bump(st, 'nomanual') > 10) ? { status: 'error', msg: 'Не нашёл кнопку «Ручное оприходование (поз.)».' } : { status: 'wait', msg: '' };
+            else { S.clicked2 = now; click(mb3); res = { status: 'acted', msg: 'Открываю окно оприходования…' }; }
+          }
+        }
+      }
       if (!res) res = { status: 'wait', msg: '' };
     } catch (e) {
       res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };
     }
     res.st = st;
+    res.created = !!S.created;
     res.phase = S.stage || 'open';
     res.number = S.number || '';
     res.submitted = !!S.sub;

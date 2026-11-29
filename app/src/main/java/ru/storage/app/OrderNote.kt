@@ -146,6 +146,7 @@ object OrderNote {
     private fun phaseText(p: String) = when (p) {
         "fill" -> "Заполняю данные…"
         "submit" -> "Создаю накладную…"
+        "select" -> "Отмечаю товары…"
         else -> "Открываю форму накладной…"
     }
 
@@ -154,23 +155,31 @@ object OrderNote {
         // нужный заказ должен быть открыт на сайте
         val err = OrderScan.ensurePage(app, s)
         if (err != null) { s.noteError = err; return }
-        val payload = JSONObject().put("order", s.number).put("count", s.items.size)
+        val its = JSONArray()
+        s.items.toList().forEach { its.put(JSONObject().put("article", it.article).put("name", it.name)) }
+        val snapshot = s.items.toList()
+        val payload = JSONObject().put("order", s.number).put("count", s.items.size).put("items", its)
             .put("waybill", waybill).put("truck", truck).put("date", date).toString()
         var st = "{\"s\":{}}"
         val t0 = System.currentTimeMillis()
         var lastProgress = t0
         var injected = false
         var submitted = false
+        var created = false
         var lastPhase = ""
         val warns = LinkedHashSet<String>()
         suspend fun fail(msg: String) {
             if (!submitted) abort()
-            s.noteError = if (submitted) "$msg Накладная могла создаться: проверьте список накладных этого заказа на сайте, прежде чем повторять." else msg
+            s.noteError = when {
+                created -> "Накладная создана, но товары не отмечены автоматически: $msg Откройте её на вкладке «Сайт» и продолжите вручную."
+                submitted -> "$msg Накладная могла создаться: проверьте список накладных этого заказа на сайте, прежде чем повторять."
+                else -> msg
+            }
         }
         while (true) {
             delay(600)
             val now = System.currentTimeMillis()
-            if (now - t0 > 120000L) { fail("Создание накладной заняло больше двух минут."); return }
+            if (now - t0 > 240000L) { fail("Создание накладной заняло больше четырёх минут."); return }
             val raw = OrderScan.js("(window.__cgNoteTick ? window.__cgNoteTick(" + q(payload) + "," + q(st) + ") : 'nohook')")
             if (raw == "nohook") {
                 if (injected) { fail("Скрипт сайта не загрузился. Откройте вкладку «Сайт» и повторите."); return }
@@ -185,6 +194,14 @@ object OrderNote {
             val o = try { JSONObject(raw) } catch (e: Exception) { fail(raw.take(160)); return }
             o.optJSONObject("st")?.let { st = it.toString() }
             submitted = o.optBoolean("submitted", submitted)
+            if (!created && o.optBoolean("created")) {
+                // накладная создана: запоминаем связку сразу, дальше идёт отметка товаров
+                created = true
+                NoteLinks.save(app, o.optString("number"), s.number, snapshot)
+                s.items.clear()
+                s.extra.clear()
+                s.banner = ""
+            }
             val phase = o.optString("phase")
             if (phase != lastPhase) { lastPhase = phase; lastProgress = now }
             if (phase.isNotEmpty()) s.noteBusy = phaseText(phase)
@@ -198,8 +215,8 @@ object OrderNote {
                 "error" -> { fail(o.optString("msg").ifEmpty { "Не удалось создать накладную." }); return }
                 "done" -> {
                     val number = o.optString("number")
-                    NoteLinks.save(app, number, s.number, s.items.toList())
-                    s.noteDone = "Накладная $number создана. Найдите её в окне «Накладные»."
+                    if (!created) NoteLinks.save(app, number, s.number, snapshot)
+                    s.noteDone = "Накладная $number создана, товары отмечены, на сайте открыто окно оприходования. Продолжайте на вкладке «Сайт»."
                     s.items.clear()
                     s.extra.clear()
                     s.banner = ""
