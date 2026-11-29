@@ -42,6 +42,14 @@ object OrderScan {
         val queue = ArrayDeque<String>()
         val extra = HashMap<String, Int>()
         var working = false
+        // этап 2: создание накладной (OrderNote)
+        var noteRunning by mutableStateOf(false)
+        var noteBusy by mutableStateOf("")
+        var noteError by mutableStateOf("")
+        var noteDone by mutableStateOf("")
+        var noteWb by mutableStateOf("")
+        var noteTruck by mutableStateOf("")
+        var noteDate by mutableStateOf("")
         fun total(): Int = items.sumOf { it.count }
     }
 
@@ -77,6 +85,10 @@ object OrderScan {
     fun scan(ctx: Context, s: Sess, raw: String) {
         val code = raw.filter { !it.isWhitespace() }
         if (code.isEmpty()) return
+        if (s.noteRunning) {
+            s.warn = "Идёт создание накладной, подождите: скан сейчас не принимается."
+            return
+        }
         if (s.cands.isNotEmpty()) {
             s.warn = "Сначала выберите товар из списка (или отмените выбор)."
             return
@@ -224,14 +236,14 @@ object OrderScan {
 
     // ---------------------------------------------------------------- работа с сайтом
 
-    private suspend fun js(code: String): String = withTimeoutOrNull(6000L) {
+    internal suspend fun js(code: String): String = withTimeoutOrNull(6000L) {
         suspendCancellableCoroutine<String> { cont ->
             CoglasWeb.runJs(code) { if (cont.isActive) cont.resume(it) }
         }
     } ?: ""
 
     /** null — нужная страница открыта; иначе текст ошибки по-русски. */
-    private suspend fun ensurePage(app: Context, s: Sess): String? {
+    internal suspend fun ensurePage(app: Context, s: Sess): String? {
         var st = "{\"s\":{}}"
         var menuTries = 0
         var waitUntil = 0L

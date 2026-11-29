@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -352,6 +354,7 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
 @Composable
 private fun ScanPanel(s: OrderScan.Sess) {
     var list by remember { mutableStateOf(false) }
+    var noteDlg by remember { mutableStateOf(false) }
     LaunchedEffect(s.bannerTick) {
         val t = s.bannerTick
         if (t > 0) {
@@ -369,10 +372,27 @@ private fun ScanPanel(s: OrderScan.Sess) {
         if (s.banner.isNotEmpty()) Text(s.banner, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         if (s.warn.isNotEmpty()) Text(s.warn, fontSize = 13.sp, color = Color(0xFFB26A00))
         if (s.error.isNotEmpty()) Text(s.error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        if (s.noteBusy.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("  " + s.noteBusy + " Не закрывайте окно.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (s.noteDone.isNotEmpty()) Text(s.noteDone, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF2E7D32))
+        if (s.noteError.isNotEmpty()) Text(s.noteError, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
         OutlinedButton(onClick = { list = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Отсканировано: ${s.total()} шт. · товаров: ${s.items.size}")
         }
+        // создание накладной нужно только в заказе; активна, когда есть запомненные товары
+        if (s.kind == "orders") {
+            Button(
+                onClick = { noteDlg = true },
+                enabled = s.items.isNotEmpty() && !s.noteRunning && s.busy.isEmpty() && s.cands.isEmpty(),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) { Text("Создать накладную", fontSize = 16.sp) }
+        }
     }
+    if (noteDlg) NoteDialog(s) { noteDlg = false }
     if (list) {
         AlertDialog(
             onDismissRequest = { list = false },

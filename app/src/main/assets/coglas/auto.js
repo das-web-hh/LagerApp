@@ -101,8 +101,13 @@
   function bump(st, key){ st.s[key] = (st.s[key] || 0) + 1; return st.s[key]; }
 
   // ---------- определение страницы ----------
-  var RX_ADD_NOTE_POS = /накладн\S*\s+с\s+открыт\S*\s+количеств\S*\s+заказа\s*\(\s*поз|lieferschein.*offen.*\(\s*pos/;
-  var RX_SUBMIT_NOTE = /^добавить товарн\S*\s+накладн\S*$|^lieferschein (hinzufügen|anlegen|erstellen)$/;
+  var RX_ADD_NOTE_POS = /накладн\S*.*открыт\S*.*\(\s*поз|lieferschein.*offen.*\(\s*pos/;
+  var RX_SUBMIT_NOTE = /^добавить (товарн\S*\s+)?накладн\S*$|^lieferschein (hinzufügen|anlegen|erstellen)$/;
+  // подписи полей формы «Добавить накладную» (немецкий и русский вид сайта)
+  var RX_L_NUM = /^номер$|^nummer$/;
+  var RX_L_EXT = /^внеш\.?\s*номер$|^ext\.?\s*nummer$|^extern\S*\s*nummer$/;
+  var RX_L_TRUCK = /^госномер грузовика$|^lkw.?kennzeichen$/;
+  var RX_L_DATE = /^дата поставки$|^anlieferdatum$|^lieferdatum$/;
   var RX_MANUAL_POS = /ручное оприходование\s*\(\s*поз|manuelle.*\(\s*pos/;
   var RX_PROCESS = /^обработать$|^verarbeit/;
   var RX_RESET = /^сбросить$|^zurücksetzen$/;
@@ -342,9 +347,9 @@
   }
   function stepAddNote(job, st){
     var f = [
-      { rx: /^внеш\.?\s*номер$|^extern\S*\s*nummer$/, v: job.waybill, n: 'номер накладной' },
-      { rx: /^госномер грузовика$|^lkw.?kennzeichen$|^kennzeichen/, v: job.truck, n: 'номер грузовика' },
-      { rx: /^дата поставки$|^lieferdatum$/, v: job.date, n: 'дата приема' }
+      { rx: RX_L_EXT, v: job.waybill, n: 'номер накладной' },
+      { rx: RX_L_TRUCK, v: job.truck, n: 'номер грузовика' },
+      { rx: RX_L_DATE, v: job.date, n: 'дата приема' }
     ];
     var warn = [];
     if (!st.s.filled) {
@@ -645,7 +650,7 @@
       var job = JSON.parse(jobJson);
       var k = kind();
       if (k === 'addnote') {
-        var el = inputByLabel(/^дата поставки$|^lieferdatum$/);
+        var el = inputByLabel(RX_L_DATE);
         var v = el ? String(el.value || '').trim() : '';
         if (!v) {
           if (bump(st, 'noDate') > 10) res = { status: 'error', msg: 'Поле даты на форме накладной не найдено.' };
@@ -719,6 +724,170 @@
     }
     res.st = st;
     return JSON.stringify(res);
+  };
+
+  // ---------- создание накладной из окна «Заказы» (этап 2) ----------
+  // основная часть кнопки, не стрелка выпадающего списка
+  function findMainBtn(rx){
+    var b = buttons(), first = null;
+    for (var i = 0; i < b.length; i++) {
+      if (!rx.test(txt(b[i]))) continue;
+      var cl = (b[i].className || '') + '';
+      if (!/dropdown-toggle/.test(cl)) return b[i];
+      if (!first) first = b[i];
+    }
+    return first;
+  }
+  function openMenuVisible(){
+    return all('.dropdown-menu.show,.dropdown-menu.open,.open>.dropdown-menu').filter(vis).length > 0;
+  }
+  // Kotlin зовёт раз в ~0,6 с. job: {order, count, waybill, truck, date}. Кнопку «Провести» не трогает.
+  // Этапы: open (проверки, нажать «Добавить накладную … (поз.)») → fill (прочитать номер, вписать поля, перечитать) → submit → done.
+  window.__cgNoteTick = function(jobJson, stJson){
+    var st = { s: {} };
+    try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}
+    var S = st.s, res;
+    try {
+      var job = JSON.parse(jobJson);
+      var k = kind();
+      var now = Date.now();
+      if (!S.stage) S.stage = 'open';
+
+      if (S.stage === 'open') {
+        if (!S.clicked) {
+          if (k === 'addnote') {
+            res = { status: 'error', msg: 'На сайте уже открыта форма накладной. Закройте её кнопкой «Отмена» и повторите.' };
+          } else if (k !== 'order' || bodyText().indexOf(norm(job.order)) < 0) {
+            if (bump(st, 'wrong') > 6) res = { status: 'error', msg: 'На сайте открыт не заказ ' + job.order + ' (или нет кнопки «Добавить накладную … (поз.)»). Откройте заказ на сайте и повторите.' };
+            else res = { status: 'wait', msg: '' };
+          } else {
+            var sc = selectedCount();
+            if (sc === null) {
+              res = { status: 'error', msg: 'Не вижу на сайте число отмеченных позиций. Накладная не создана. Проверьте отметки на вкладке «Сайт».' };
+            } else if (sc < job.count) {
+              res = { status: 'error', msg: 'На сайте отмечено позиций: ' + sc + ', а в приложении товаров: ' + job.count + '. Накладная не создана. Проверьте отметки на вкладке «Сайт» и отсканируйте нужное снова.' };
+            } else {
+              var mb = findMainBtn(RX_ADD_NOTE_POS);
+              if (!mb) {
+                if (bump(st, 'nobtn') > 8) res = { status: 'error', msg: 'Не нашёл кнопку «Добавить накладную … (поз.)» на странице заказа.' };
+                else res = { status: 'wait', msg: '' };
+              } else {
+                S.clicked = now; S.selected = sc;
+                click(mb);
+                res = { status: 'acted', msg: 'Открываю форму накладной…', warn: sc > job.count ? ['На сайте отмечено позиций: ' + sc + ', а в приложении товаров: ' + job.count + '. Лишние позиции тоже попадут в накладную.'] : [] };
+              }
+            }
+          }
+        } else if (k === 'addnote') {
+          S.stage = 'fill'; S.at = now;
+        } else if (now - S.clicked > 12000) {
+          res = { status: 'error', msg: 'Форма накладной не открылась.' + (openMenuVisible() ? ' Открылся выпадающий список (нажалась стрелка).' : '') + ' ' + alertText() };
+        } else {
+          res = { status: 'wait', msg: '' };
+        }
+      }
+
+      if (!res && S.stage === 'fill') {
+        if (k !== 'addnote') {
+          res = (now - S.at > 8000) ? { status: 'error', msg: 'Форма накладной пропала со страницы.' } : { status: 'wait', msg: '' };
+        } else {
+          var numEl = inputByLabel(RX_L_NUM);
+          var extEl = inputByLabel(RX_L_EXT);
+          var truckEl = inputByLabel(RX_L_TRUCK);
+          var dateEl = inputByLabel(RX_L_DATE);
+          if (!numEl || !extEl || !truckEl || !dateEl) {
+            if (bump(st, 'nofields') > 12) {
+              var miss = [];
+              if (!numEl) miss.push('Номер'); if (!extEl) miss.push('Внеш. номер'); if (!truckEl) miss.push('Госномер грузовика'); if (!dateEl) miss.push('Дата поставки');
+              res = { status: 'error', msg: 'На форме не найдены поля: ' + miss.join(', ') + '. Ничего не вписано.' };
+            } else res = { status: 'wait', msg: '' };
+          } else if ([numEl, extEl, truckEl, dateEl].some(function(e, i, a){ return a.indexOf(e) !== i; })) {
+            res = { status: 'error', msg: 'Поля формы определились неоднозначно. Ничего не вписано.' };
+          } else if (/barcode|штрих/i.test((dateEl.name || '') + ' ' + (dateEl.id || '') + ' ' + (dateEl.placeholder || ''))) {
+            res = { status: 'error', msg: 'Поле даты похоже на поле штрихкода. Ничего не вписано.' };
+          } else {
+            if (!S.number) {
+              var nv = String(numEl.value || '').trim();
+              if (!nv) { res = { status: 'wait', msg: '' }; if (bump(st, 'nonum') > 12) res = { status: 'error', msg: 'Сайт не подставил номер накладной. Ничего не вписано.' }; }
+              else if (norm(nv).indexOf(norm(job.order)) !== 0) res = { status: 'error', msg: 'Номер на форме («' + nv + '») не начинается с номера заказа ' + job.order + '. Ничего не вписано.' };
+              else S.number = nv;
+            }
+            if (!res) {
+              if (!S.filled) {
+                if (job.waybill) setValue(extEl, job.waybill);
+                if (job.truck) setValue(truckEl, job.truck);
+                if (job.date) setValue(dateEl, job.date);
+                S.filled = now;
+                res = { status: 'acted', msg: 'Заполняю данные…' };
+              } else if (now - S.filled < 600) {
+                res = { status: 'wait', msg: '' };
+              } else {
+                // перечитать: номер не изменился, остальные значения приняты
+                var bad = [];
+                if (norm(numEl.value) !== norm(S.number)) bad.push('номер накладной изменился на «' + numEl.value + '»');
+                if (job.waybill && norm(extEl.value) !== norm(job.waybill)) bad.push({ el: extEl, v: job.waybill, n: 'Накладная' });
+                if (job.truck && norm(truckEl.value) !== norm(job.truck)) bad.push({ el: truckEl, v: job.truck, n: 'Номер грузовика' });
+                if (job.date && norm(dateEl.value) !== norm(job.date)) bad.push({ el: dateEl, v: job.date, n: 'Дата приёма' });
+                if (!bad.length) { S.stage = 'submit'; S.at = now; }
+                else if (typeof bad[0] === 'string') res = { status: 'error', msg: 'Номер накладной на сайте изменился (был «' + S.number + '», стал «' + numEl.value + '»). Накладная не создана.' };
+                else if ((S.refill || 0) < 2) {
+                  S.refill = (S.refill || 0) + 1;
+                  bad.forEach(function(b){ setValue(b.el, b.v); });
+                  S.filled = now;
+                  res = { status: 'acted', msg: 'Проверяю данные…' };
+                } else {
+                  res = { status: 'error', msg: 'Сайт не принял значения: ' + bad.map(function(b){ return b.n + ' — на сайте «' + b.el.value + '», нужно «' + b.v + '»'; }).join('; ') + '. Накладная не создана.' };
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (!res && S.stage === 'submit') {
+        if (!S.sub) {
+          var sb = findBtn(RX_SUBMIT_NOTE);
+          if (!sb) {
+            if (bump(st, 'nosub') > 10) res = { status: 'error', msg: 'Не нашёл кнопку «Добавить накладную» на форме.' };
+            else res = { status: 'wait', msg: '' };
+          } else {
+            S.sub = now;
+            click(sb);
+            res = { status: 'acted', msg: 'Создаю накладную…' };
+          }
+        } else {
+          var onNum = bodyText().indexOf(norm(S.number)) >= 0;
+          var t = title();
+          if (k !== 'addnote' && onNum && (k === 'note' || /^(накладная|lieferschein)$/.test(t))) {
+            res = { status: 'done', msg: 'Накладная ' + S.number + ' создана.' };
+          } else if (k === 'addnote' && now - S.sub > 3000 && alertText()) {
+            res = { status: 'error', msg: 'Сайт не создал накладную: ' + alertText() };
+          } else if (now - S.sub > 25000) {
+            res = { status: 'error', msg: 'Страница накладной ' + S.number + ' не открылась за 25 секунд. ' + alertText() };
+          } else {
+            res = { status: 'wait', msg: '' };
+          }
+        }
+      }
+      if (!res) res = { status: 'wait', msg: '' };
+    } catch (e) {
+      res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };
+    }
+    res.st = st;
+    res.phase = S.stage || 'open';
+    res.number = S.number || '';
+    res.submitted = !!S.sub;
+    return JSON.stringify(res);
+  };
+
+  // закрыть форму накладной кнопкой «Отмена» (если накладная ещё не отправлялась)
+  window.__cgNoteAbort = function(){
+    try {
+      if (kind() !== 'addnote') return 'none';
+      var c = findBtn(/^отмена$|^abbrechen$/);
+      if (c) { click(c); return 'ok'; }
+    } catch (x) {}
+    return 'none';
   };
 
   // ---------- вход ----------
