@@ -688,7 +688,7 @@
         res = { status: 'ready', msg: '' };
       } else if (k === 'addnote' || k === 'collect' || k === 'goodsin') {
         res = { status: 'error', msg: 'На сайте сейчас открыта другая форма. Закройте её на сайте (кнопка «Отмена» или «Назад») и повторите.' };
-      } else if (k === 'other' && listRx.test(title()) && searchInput()) {
+      } else if ((k === 'other' || k === 'orders') && listRx.test(title()) && searchInput()) {
         var link = orderLink(num);
         if (link) { click(link); st.s.opened = Date.now(); res = { status: 'acted', msg: 'Открываю ' + num }; }
         else {
