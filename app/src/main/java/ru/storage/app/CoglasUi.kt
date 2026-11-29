@@ -263,7 +263,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     // тот же шаг назад делает и стрелка в шапке окна
     val stepBack: () -> Unit = {
         when {
-            isList -> onBack()
+            isList -> if (WorkLists.st(mode).detail != null) WorkLists.closeDetail(mode) else onBack()
             st.tab == 0 && st.receiveOpen -> if (st.receiveStep == 1) st.receiveStep = 0 else st.receiveOpen = false
             st.tab == 0 && st.appPage == "orders" && st.openOrder != null -> st.closeOrder()
             st.tab == 0 && st.appPage.isNotEmpty() -> st.appPage = ""
@@ -413,7 +413,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             onBack = stepBack,
             onRefresh = {
                 when (tab) {
-                    0 -> if (isList) WorkLists.reload(mode) else when (st.appPage) {
+                    0 -> if (isList) { if (WorkLists.st(mode).detail != null) WorkLists.reloadDetail(mode) else WorkLists.reload(mode, ctx) } else when (st.appPage) {
                         "orders" -> if (st.openOrder != null) st.open(st.openOrder!!) else st.loadOrders()
                         "info" -> if (st.scanned.isNotEmpty()) st.search(st.scanned)
                         else -> { if (st.appPage.startsWith("menu:")) CgList.load(st.appPage.removePrefix("menu:")) }
@@ -423,7 +423,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             },
             onHome = { st.tab = 1; CoglasWeb.home() },
             onScan = { if (tab == 1) CoglasWeb.requestScanSmart() else scanFor = if (isList) "wl" else "info" },
-            titleOverride = when (mode) { "orders" -> "Заказы"; "notes" -> "Накладные"; else -> null },
+            titleOverride = when (mode) { "orders", "notes" -> WorkLists.st(mode).detail?.title ?: (if (mode == "orders") "Заказы" else "Накладные"); else -> null },
             receive = tab == 0 && st.receiveOpen,
             compact = landscape,
             onSearch = { st.receiveSearchTick++ },

@@ -517,6 +517,7 @@ object CoglasWeb {
     private var searchSeq = 0
     private val searchCbs = HashMap<Int, (Boolean, String, String) -> Unit>()
     private val searchKeys = HashMap<Int, String>()
+    private val searchTexts = HashMap<Int, String>()
     private val webScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
 
     private suspend fun jsAwait(js: String): String = kotlinx.coroutines.suspendCancellableCoroutine { c ->
@@ -534,7 +535,12 @@ object CoglasWeb {
             // запрос сайта запоминаем: пригодится для прямых запросов приложения
             val k = searchKeys[id]
             val c = appCtx
-            if (k != null && c != null) c.getSharedPreferences("coglas_tr", Context.MODE_PRIVATE).edit().putString("search_body_$k", body).apply()
+            if (k != null && c != null) {
+                val t = searchTexts[id]
+                val ed = c.getSharedPreferences("coglas_tr", Context.MODE_PRIVATE).edit().putString("search_body_$k", body)
+                if (!t.isNullOrEmpty()) ed.putString("search_text_$k", t)
+                ed.apply()
+            }
         }
         if (id != searchSeq) { searchCbs.remove(id); searchKeys.remove(id); return }
         finishSearch(id, ok, resp, err)
@@ -546,6 +552,7 @@ object CoglasWeb {
         searchCbs.keys.toList().forEach { if (it != id) { searchCbs.remove(it); searchKeys.remove(it) } }
         searchCbs[id] = cb
         searchKeys[id] = key
+        searchTexts[id] = text
         webScope.launch {
             try {
                 val chk = "window.__cgOnPage ? window.__cgOnPage(" + JSONObject.quote(de) + "," + JSONObject.quote(ru) + ") : 'nohook'"

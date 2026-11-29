@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +63,17 @@ object WorkLists {
         var searching by mutableStateOf(false)
         var searchErr by mutableStateOf("")
         var autoTries = 0
+        /** Открытая запись (заказ / накладная): сверху поиск со сканером, снизу её позиции. */
+        var detail by mutableStateOf<Detail?>(null)
+    }
+
+    class Detail(val id: Long, val title: String) {
+        var header by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        var items by mutableStateOf<List<JSONObject>>(emptyList())
+        var total by mutableIntStateOf(0)
+        var busy by mutableStateOf(false)
+        var err by mutableStateOf("")
+        var query by mutableStateOf("")
     }
 
     private val map = HashMap<String, St>()
@@ -73,7 +85,107 @@ object WorkLists {
     fun ru(kind: String) = if (kind == "orders") "Заказы" else "Накладные"
 
     /** Отсканированный код попадает в строку поиска. */
-    fun setQuery(kind: String, code: String) { st(kind).query = code.trim() }
+    fun setQuery(kind: String, code: String) {
+        val s = st(kind)
+        val d = s.detail
+        if (d != null) d.query = code.trim() else s.query = code.trim()
+    }
+
+    fun closeDetail(kind: String) { st(kind).detail = null }
+
+    private fun base(kind: String) = if (kind == "orders") "GoodsInOrder.Forms.GoodsInOrder.LayoutItems" else "DeliveryNote.Forms.DeliveryNote.LayoutItems"
+
+    fun openDetail(kind: String, id: Long, title: String) {
+        val d = Detail(id, title)
+        st(kind).detail = d
+        loadDetail(kind, d)
+    }
+
+    fun reloadDetail(kind: String) { st(kind).detail?.let { loadDetail(kind, it) } }
+
+    /** Те же запросы, что шлёт сайт при открытии записи: шапка (Read) и позиции (Positions.Actions.Search). */
+    private fun loadDetail(kind: String, d: Detail) {
+        if (d.busy) return
+        d.busy = true
+        d.err = ""
+        scope.launch {
+            try {
+                val b = base(kind)
+                try {
+                    val details = if (kind == "orders") "GoodsInOrderDetails" else "DeliveryNoteDetails"
+                    val txt = CoglasData.call("$b.$details.Actions.Read", JSONObject().put("Id", d.id).toString(), retry = true)
+                    JSONObject(txt).optJSONObject("Result")?.let { d.header = CgList.flat(it) }
+                } catch (x: CgError) {
+                    if (x.needSite) throw x
+                }
+                val all = ArrayList<JSONObject>()
+                var skip = 0
+                var total = 0
+                while (true) {
+                    val sr = JSONObject()
+                        .put("SortConfigurationKey", if (kind == "orders") "GoodsInOrder.SortConfigurations.Number" else JSONObject.NULL)
+                        .put("PropertyFilters", JSONArray())
+                        .put("InvertSorting", false)
+                        .put("CancelSearchRequestIfAbortedByClient", true)
+                        .put("Skip", skip)
+                        .put("Top", 100)
+                    val body = JSONObject().put("SearchRequest", sr).put("ParentId", d.id)
+                    if (kind == "orders") body.put("AddOverdeliveryWarning", true).put("AddSinglePartRequirements", true).put("AddStockQualificationsRequiredFields", true)
+                    val txt = CoglasData.call("$b.Positions.Actions.Search", body.toString(), retry = true)
+                    val pr = JSONObject(txt).optJSONObject("PageResult")
+                    val arr = pr?.optJSONArray("Items")
+                    total = pr?.optInt("Total") ?: 0
+                    var got = 0
+                    if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { all.add(it); got++ }
+                    skip += got
+                    if (got <= 0 || skip >= total || skip >= 500) break
+                }
+                d.items = all
+                d.total = total
+            } catch (x: CgError) {
+                d.err = x.message ?: "Ошибка"
+            } catch (x: Exception) {
+                d.err = "Не удалось разобрать ответ сайта"
+            } finally {
+                d.busy = false
+            }
+        }
+    }
+
+    // ---- позиция: заголовок и строка под ним (артикул · название; количество, EAN, MHD, статус)
+    private fun statusOf(calc: JSONObject?): String {
+        val k = when (val raw = calc?.opt("Status")) {
+            is JSONObject -> raw.optString("Key")
+            is String -> raw
+            else -> ""
+        }
+        return CoglasData.statusRu(k.substringAfterLast('.'))
+    }
+
+    private fun artOf(p: JSONObject): JSONObject? = p.optJSONObject("Calculated")?.optJSONObject("Article") ?: p.optJSONObject("Article")
+
+    fun gtinOf(p: JSONObject): String = artOf(p)?.optString("GTIN").orEmpty()
+
+    fun posTitle(p: JSONObject): String {
+        val a = artOf(p)
+        val t = listOf(a?.optString("Number").orEmpty(), a?.optString("Name").orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+        return t.ifEmpty { CgList.titleOf(CgList.flat(p)) }
+    }
+
+    fun posSub(p: JSONObject): String {
+        val parts = ArrayList<String>()
+        if (p.has("Quantity") && !p.isNull("Quantity")) {
+            val q = p.optDouble("Quantity")
+            parts.add(if (q == Math.floor(q)) q.toLong().toString() else q.toString())
+        }
+        val g = gtinOf(p)
+        if (g.isNotEmpty()) parts.add("EAN $g")
+        val e = p.optString("ExpirationDate")
+        if (e.length >= 10 && e[4] == '-') parts.add("MHD " + e.substring(8, 10) + "." + e.substring(5, 7) + "." + e.substring(0, 4))
+        val st = statusOf(p.optJSONObject("Calculated"))
+        if (st.isNotEmpty()) parts.add(st)
+        return parts.joinToString(" · ")
+    }
 
     /** Обычный список (без поиска): первые 30, потом «Показать ещё». */
     fun load(kind: String, more: Boolean = false) {
@@ -112,11 +224,60 @@ object WorkLists {
         }
     }
 
-    /** Поиск: текст вводится в строку поиска сайта, список показывается тот, что вернул сайт. */
-    fun search(kind: String, text: String) {
+    private fun has(o: Any?, v: String): Boolean = when (o) {
+        is JSONObject -> o.keys().asSequence().any { has(o.opt(it), v) }
+        is JSONArray -> (0 until o.length()).any { has(o.opt(it), v) }
+        is String -> o == v
+        else -> false
+    }
+
+    private fun subst(o: Any?, old: String, new: String): Any? = when (o) {
+        is JSONObject -> JSONObject().also { r -> o.keys().forEach { k -> r.put(k, subst(o.opt(k), old, new)) } }
+        is JSONArray -> JSONArray().also { r -> for (i in 0 until o.length()) r.put(subst(o.opt(i), old, new)) }
+        is String -> if (o == old) new else o
+        else -> o
+    }
+
+    /**
+     * Поиск. Как только приложение один раз увидело, какой запрос сайт шлёт при поиске по тексту, дальше оно шлёт такой же
+     * запрос само (быстро, без сайта). Пока такого образца нет, поиск делается через строку поиска сайта.
+     */
+    fun search(kind: String, text: String, ctx: android.content.Context) {
         val s = st(kind)
         s.searching = true
         s.searchErr = ""
+        val prefs = ctx.getSharedPreferences("coglas_tr", android.content.Context.MODE_PRIVATE)
+        val tpl = prefs.getString("search_body_work-$kind", "") ?: ""
+        val old = prefs.getString("search_text_work-$kind", "") ?: ""
+        scope.launch {
+            var done = false
+            if (tpl.isNotEmpty() && old.isNotEmpty()) {
+                try {
+                    val t = JSONObject(tpl)
+                    if (has(t, old)) {
+                        val body = subst(t, old, text) as JSONObject
+                        body.optJSONObject("SearchRequest")?.put("Skip", 0)?.put("Top", 30)
+                        val txt = CoglasData.call(action(kind), body.toString(), retry = true)
+                        val pr = JSONObject(txt).optJSONObject("PageResult")
+                        val arr = pr?.optJSONArray("Items")
+                        val got = ArrayList<JSONObject>()
+                        if (arr != null) for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { got.add(it) }
+                        s.items = got
+                        s.total = pr?.optInt("Total") ?: got.size
+                        s.searched = text
+                        s.searching = false
+                        done = true
+                    }
+                } catch (x: Exception) {
+                    done = false
+                }
+            }
+            if (!done) siteSearch(kind, text)
+        }
+    }
+
+    private fun siteSearch(kind: String, text: String) {
+        val s = st(kind)
         CoglasWeb.siteSearch("work-$kind", de(kind), ru(kind), text) { ok, resp, err ->
             s.searching = false
             if (!ok) { s.searchErr = err; return@siteSearch }
@@ -134,17 +295,23 @@ object WorkLists {
         }
     }
 
-    fun reload(kind: String) {
+    fun reload(kind: String, ctx: android.content.Context) {
         val s = st(kind)
         val q = s.query.trim()
-        if (q.isEmpty()) load(kind) else search(kind, q)
+        if (q.isEmpty()) load(kind) else search(kind, q, ctx)
     }
 }
 
 @Composable
 fun WorkListScreen(kind: String, onScan: () -> Unit) {
+    val d = WorkLists.st(kind).detail
+    if (d != null) WorkDetailScreen(kind, d, onScan) else WorkListMain(kind, onScan)
+}
+
+@Composable
+private fun WorkListMain(kind: String, onScan: () -> Unit) {
+    val ctx = LocalContext.current
     val st = WorkLists.st(kind)
-    var sel by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     val q = st.query
 
     // первый показ: список сделанных заказов / накладных
@@ -165,11 +332,11 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
             return@LaunchedEffect
         }
         if (t == st.searched) return@LaunchedEffect
-        kotlinx.coroutines.delay(700)
-        WorkLists.search(kind, t)
+        kotlinx.coroutines.delay(450)
+        WorkLists.search(kind, t, ctx)
     }
 
-    val rows = st.items.map { CgList.flat(it) }
+    val rows = st.items.map { CgList.flat(it) to it.optLong("Id") }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         OutlinedTextField(
             value = q, onValueChange = { st.query = it }, singleLine = true,
@@ -195,13 +362,13 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
         }
         if (st.err.isNotEmpty()) {
             Text(st.err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
-            OutlinedButton(onClick = { WorkLists.reload(kind) }) { Text("Повторить") }
+            OutlinedButton(onClick = { WorkLists.reload(kind, ctx) }) { Text("Повторить") }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(rows) { r ->
-                Column(Modifier.fillMaxWidth().clickable { sel = r }.padding(vertical = 12.dp)) {
-                    Text(CgList.titleOf(r), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    val sub = CgList.subOf(r)
+                Column(Modifier.fillMaxWidth().clickable { WorkLists.openDetail(kind, r.second, CgList.titleOf(r.first)) }.padding(vertical = 12.dp)) {
+                    Text(CgList.titleOf(r.first), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    val sub = CgList.subOf(r.first)
                     if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -219,14 +386,65 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
             }
         }
     }
-    sel?.let { r ->
+}
+
+/** Открытая запись: сверху поиск со сканером штрихкодов, под ним позиции (поиск по артикулу, названию, штрихкоду). */
+@Composable
+private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Unit) {
+    var sel by remember { mutableStateOf<JSONObject?>(null) }
+    val needle = d.query.trim().lowercase()
+    val rows = d.items.filter { p ->
+        needle.isEmpty() || (CgList.flat(p).joinToString(" ") { it.second } + " " + WorkLists.gtinOf(p)).lowercase().contains(needle)
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        OutlinedTextField(
+            value = d.query, onValueChange = { d.query = it }, singleLine = true,
+            placeholder = { Text("Поиск: артикул, название, штрихкод") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            shape = MaterialTheme.shapes.large,
+            trailingIcon = { IconButton(onClick = onScan) { CgBarcodeIcon(MaterialTheme.colorScheme.primary) } }
+        )
+        val head = d.header.filter { it.second.length <= 40 }.take(4).joinToString(" · ") { it.second }
+        if (head.isNotEmpty()) Text(head, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        if (d.busy) {
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("  Загрузка…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else if (d.err.isNotEmpty()) {
+            Text(d.err, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
+            OutlinedButton(onClick = { WorkLists.reloadDetail(kind) }) { Text("Повторить") }
+        } else {
+            Text(
+                if (needle.isEmpty()) "Позиций: ${d.total}" else "Найдено: ${rows.size} из ${d.items.size}",
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            items(rows) { p ->
+                Column(Modifier.fillMaxWidth().clickable { sel = p }.padding(vertical = 12.dp)) {
+                    Text(WorkLists.posTitle(p), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    val sub = WorkLists.posSub(p)
+                    if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            item {
+                if (!d.busy && d.err.isEmpty() && rows.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        Text(if (needle.isEmpty()) "Позиций нет" else "Ничего не найдено", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+    sel?.let { p ->
         AlertDialog(
             onDismissRequest = { sel = null },
             confirmButton = { TextButton(onClick = { sel = null }) { Text("Закрыть") } },
-            title = { Text(CgList.titleOf(r)) },
+            title = { Text(WorkLists.posTitle(p)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    r.forEach { (k, v) ->
+                    CgList.flat(p).forEach { (k, v) ->
                         Column {
                             Text(k.split('.').takeLast(2).joinToString(" · "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(v, fontSize = 15.sp)
