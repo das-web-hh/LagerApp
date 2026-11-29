@@ -644,7 +644,14 @@ object CoglasWeb {
      * Выключены уведомления — каждый скан уходит на сайт, ничего не запоминается.
      */
     fun deliverScan(code: String) {
+        // идёт ввод штрихкода палеты в окне «Оприходование»: код не товар, в сеанс сканов и «ненайденные» не пишем,
+        // повторный ввод того же кода тоже уходит на сайт. Проверяем сразу: после этого вызов afterSiteScan сбросит ожидание.
+        val palletCode = OrderRecv.expectsPalletCode()
         main.post {
+            if (palletCode) {
+                sendScanToSite(code.trim())
+                return@post
+            }
             runJs("window.__cgScanCtx ? window.__cgScanCtx() : ''") { k ->
                 val c = appCtx
                 if (c != null && appNotices && (k == "order" || k == "note")) {

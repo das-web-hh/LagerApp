@@ -827,7 +827,7 @@
 
   window.__cgScanResult = function(code){
     try {
-      if (window.WmsBridge && window.WmsBridge.gtinOn && window.WmsBridge.gtinOn() && window.__cgIsOrder && window.__cgIsOrder()) {
+      if (!window.__cgRecvActive && window.WmsBridge && window.WmsBridge.gtinOn && window.WmsBridge.gtinOn() && window.__cgIsOrder && window.__cgIsOrder()) {
         window.__cgGtinFlow(code);
         return 'ok';
       }

@@ -431,6 +431,9 @@ object OrderRecv {
         }
     }
 
+    /** Приложение сейчас ждёт штрихкод ПАЛЕТЫ (после значка сканера в строке): такой код нельзя считать сканом товара. */
+    fun expectsPalletCode(): Boolean = pendingRow >= 0 && System.currentTimeMillis() - pendingAt <= 120000L
+
     /** Запускает сканер сайта для палеты: нажимается значок сканера именно в этой строке, дальше всё идёт обычным путём. */
     fun scanRow(ctx: Context, row: Row) {
         val app = ctx.applicationContext
@@ -479,20 +482,29 @@ object OrderRecv {
         val clean = code.filter { !it.isWhitespace() }
         scope.launch {
             try {
-                delay(1500)
-                val codes = JSONArray()
-                rows.forEach { if (it.barcode.isNotBlank()) codes.put(it.barcode) }
-                codes.put(clean)
-                val r = call(app, "read", JSONObject().put("codes", codes))
-                if (r == null || r.str("kind") != "collect") { error = "После скана не удалось прочитать окно сайта."; return@launch }
-                applyRead(r)
-                val hit = rows.firstOrNull { it.barcode == clean }
+                // сайт ставит код не мгновенно: читаем окно до 8 секунд, пока код не появится в строке
+                var hit: Row? = null
+                var lastRead: JSONObject? = null
+                for (t in 0 until 10) {
+                    delay(if (t == 0) 1500L else 700L)
+                    val codes = JSONArray()
+                    rows.forEach { if (it.barcode.isNotBlank()) codes.put(it.barcode) }
+                    codes.put(clean)
+                    val r = call(app, "read", JSONObject().put("codes", codes))
+                    if (r == null || r.str("kind") != "collect") continue
+                    lastRead = r
+                    applyRead(r)
+                    hit = rows.firstOrNull { it.barcode == clean }
+                    if (hit != null) break
+                }
+                if (lastRead == null) { error = "После скана не удалось прочитать окно сайта."; return@launch }
                 val dup = rows.count { it.barcode == clean }
+                val hit2 = hit
                 when {
-                    hit == null -> error = "Код $clean не появился ни в одной строке. Проверьте на вкладке «Сайт» и отсканируйте ещё раз."
-                    hit.idx != idx -> error = "Код $clean попал в палету ${hit.idx + 1}, а не в палету ${idx + 1}. Проверьте на вкладке «Сайт»."
+                    hit2 == null -> error = "Код $clean не появился ни в одной строке. Проверьте на вкладке «Сайт» и отсканируйте ещё раз."
+                    hit2.idx != idx -> error = "Код $clean попал в палету ${hit2.idx + 1}, а не в палету ${idx + 1}. Проверьте на вкладке «Сайт»."
                     dup > 1 -> error = "Код $clean стоит сразу у нескольких палет. У каждой палеты должен быть свой штрихкод."
-                    hit.hasMhd && mhdBefore.isNotEmpty() && hit.mhd != mhdBefore -> error = "После скана изменился срок годности (было $mhdBefore, стало ${hit.mhd}). Проверьте на вкладке «Сайт»."
+                    hit2.hasMhd && mhdBefore.isNotEmpty() && hit2.mhd != mhdBefore -> error = "После скана изменился срок годности (было $mhdBefore, стало ${hit2.mhd}). Проверьте на вкладке «Сайт»."
                     else -> { error = ""; info = "Палета ${idx + 1}: штрихкод $clean принят." }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
