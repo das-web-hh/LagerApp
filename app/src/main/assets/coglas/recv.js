@@ -1,0 +1,540 @@
+/*
+ * «Автоматика заказов», этапы 4 и 5: окно «Оприходование» (GoodsInCollection), сводка «Приход товара» (GoodsInReceipt)
+ * и форма «Изменить позицию» (GoodsInReceiptPosition).
+ * Kotlin зовёт window.__cgRecv(команда, jsonАргументов) и получает JSON-строку. За один вызов делается одно действие.
+ * Кнопку «Провести» (Buchen / Register) скрипт НИКОГДА не нажимает: такой команды здесь нет.
+ * Подписи ищутся на немецком и русском, плюс по структуре страницы (порядок элементов после подписи).
+ */
+(function(){
+  if (window.__cgRecv) return;
+
+  function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
+  function txt(e){ try { return norm(e.innerText || e.textContent || e.value || ''); } catch (x) { return ''; } }
+  function vis(e){
+    try {
+      var r = e.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      var cs = getComputedStyle(e);
+      return cs.visibility !== 'hidden' && cs.display !== 'none';
+    } catch (x) { return false; }
+  }
+  function all(sel, root){ try { return [].slice.call((root || document).querySelectorAll(sel)); } catch (x) { return []; } }
+  function fire(el, types){ types.forEach(function(t){ try { el.dispatchEvent(new Event(t, { bubbles: true })); } catch (x) {} }); }
+  function click(e){ try { e.scrollIntoView({ block: 'center' }); } catch (x) {} e.click(); }
+  function buttons(root){
+    return all('button,a.btn,[role=button],input[type=button],input[type=submit]', root).filter(function(b){
+      return vis(b) && !b.disabled && !(b.classList && b.classList.contains('disabled'));
+    });
+  }
+  function findBtn(rx, root){
+    var b = buttons(root);
+    for (var i = 0; i < b.length; i++) if (rx.test(txt(b[i]))) return b[i];
+    return null;
+  }
+  function setValue(el, v){
+    window.__wmsAllowFocus = true;
+    try { el.focus(); } catch (x) {}
+    try {
+      var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, String(v));
+    } catch (x) { el.value = String(v); }
+    fire(el, ['input', 'change', 'keyup']);
+    try { el.blur(); } catch (x) {}
+    fire(el, ['blur']);
+    setTimeout(function(){ window.__wmsAllowFocus = false; }, 600);
+  }
+  function tapEmpty(){
+    var el = document.getElementById('page-wrapper') || document.body;
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(t){
+      try {
+        el.dispatchEvent(/^pointer/.test(t)
+          ? new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, view: window })
+          : new MouseEvent(t, { bubbles: true, cancelable: true, view: window, button: 0 }));
+      } catch (x) {}
+    });
+  }
+  function nextAfter(lab, selector, root){
+    var l = all(selector, root);
+    for (var i = 0; i < l.length; i++) {
+      var e = l[i];
+      if (e !== lab && (lab.compareDocumentPosition(e) & 4)) return e;
+    }
+    return null;
+  }
+  function labelEl(rx, root){
+    var c = all('label,div,span,td,th,dt,p,b,strong,h5,h6', root).filter(function(e){
+      if (!vis(e)) return false;
+      var t = txt(e);
+      if (!t || t.length > 60 || !rx.test(t)) return false;
+      for (var i = 0; i < e.children.length; i++) if (rx.test(txt(e.children[i]))) return false;
+      return true;
+    });
+    return c.length ? c[0] : null;
+  }
+  var INPUT = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=button]):not([type=submit]),textarea';
+  var BTN = 'button,a.btn,[role=button]';
+
+  var RX_ART = /^(артикул|artikel)$/;
+  var RX_POS = /^(поз\.?|pos\.?|position)$/;
+  var RX_QTY = /^(количество|menge)$/;
+  var RX_UNIT = /^(грузовая единица|ladeeinheit|lagereinheit)$/;
+  var RX_TYPE = /^(тип|typ)$/;
+  var RX_MHD = /^(срок годности( \(mhd\))?|mhd)$/;
+  var RX_SPLIT = /^(разделить|aufteilen)$/;
+  var RX_ENTER = /^(ввод|erfassen)$/;
+  var RX_GEW = /^(вес|gewicht)$/;
+  var RX_NUM = /^(номер|nummer)$/;
+  var RX_PROCESS = /^обработать$|^verarbeit/;
+  var RX_RESET = /^сбросить$|^zurücksetzen$/;
+  var RX_BOOK = /^провести$|^buchen$/;
+  var RX_UPDATE = /^(wareneingangsposition aktualisieren|обновить позицию приёмки|обновить позицию приемки)$/;
+  var RX_CANCEL = /^(abbrechen|отмена)$/;
+  var RX_EURO = /^(euro|евро)$/;
+  var RX_PH = /bitte w|выберите|^$/;
+
+  // для определения страницы подходят и неактивные кнопки (сайт может блокировать «Обработать», пока данные неполные)
+  function anyBtn(rx){
+    var b = all('button,a.btn,[role=button],input[type=button],input[type=submit]').filter(vis);
+    for (var i = 0; i < b.length; i++) if (rx.test(txt(b[i]))) return b[i];
+    return null;
+  }
+  function kind(){
+    if (anyBtn(RX_UPDATE)) return 'position';
+    if (anyBtn(RX_PROCESS) && anyBtn(RX_RESET)) return 'collect';
+    if (anyBtn(RX_BOOK)) return 'receipt';
+    return 'other';
+  }
+  function docNumber(){
+    var lab = labelEl(RX_NUM);
+    if (!lab) return '';
+    var n = nextAfter(lab, 'div,span,td,p,input', null);
+    // значение — ближайший следующий листовой элемент с текстом
+    var all2 = all('div,span,td,p,a'), i;
+    for (i = 0; i < all2.length; i++) {
+      var e = all2[i];
+      if (e !== lab && (lab.compareDocumentPosition(e) & 4) && e.children.length === 0) {
+        var t = (e.innerText || '').trim();
+        if (t && !RX_NUM.test(norm(t))) return t;
+      }
+    }
+    return n && n.value ? n.value : '';
+  }
+
+  // ---------- окно «Оприходование» ----------
+  function rowOfLabel(lab){
+    var a = lab, last = lab;
+    while (a.parentElement && a.parentElement !== document.body) {
+      var n = 0;
+      all('*', a.parentElement).forEach(function(e){ if (e.children.length === 0 && RX_ART.test(txt(e))) n++; });
+      if (n > 1) break;
+      a = a.parentElement; last = a;
+    }
+    return last;
+  }
+  function posLabels(){ return all('label,div,span,td,th,b,strong,p').filter(function(e){ return vis(e) && e.children.length === 0 && RX_POS.test(txt(e)); }); }
+  function posNumberFor(artLab, labs){
+    var best = null;
+    labs.forEach(function(p){ if (p.compareDocumentPosition(artLab) & 4) best = p; });   // последняя подпись «Поз.» перед «Артикул»
+    if (!best) return '';
+    var v = nextAfter(best, 'div,span,td,p', null), all2 = all('div,span,td,p'), i;
+    for (i = 0; i < all2.length; i++) {
+      var e = all2[i];
+      if (e !== best && (best.compareDocumentPosition(e) & 4) && e.children.length === 0) {
+        var t = (e.innerText || '').trim();
+        if (/^\d+$/.test(t)) return t;
+        if (t) break;
+      }
+    }
+    return '';
+  }
+  function collectRows(){
+    var labs = all('label,div,span,td,th,b,strong,p').filter(function(e){ return vis(e) && e.children.length === 0 && RX_ART.test(txt(e)); });
+    var pl = posLabels();
+    var rows = [];
+    labs.forEach(function(l){
+      var el = rowOfLabel(l);
+      var raw = (el.innerText || '').replace(/\r/g, '');
+      var lines = raw.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+      var m = /(?:артикул|artikel)\s*:?\s*([A-Za-z0-9._\-]+)/i.exec(raw);
+      var ai = -1, k;
+      for (k = 0; k < lines.length; k++) if (RX_ART.test(norm(lines[k]))) { ai = k; break; }
+      var name = ai >= 0 && lines[ai + 2] ? lines[ai + 2] : '';
+      var unitLab = labelEl(RX_UNIT, el), typeLab = labelEl(RX_TYPE, el), qtyLab = labelEl(RX_QTY, el);
+      var mhdLab = labelEl(RX_MHD, el), splitLab = labelEl(RX_SPLIT, el), enterLab = labelEl(RX_ENTER, el), gewLab = labelEl(RX_GEW, el);
+      var ent = enterLab ? all(BTN, el).filter(function(b){ return vis(b) && (enterLab.compareDocumentPosition(b) & 4); }) : [];
+      rows.push({
+        el: el, article: m ? m[1] : '', name: name, pos: posNumberFor(l, pl), text: raw,
+        qty: qtyLab ? nextAfter(qtyLab, INPUT, el) : null,
+        date: mhdLab ? nextAfter(mhdLab, INPUT, el) : null,
+        unit: unitLab ? nextAfter(unitLab, 'select', el) : null,
+        type: typeLab ? nextAfter(typeLab, 'select', el) : null,
+        split: splitLab ? nextAfter(splitLab, BTN, el) : null,
+        bcBtn: ent.length ? ent[0] : null,
+        gewLab: gewLab
+      });
+    });
+    return rows;
+  }
+  function selText(sel){ try { var o = sel.options[sel.selectedIndex]; return o ? (o.text || '').replace(/\s+/g, ' ').trim() : ''; } catch (x) { return ''; } }
+  function heightOf(r){
+    var m = /(?:höhe|высота)\s*:?\s*([0-9]+(?:[.,][0-9]+)?)\s*m/i.exec(r.text);
+    return m ? m[1].replace('.', ',') : '';
+  }
+  function hasToken(text, code){
+    if (!code) return false;
+    var c = norm(code), toks = norm(text).split(/[\s,;:]+/);
+    for (var i = 0; i < toks.length; i++) if (toks[i] === c) return true;
+    return false;
+  }
+  function codeIn(r, all){
+    for (var k = 0; k < (all || []).length; k++) if (hasToken(r.text, all[k])) return all[k];
+    return '';
+  }
+  function rowView(r, i, codes){
+    return {
+      i: i, pos: r.pos, article: r.article, name: r.name,
+      qty: r.qty ? r.qty.value : null,
+      hasMhd: !!r.date, mhd: r.date ? r.date.value : '',
+      unit: r.unit ? selText(r.unit) : '', unitSet: !!(r.unit && r.unit.value && !RX_PH.test(norm(selText(r.unit)))),
+      type: r.type ? selText(r.type) : '',
+      height: heightOf(r),
+      canScan: !!r.bcBtn, canSplit: !!r.split,
+      code: codeIn(r, codes)
+    };
+  }
+  function rowAt(i, article){
+    var rows = collectRows();
+    var r = rows[i];
+    if (!r) return { err: 'Строка ' + (i + 1) + ' пропала со страницы сайта.' };
+    if (article && norm(r.article) !== norm(article)) return { err: 'На сайте строка ' + (i + 1) + ' теперь другая (артикул ' + r.article + ', ждали ' + article + '). Ничего не вписано.' };
+    return { r: r, rows: rows };
+  }
+  function qtyOf(inp){ var n = parseInt(String(inp.value).replace(/[^\d\-]/g, ''), 10); return isNaN(n) ? 0 : n; }
+  function qtyButtons(inp){
+    var box = inp.parentElement, plus = null, minus = null;
+    for (var up = 0; up < 3 && box && !(plus && minus); up++, box = box.parentElement) {
+      all(BTN, box).forEach(function(b){
+        var t = txt(b);
+        if (!plus && /^\+$/.test(t)) plus = b;
+        if (!minus && /^[\u2212\u2013\u2014-]$/.test(t)) minus = b;
+      });
+    }
+    return { plus: plus, minus: minus };
+  }
+  function pickOpt(sel, rx){
+    var o = [].slice.call(sel.options || []);
+    for (var i = 0; i < o.length; i++) { var t = norm(o[i].text); if (t && rx.test(t)) return o[i]; }
+    return null;
+  }
+  function setSel(sel, opt){
+    window.__wmsAllowFocus = true;
+    sel.value = opt.value;
+    fire(sel, ['input', 'change']);
+    setTimeout(function(){ window.__wmsAllowFocus = false; }, 500);
+  }
+  function modalRoot(){
+    var l = all('.modal.show,.modal.in,[role=dialog],.swal2-popup,.bootbox').filter(vis);
+    return l.length ? l[0] : null;
+  }
+  function modalInput(){
+    var l = all('.modal.show input,.modal.in input,[role=dialog] input,.swal2-popup input,.bootbox input').filter(function(e){
+      return vis(e) && /^(text|search|number|tel|)$/i.test(e.type || '');
+    });
+    return l.length ? l[0] : null;
+  }
+  var RX_DATE = /^\s*\d{1,2}[.\/-]\d{1,2}[.\/-]\d{2,4}\s*$/;
+
+  var CMD = {};
+
+  CMD.kind = function(){ return { kind: kind() }; };
+
+  // состояние окна «Оприходование»: a.codes — известные приложению штрихкоды палет; в каждой строке code — какой из них в ней найден
+  CMD.read = function(a){
+    if (kind() !== 'collect') return { kind: kind(), rows: [] };
+    var rows = collectRows(), codes = (a && a.codes) || [];
+    return { kind: 'collect', number: docNumber(), rows: rows.map(function(r, i){ return rowView(r, i, codes); }) };
+  };
+
+  CMD.setQty = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var r = g.r; if (!r.qty) return { ok: false, msg: 'Нет поля «Количество» у «' + r.name + '».' };
+    var v = parseInt(a.value, 10); if (isNaN(v) || v < 1) return { ok: false, msg: 'Количество должно быть числом больше нуля.' };
+    if (qtyOf(r.qty) !== v) {
+      window.__wmsAllowFocus = true;
+      try { r.qty.focus(); } catch (x) {}
+      try { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(r.qty, String(v)); } catch (x) { r.qty.value = String(v); }
+      fire(r.qty, ['input', 'change', 'keyup']);
+      try { r.qty.blur(); } catch (x) {}
+      fire(r.qty, ['blur']);
+      tapEmpty();
+      setTimeout(function(){ window.__wmsAllowFocus = false; }, 700);
+    }
+    return { ok: true };
+  };
+  // если сайт вернул прежнее число — «+» / «−» нужное число раз (до 200)
+  CMD.fixQty = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var inp = g.r.qty; if (!inp) return { ok: false, msg: 'Нет поля «Количество».' };
+    var cur = qtyOf(inp), v = parseInt(a.value, 10), b = qtyButtons(inp);
+    var step = cur < v ? b.plus : b.minus, n = Math.abs(v - cur);
+    if (!n) return { ok: true };
+    if (!step || n > 200) return { ok: false, msg: 'Не удалось выставить количество кнопками «+/−».' };
+    var k = 0;
+    (function go(){
+      if (k++ >= n) { setTimeout(tapEmpty, 150); return; }
+      try { step.click(); } catch (x) {}
+      setTimeout(go, 90);
+    })();
+    return { ok: true, clicks: n };
+  };
+
+  CMD.setMhd = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    if (!g.r.date) return { ok: true, skipped: true };       // товар без срока годности: нормально
+    if (!/^\d{2}\.\d{2}\.\d{4}$/.test(a.value || '')) return { ok: false, msg: 'Дата должна быть в виде ДД.ММ.ГГГГ.' };
+    setValue(g.r.date, a.value);
+    return { ok: true };
+  };
+
+  // грузовая единица (только если не выбрана: буквы назначает сайт) и тип EURO
+  CMD.prep = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var r = g.r, msg = [];
+    if (r.unit) {
+      var cur = norm(selText(r.unit));
+      if (!r.unit.value || RX_PH.test(cur)) {
+        var used = {};
+        g.rows.forEach(function(o, k){ if (k !== a.i && norm(o.article) === norm(r.article) && o.unit && o.unit.value) used[norm(selText(o.unit)).charAt(0)] = 1; });
+        var opts = [].slice.call(r.unit.options || []), pick = null, j;
+        for (j = 0; j < opts.length && !pick; j++) {
+          var t = norm(opts[j].text);
+          if (!opts[j].value || RX_PH.test(t)) continue;
+          if (!used[t.charAt(0)]) pick = opts[j];
+        }
+        if (pick) setSel(r.unit, pick); else msg.push('Не нашёл свободную грузовую единицу в строке ' + (a.i + 1) + '.');
+      }
+    } else msg.push('Нет списка «Грузовая единица» в строке ' + (a.i + 1) + '.');
+    if (r.type) {
+      if (!RX_EURO.test(norm(selText(r.type)))) {
+        var to = pickOpt(r.type, RX_EURO);
+        if (to) setSel(r.type, to); else msg.push('В списке «Тип» нет EURO (строка ' + (a.i + 1) + ').');
+      }
+    } else msg.push('Нет списка «Тип» в строке ' + (a.i + 1) + '.');
+    return { ok: msg.length === 0, msg: msg.join(' ') };
+  };
+
+  CMD.split = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    if (!g.r.split) return { ok: false, msg: 'Не нашёл кнопку «Разделить» у «' + g.r.name + '».' };
+    click(g.r.split);
+    return { ok: true, before: g.rows.length };
+  };
+
+  // высота 1,4 м: меняется только если значение другое (карандаш рядом с «Вес», поля, кнопка-галочка)
+  CMD.height = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var r = g.r, h = heightOf(r);
+    if (h === '1,4' && !a.force) return { ok: true, same: true };
+    var st = a.stage || 0;
+    if (st === 0) {
+      if (!r.gewLab) return { ok: false, msg: 'Не нашёл «Вес» и карандаш для высоты.' };
+      var pen = nextAfter(r.gewLab, BTN, r.el);
+      if (!pen) return { ok: false, msg: 'Не нашёл карандаш рядом с «Вес».' };
+      click(pen);
+      return { ok: true, next: 1 };
+    }
+    // этап 1: поля открыты
+    var hl = labelEl(/^(высота|höhe)$/, r.el);
+    var inp = hl ? nextAfter(hl, INPUT, r.el) : null;
+    if (!inp) return { ok: true, wait: true };
+    setValue(inp, '1,4');
+    // кнопка-галочка: в том же блоке, где поля; ищем по значку, запасной вариант — первая безымянная кнопка перед «×»
+    var cand = all(BTN, r.el).filter(vis), ok = null, k;
+    for (k = 0; k < cand.length; k++) if (/check|ok|галоч|apply|confirm|accept/i.test((cand[k].innerHTML || '') + ' ' + (cand[k].className || ''))) { ok = cand[k]; break; }
+    if (!ok) { var blank = cand.filter(function(b){ return !txt(b); }); if (blank.length >= 2) ok = blank[0]; }
+    if (!ok) return { ok: false, msg: 'Не нашёл кнопку-галочку для подтверждения высоты.' };
+    setTimeout(function(){ try { ok.click(); } catch (x) {} }, 250);
+    return { ok: true, done: true };
+  };
+
+  // штрихкод палеты: нажимаем значок сканера «Ввод» именно в этой строке (как делает человек); дальше сканер приложения
+  // и вставка кода идут обычным путём (hook.js: __cgScanResult). Проверку, что код попал в строку, делает Kotlin через read.
+  CMD.bcClick = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    if (!g.r.bcBtn) return { ok: false, msg: 'Нет значка сканера «Ввод» в строке ' + (a.i + 1) + '.' };
+    window.__cgSimScan = true;
+    setTimeout(function(){ window.__cgSimScan = false; }, 2500);
+    click(g.r.bcBtn);
+    return { ok: true };
+  };
+  CMD.closeModal = function(){
+    var mr = modalRoot();
+    if (mr) { var b = findBtn(/^(ok|закрыть|готово|schließen)$/, mr); if (b) { click(b); return { ok: true, closed: true }; } }
+    return { ok: true };
+  };
+
+  // «Обработать» — единственная кнопка, которую нажимает этап 4. «Провести» тут не нажимается никогда.
+  CMD.process = function(){
+    if (kind() !== 'collect') return { ok: false, msg: 'Окно оприходования не открыто.' };
+    if (modalRoot()) return { ok: false, msg: 'На сайте открыт диалог. Закройте его.' };
+    var b = findBtn(RX_PROCESS);
+    if (!b) return { ok: false, msg: 'Кнопка «Обработать» недоступна: сайт считает данные неполными. Проверьте количество, срок годности и штрихкоды на вкладке «Сайт».' };
+    click(b);
+    return { ok: true };
+  };
+
+  // ---------- сводка «Приход товара» ----------
+  function cards(){
+    var leaves = all('div,span,td,p,a,b,strong').filter(function(e){ return vis(e) && e.children.length === 0 && /^(nr|№|no|нр)\s*\.?\s*:?$/.test(txt(e)); });
+    var out = [];
+    leaves.forEach(function(l){
+      var a = l, last = l;
+      while (a.parentElement && a.parentElement !== document.body) {
+        var n = 0;
+        all('*', a.parentElement).forEach(function(e){ if (e.children.length === 0 && /^(nr|№|no|нр)\s*\.?\s*:?$/.test(txt(e))) n++; });
+        if (n > 1) break;
+        a = a.parentElement; last = a;
+      }
+      if (out.indexOf(last) < 0) out.push(last);
+    });
+    return out;
+  }
+  function parseCard(el, i){
+    var raw = (el.innerText || '').replace(/\r/g, '');
+    var lines = raw.split('\n').map(function(s){ return s.trim(); }).filter(Boolean);
+    var m = /(?:nr|№|no|нр)\s*\.?\s*:?\s*([0-9A-Za-z._\-]+)\s*,?\s*([^\n]*)/i.exec(raw);
+    var name = m ? (m[2] || '').trim() : '';
+    if (m && !name) {
+      for (var k = 0; k < lines.length; k++) if (lines[k].indexOf(m[1]) >= 0 && lines[k + 1]) { name = lines[k + 1]; break; }
+    }
+    var q = /(\d+(?:[.,]\d+)?)\s*(?:stck|шт|st\b)/i.exec(raw);
+    var d = /(?:mhd|срок[^:]*)\s*:?\s*(\d{2}\.\d{2}\.\d{4})/i.exec(raw);
+    var bc = '', ty = '';
+    for (var j = 0; j < lines.length; j++) {
+      if (/^\d{3,}$/.test(lines[j]) && lines[j + 1] && /palette|паллет|euro|евро|karton|короб|ladehilf/i.test(lines[j + 1])) { bc = lines[j]; ty = lines[j + 1]; break; }
+    }
+    return { idx: i, article: m ? m[1] : '', name: name, qty: q ? q[1] : '', mhd: d ? d[1] : '', barcode: bc, type: ty };
+  }
+  CMD.receiptRead = function(){
+    var k = kind();
+    if (k !== 'receipt') return { kind: k, items: [] };
+    var cs = cards();
+    return { kind: 'receipt', number: docNumber(), items: cs.map(parseCard) };
+  };
+  CMD.openPos = function(a){
+    var cs = cards(), el = cs[a.idx];
+    if (!el) return { ok: false, msg: 'Позиция пропала со страницы сайта.' };
+    var p = parseCard(el, a.idx);
+    if (a.article && norm(p.article) !== norm(a.article)) return { ok: false, msg: 'На сайте позиция теперь другая (артикул ' + p.article + '). Ничего не нажато.' };
+    var cand = all(BTN, el).filter(function(b){ return vis(b) && !txt(b); }), pick = null, i;
+    for (i = 0; i < cand.length; i++) if (/arrow|right|chevron|angle|→|long-arrow/i.test((cand[i].innerHTML || '') + ' ' + (cand[i].className || ''))) { pick = cand[i]; break; }
+    if (!pick && cand.length >= 2) pick = cand[1];
+    if (!pick) return { ok: false, msg: 'Не нашёл стрелку справа у позиции.' };
+    click(pick);
+    return { ok: true };
+  };
+
+  // ---------- форма «Изменить позицию» ----------
+  function posField(rx){
+    var lab = labelEl(rx);
+    return lab ? { lab: lab, inp: nextAfter(lab, INPUT, null) } : null;
+  }
+  CMD.posRead = function(){
+    if (kind() !== 'position') return { kind: kind() };
+    var bc = posField(/^barcode$|^штрихкод$|^штрих-код$/), h = posField(/^(höhe|высота)$/), mhd = posField(/^(mhd|срок годности( \(mhd\))?)$/), q = posField(/^(menge|количество)$/);
+    var tl = labelEl(/^(ladehilfsmittel|погрузочное средство|грузовое средство|тара)$/), tv = '';
+    if (tl) {
+      var all2 = all('div,span,td,p'), i;
+      for (i = 0; i < all2.length; i++) { var e = all2[i]; if (e !== tl && (tl.compareDocumentPosition(e) & 4) && e.children.length === 0 && (e.innerText || '').trim()) { tv = (e.innerText || '').trim(); break; } }
+    }
+    var art = labelEl(/^(artikel|артикул)$/), av = '';
+    if (art) { var a2 = all('div,span,td,p'), k; for (k = 0; k < a2.length; k++) { var e2 = a2[k]; if (e2 !== art && (art.compareDocumentPosition(e2) & 4) && e2.children.length === 0 && /\d/.test(e2.innerText || '')) { av = (e2.innerText || '').trim(); break; } } }
+    return {
+      kind: 'position',
+      barcode: bc && bc.inp ? bc.inp.value : '', barcodeField: !!(bc && bc.inp),
+      height: h && h.inp ? h.inp.value : '', hasMhd: !!(mhd && mhd.inp), mhd: mhd && mhd.inp ? mhd.inp.value : '',
+      qty: q && q.inp ? q.inp.value : '', type: tv, euro: /euro|европал|eur\b/i.test(tv), article: av
+    };
+  };
+  CMD.posSet = function(a){
+    if (kind() !== 'position') return { ok: false, msg: 'Форма позиции не открыта.' };
+    var f = a.field, v = String(a.value == null ? '' : a.value).trim(), fld;
+    if (f === 'barcode') {
+      if (!v || RX_DATE.test(v)) return { ok: false, msg: 'Это не штрихкод (пусто или похоже на дату). Ничего не вписано.' };
+      fld = posField(/^barcode$|^штрихкод$|^штрих-код$/);
+      if (!fld) return { ok: false, msg: 'Не нашёл поле «Barcode».' };
+      var inp = fld.inp;
+      if (!inp || !vis(inp) || inp.disabled || inp.readOnly) {
+        // поле открывается значком клавиатуры рядом
+        var kb = null, box = fld.lab.parentElement, up;
+        for (up = 0; up < 3 && box && !kb; up++, box = box.parentElement) {
+          all('button,a,i,span,mat-icon,svg', box).forEach(function(b){ if (!kb && vis(b) && /keyboard|tastatur|клавиатур|keypad/i.test((b.innerHTML || '') + ' ' + (b.className && b.className.baseVal != null ? b.className.baseVal : b.className || '') + ' ' + (b.getAttribute('title') || ''))) kb = b; });
+        }
+        if (kb && !a.tried) { click(kb.closest ? (kb.closest('button,[role=button],a') || kb) : kb); return { ok: true, wait: true, tried: 1 }; }
+        if (!inp || inp.disabled || inp.readOnly) return { ok: true, wait: true };
+      }
+      setValue(inp, v);
+      try { inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
+      return { ok: true, done: true };
+    }
+    if (f === 'height') fld = posField(/^(höhe|высота)$/);
+    else if (f === 'mhd') fld = posField(/^(mhd|срок годности( \(mhd\))?)$/);
+    else if (f === 'qty') fld = posField(/^(menge|количество)$/);
+    if (!fld || !fld.inp) return { ok: f === 'mhd' ? true : false, skipped: f === 'mhd', msg: 'Не нашёл поле «' + f + '».' };
+    setValue(fld.inp, v);
+    if (f === 'qty') tapEmpty();
+    return { ok: true, done: true };
+  };
+  // тип (Ladehilfsmittel): шаг 0 — значок лупы, шаг 1 — выбрать EURO в открывшемся окне
+  CMD.posType = function(a){
+    if (kind() !== 'position' && !modalRoot()) return { ok: false, msg: 'Форма позиции не открыта.' };
+    if (!a.stage) {
+      var tl = labelEl(/^(ladehilfsmittel|погрузочное средство|грузовое средство|тара)$/);
+      if (!tl) return { ok: false, msg: 'Не нашёл «Ladehilfsmittel».' };
+      var lupe = nextAfter(tl, BTN, null);
+      if (!lupe) return { ok: false, msg: 'Не нашёл значок лупы у «Ladehilfsmittel».' };
+      click(lupe);
+      return { ok: true, next: 1 };
+    }
+    var mr = modalRoot() || document.body;
+    var si = all('input', mr).filter(function(e){ return vis(e) && /^(text|search|)$/i.test(e.type || ''); })[0];
+    if (si && !a.typed) { setValue(si, 'EURO'); return { ok: true, wait: true, typed: 1 }; }
+    var leaves = all('td,div,span,li,a,label,option', mr).filter(function(e){ return vis(e) && e.children.length === 0 && RX_EURO.test(txt(e)); });
+    if (!leaves.length) return { ok: true, wait: true, seen: txt(mr).slice(0, 120) };
+    click(leaves[0]);
+    var okb = findBtn(/^(ok|выбрать|übernehmen|auswählen|применить|готово)$/, modalRoot() || document.body);
+    if (okb) setTimeout(function(){ try { okb.click(); } catch (x) {} }, 300);
+    return { ok: true, done: true };
+  };
+  CMD.posUpdate = function(){
+    var b = findBtn(RX_UPDATE);
+    if (!b) return { ok: false, msg: 'Не нашёл кнопку «Обновить позицию приёмки».' };
+    click(b);
+    return { ok: true };
+  };
+  CMD.posCancel = function(){
+    var b = findBtn(RX_CANCEL);
+    if (!b) return { ok: false, msg: 'Не нашёл кнопку «Отмена».' };
+    click(b);
+    return { ok: true };
+  };
+  CMD.alerts = function(){
+    var out = [];
+    all('.alert-danger,.alert-warning,.toast,[role=alert],.modal.show,.modal.in,[role=dialog],.swal2-popup,.bootbox').forEach(function(e){
+      if (vis(e)) { var t = (e.innerText || '').replace(/\s+/g, ' ').trim(); if (t) out.push(t.slice(0, 160)); }
+    });
+    return { text: out.slice(0, 3).join(' | ') };
+  };
+
+  window.__cgRecv = function(cmd, argsJson){
+    try {
+      var a = {};
+      try { a = argsJson ? JSON.parse(argsJson) : {}; } catch (x) {}
+      var f = CMD[cmd];
+      if (!f) return JSON.stringify({ ok: false, msg: 'неизвестная команда ' + cmd });
+      return JSON.stringify(f(a));
+    } catch (e) {
+      return JSON.stringify({ ok: false, msg: 'сбой скрипта: ' + (e && e.message ? e.message : e) });
+    }
+  };
+})();

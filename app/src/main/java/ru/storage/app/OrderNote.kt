@@ -220,6 +220,7 @@ object OrderNote {
                     s.items.clear()
                     s.extra.clear()
                     s.banner = ""
+                    try { OrderRecv.armAfterNote(app) } catch (e: Exception) { }
                     return
                 }
             }

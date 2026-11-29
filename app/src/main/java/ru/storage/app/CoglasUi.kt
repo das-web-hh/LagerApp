@@ -284,6 +284,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     }
 
     LaunchedEffect(st.appScanReq) { if (st.appScanReq > 0) scanFor = "app" }
+    // окно «Изменить» (автоматика заказов, этап 5): сканер приложения для штрихкода позиции
+    LaunchedEffect(OrderRecv.scanReq) { if (OrderRecv.scanReq > 0) { scanFor = "recv"; OrderRecv.scanReq = 0 } }
     if (scanFor.isNotEmpty()) {
         val target = scanFor
         ScannerScreen(
@@ -294,6 +296,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 if (target == "site") {
                     st.tab = 1
                     CoglasWeb.deliverScan(code)
+                    try { OrderRecv.afterSiteScan(ctx, code) } catch (e: Exception) { }
+                } else if (target == "recv") {
+                    OrderRecv.onEditBarcode(code)
                 } else if (target == "wl") {
                     // окна «Заказы» / «Накладные»: с включённой автоматикой код идёт на сайт, иначе вставляется в строку поиска
                     val wd = WorkLists.st(mode).detail

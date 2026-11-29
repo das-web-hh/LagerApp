@@ -11,6 +11,7 @@
 (function(){
   if (window.__cgReceipt) return;
   window.__cgReceipt = true;
+  // пока идёт «Автоматика заказов» (окно приложения «Оприходование»), скрипт ничего не делает: палетами управляет приложение
 
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
   function txt(e){ try { return norm(e.innerText || e.textContent || e.value || ''); } catch (x) { return ''; } }
@@ -166,6 +167,7 @@
   function tick(){
     try {
       if (document.visibilityState === 'hidden') return;
+      if (window.__cgRecvActive) return;
       if (!document.querySelector('select')) return;
       try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) return; } catch (x) {}
       var rows = collectRows();
@@ -186,7 +188,7 @@
           if (uo) setSelect(r.unit, uo); else ok = false;
         }
         if (r.type) {
-          var to = pickOption(r.type, /^euro$/);
+          var to = pickOption(r.type, /^(euro|евро)$/);
           if (to) setSelect(r.type, to); else ok = false;
         }
         if (first && r.qty) {

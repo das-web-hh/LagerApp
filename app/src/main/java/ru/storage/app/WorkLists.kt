@@ -391,8 +391,16 @@ private fun ScanPanel(s: OrderScan.Sess) {
                 modifier = Modifier.fillMaxWidth().height(52.dp)
             ) { Text("Создать накладную", fontSize = 16.sp) }
         }
+        // этапы 4–5: окно «Оприходование» и сводка «Приход товара» (читают то, что открыто на сайте)
+        val rctx = LocalContext.current
+        OutlinedButton(
+            onClick = { OrderRecv.openDialog(rctx) },
+            enabled = !s.noteRunning && s.busy.isEmpty(),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Оприходование / Приход товара", fontSize = 15.sp) }
     }
     if (noteDlg) NoteDialog(s) { noteDlg = false }
+    if (OrderRecv.open) RecvDialog()
     if (list) {
         AlertDialog(
             onDismissRequest = { list = false },
