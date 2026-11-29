@@ -129,6 +129,9 @@
       var n = 0;
       all('*', a.parentElement).forEach(function(e){ if (e.children.length === 0 && RX_ART.test(txt(e))) n++; });
       if (n > 1) break;
+      // единственная позиция: не поднимаемся до всей страницы (шапка, «Verarbeiten», «Zurücksetzen» уже не строка)
+      if (anyBtn(RX_PROCESS) && a.parentElement.contains(anyBtn(RX_PROCESS))) break;
+      if (anyBtn(RX_RESET) && a.parentElement.contains(anyBtn(RX_RESET))) break;
       a = a.parentElement; last = a;
     }
     return last;
@@ -550,6 +553,7 @@
     var all1 = all('codepicker,.codepicker');
     var any1 = all('[class*=codepicker]');
     var d = 'codepicker: ' + all1.length + ' (любых классов codepicker: ' + any1.length + ', видимых ' + any1.filter(vis).length + '); панель «Bereit»: ' + (readyAnchor() ? 'есть' : 'нет') + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
+    try { d += '; камера: заглушка ' + (window.__cgGumNative || 0) + ' из ' + (window.__cgGum || 0) + ' запросов, патч ' + (navigator.mediaDevices && navigator.mediaDevices.__cgPatched ? 'есть' : 'НЕТ'); } catch (x) {}
     var f = freshIcons(r);
     d += '; новых элементов: ' + f.length + (f.length ? ' [' + f.slice(0, 5).map(brief).join(', ') + ']' : '');
     try { d += '; текст в конце строки: «' + String(r.el.innerText || '').replace(/\s+/g, ' ').trim().slice(-150) + '»'; } catch (x) {}

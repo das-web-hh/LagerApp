@@ -263,11 +263,17 @@
         c.width = 640; c.height = 480;
         var g = c.getContext('2d');
         g.fillStyle = '#000'; g.fillRect(0, 0, 640, 480);
-        return c.captureStream ? c.captureStream(1) : null;
+        // кадры должны идти постоянно, иначе <video> сайта не «оживает» и панель «Bereit zum scannen» не появляется
+        var k = 0, iv = setInterval(function(){ try { g.fillStyle = (k++ % 2) ? '#000' : '#010101'; g.fillRect(0, 0, 640, 480); } catch (e) {} }, 200);
+        setTimeout(function(){ clearInterval(iv); }, 600000);
+        return c.captureStream ? c.captureStream(5) : null;
       };
       md.getUserMedia = function(cons){
         var useNative = false;
         try { useNative = !!(cons && cons.video && window.WmsBridge && window.WmsBridge.scanOn()); } catch (e) {}
+        // нажатие имитирует приложение (скан / ввод с клавиатуры): настоящую камеру WebView не просим никогда
+        if (cons && cons.video && (window.__cgSimScan || window.__cgNoCam)) useNative = true;
+        window.__cgGum = (window.__cgGum || 0) + 1; window.__cgGumNative = (window.__cgGumNative || 0) + (useNative ? 1 : 0);
         if (!useNative) return ogum(cons);
         var st = blank();
         if (!st) return ogum(cons);
