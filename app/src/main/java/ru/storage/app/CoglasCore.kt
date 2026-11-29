@@ -114,6 +114,12 @@ class CgBridge {
         main.post { CoglasWeb.siteVerdict(code, found) }
     }
 
+    /** Итог скана, запущенного приложением в окнах «Заказы» / «Накладные» (OrderScan). */
+    @JavascriptInterface
+    fun gtinResult(json: String) {
+        main.post { OrderScan.onSiteResult(json) }
+    }
+
     /** Короткое сообщение от страницы (например, «товар не найден»). */
     /** Сканы текущей партии для окна «Оприходование»: [{code, article, name, count}]. */
     @JavascriptInterface

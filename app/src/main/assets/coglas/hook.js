@@ -284,10 +284,12 @@
   // ---------- сканер в заказе: код -> фильтр «Артикул GTIN» -> галочка у найденной позиции ----------
   (function(){
     var q = [], busy = false;
+    // curId != null — скан запущен приложением (окна «Заказы»/«Накладные»): итог уходит в приложение, сайт не шумит
+    var curId = null, lastRes = {};
     function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
     function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
     function txt(e){ return ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim(); }
-    function toast(m){ try { window.WmsBridge.toast(m); } catch (x) {} }
+    function toast(m){ if (curId != null) return; try { window.WmsBridge.toast(m); } catch (x) {} }
     function waitFor(fn, ms, step){
       var t0 = Date.now();
       return new Promise(function(res){
@@ -502,6 +504,71 @@
       el.dispatchEvent(new Event('change', { bubbles: true }));
     }
 
+
+    function selectedCount(){
+      var m = /(\d+)\s*(?:ausgewählt|выбрано|selected)/i.exec((document.body && document.body.innerText) || '');
+      return m ? parseInt(m[1], 10) : null;
+    }
+    var RX_NR = /(?:№|\bNr\.?)\s*:?\s*[A-Za-z0-9]/i;
+    // карточка позиции: номер артикула, название, GTIN, признак «уже принята»
+    function cardInfo(cb){
+      var out = { article: '', name: '', gtin: '', done: false };
+      try {
+        var anc = cb, row = null;
+        for (var q = 0; q < 10 && anc && anc !== document.body; q++, anc = anc.parentElement) {
+          var raw = anc.innerText || '';
+          if (raw.length > 900) break;
+          if (RX_NR.test(raw)) { row = anc; break; }
+        }
+        if (!row) return out;
+        var best = row, p = row.parentElement;
+        for (var i = 0; i < 4 && p && p !== document.body; i++, p = p.parentElement) {
+          var r2 = p.innerText || '';
+          if (r2.length > 900) break;
+          if ((r2.match(/(?:№|\bNr\.?)\s*:?\s*[A-Za-z0-9]/gi) || []).length > 1) break;
+          best = p;
+        }
+        var t = best.innerText || '';
+        var m = /(?:№|\bNr\.?)\s*:?\s*([A-Za-z0-9._\-]+)\s*,?\s*([^\n]*)/i.exec(t);
+        if (m) { out.article = m[1]; out.name = (m[2] || '').trim().slice(0, 120); }
+        var g = /\b(\d{8,14})\b/.exec(t);
+        if (g) out.gtin = g[1];
+        out.done = /(^|\n)\s*(erledigt|выполнено)\s*(\n|$)/i.test(t);
+      } catch (x) {}
+      return out;
+    }
+    async function expandAdvanced(){
+      var el = [].slice.call(document.querySelectorAll('a,button,div,span,h4,h5,h6,[role=button]')).filter(function(e){
+        return vis(e) && e.children.length <= 3 && /^(расширенный поиск|erweiterte suche)(\s*\(\d+\))?$/i.test(txt(e));
+      })[0];
+      if (!el) return false;
+      try { el.click(); } catch (x) { return false; }
+      await sleep(400);
+      return true;
+    }
+    function report(id){
+      try {
+        var r = {};
+        for (var k in lastRes) r[k] = lastRes[k];
+        r.id = id;
+        window.WmsBridge.gtinResult(JSON.stringify(r));
+      } catch (x) {}
+    }
+    async function pickRow(idx){
+      var cb = rowChecks()[idx];
+      if (!cb) return { v: 'nopick' };
+      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
+      if (!isChecked(cb)) {
+        var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
+        try { host.click(); } catch (x) { tap(host); }
+        await sleep(350);
+        if (!isChecked(cb)) { tap(host); await sleep(350); }
+      }
+      if (!isChecked(cb)) return { v: 'nocheck' };
+      var ci = cardInfo(cb);
+      return { v: 'ok', article: ci.article, name: ci.name, gtin: ci.gtin, done: ci.done, selected: selectedCount() };
+    }
+
     async function run(code){
       window.__wmsAllowFocus = false;
       var inp = gtinInput();
@@ -509,9 +576,14 @@
         var opened = await openFilter();
         if (opened) inp = await waitFor(gtinInput, 3000, 100);
       }
+      // панель «Расширенный поиск» могла быть свёрнута
+      if (!inp && curId != null && await expandAdvanced()) {
+        var op2 = await openFilter();
+        if (op2) inp = await waitFor(gtinInput, 3000, 100);
+      }
       // фильтра «Артикул GTIN» на странице нет (например, окно «Накладные»): работаем через строку поиска
       if (!inp) inp = searchInput();
-      if (!inp) { toast('Не нашёл ни фильтр «Артикул GTIN», ни строку поиска.'); return false; }
+      if (!inp) { lastRes = { v: 'noinput' }; toast('Не нашёл ни фильтр «Артикул GTIN», ни строку поиска.'); return false; }
 
       // очистить прошлый код: нажимаем кнопку «очистить» рядом со строкой (она есть, только когда в поле что-то написано);
       // сайт покажет весь список (с отмеченными и неотмеченными)
@@ -546,9 +618,18 @@
         if (n === 0) { verdict = 'zero'; break; }
         if (n > 1) { verdict = 'many'; break; }
       }
-      if (verdict === 'zero') { try { window.WmsBridge.scanVerdict(String(code), false); } catch (x) {} toast('Товар с кодом ' + code + ' не найден'); return false; }
-      if (verdict === 'many') { try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {} toast('По коду ' + code + ' найдено позиций: ' + total() + '. Галочка не поставлена.'); return false; }
-      if (!cb) { toast('Сайт не успел найти товар по коду ' + code + '. Галочка не поставлена.'); return false; }
+      if (verdict === 'zero') {
+        lastRes = { v: 'zero' };
+        if (curId == null) { try { window.WmsBridge.scanVerdict(String(code), false); } catch (x) {} toast('Товар с кодом ' + code + ' не найден'); }
+        return false;
+      }
+      if (verdict === 'many') {
+        var cands = rowChecks().slice(0, 12).map(function(c, i){ var ci = cardInfo(c); ci.idx = i; return ci; });
+        lastRes = { v: 'many', total: total(), cands: cands };
+        if (curId == null) { try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {} toast('По коду ' + code + ' найдено позиций: ' + total() + '. Галочка не поставлена.'); }
+        return false;
+      }
+      if (!cb) { lastRes = { v: 'timeout' }; toast('Сайт не успел найти товар по коду ' + code + '. Галочка не поставлена.'); return false; }
       try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
       if (!isChecked(cb)) {
         var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
@@ -556,20 +637,18 @@
         await sleep(350);
         if (!isChecked(cb)) { tap(host); await sleep(350); }
       }
-      // товар найден и отмечен: приложение вибрирует и показывает большую галочку
+      // товар найден и отмечен
       if (isChecked(cb)) {
-        var ft = '';
-        try {
-          var anc = cb;
-          for (var q = 0; q < 8 && anc && anc !== document.body; q++, anc = anc.parentElement) {
-            var mm = /№:?\s*([A-Za-z0-9._\-]+)\s*,?\s*([^\n]*)/.exec(anc.innerText || '');
-            if (mm) { ft = mm[1] + (mm[2] ? ', ' + mm[2].trim().slice(0, 60) : ''); break; }
-          }
-        } catch (x) {}
-        try { if (window.WmsBridge.foundText) window.WmsBridge.foundText(ft || String(code)); else window.WmsBridge.found(); } catch (x) {}
-        try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {}
+        var ci = cardInfo(cb);
+        lastRes = { v: 'ok', article: ci.article, name: ci.name, gtin: ci.gtin, done: ci.done, selected: selectedCount() };
+        if (curId == null) {
+          // старый путь (вкладка «Сайт»): вибрация и большая галочка
+          var ft = ci.article ? ci.article + (ci.name ? ', ' + ci.name.slice(0, 60) : '') : '';
+          try { if (window.WmsBridge.foundText) window.WmsBridge.foundText(ft || String(code)); else window.WmsBridge.found(); } catch (x) {}
+          try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {}
+        }
       }
-      else toast('Не удалось поставить галочку у найденного товара (код ' + code + ').');
+      else { lastRes = { v: 'nocheck' }; toast('Не удалось поставить галочку у найденного товара (код ' + code + ').'); }
       return true;
     }
 
@@ -634,12 +713,35 @@
       autoBusy(true);
       try {
         while (q.length) {
-          var c = q.shift();
-          try { await run(c); } catch (e) { toast('Ошибка сканера GTIN: ' + e); }
+          var c = q.shift(), cid = null;
+          if (c && typeof c === 'object') { cid = c.id; c = c.code; }
+          curId = cid;
+          lastRes = { v: 'error', msg: 'нет итога' };
+          try { await run(c); } catch (e) { lastRes = { v: 'error', msg: String(e) }; toast('Ошибка сканера GTIN: ' + e); }
+          if (cid != null) report(cid);
+          curId = null;
         }
       } finally { busy = false; autoBusy(false); }
     }
     window.__cgGtinFlow = function(code){ q.push(code); pump(); };
+    // запуск из приложения (окна «Заказы»/«Накладные»): итог приходит в WmsBridge.gtinResult
+    window.__cgGtinScan = function(id, code){
+      if (busy || q.length) return 'busy';
+      q.push({ id: id, code: String(code) });
+      pump();
+      return 'ok';
+    };
+    // выбор одной из найденных позиций (когда по коду нашлось несколько)
+    window.__cgGtinPick = function(id, idx){
+      if (busy) return 'busy';
+      busy = true; curId = id;
+      (async function(){
+        var r;
+        try { r = await pickRow(idx); } catch (e) { r = { v: 'error', msg: String(e) }; }
+        lastRes = r; report(id); curId = null; busy = false;
+      })();
+      return 'ok';
+    };
   })();
 
 

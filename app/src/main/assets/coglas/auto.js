@@ -7,7 +7,7 @@
  * Кнопку «Провести» (Buchen) скрипт НИКОГДА не нажимает.
  */
 (function(){
-  if (window.__cgAutoTick) return;
+  if (window.__cgOpenDocTick) return;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -659,6 +659,60 @@
         res = stepOrder(job, st, k);
       } else {
         res = { status: 'error', msg: 'Неожиданная страница: ' + k };
+      }
+    } catch (e) {
+      res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };
+    }
+    res.st = st;
+    return JSON.stringify(res);
+  };
+
+
+  // ---------- открыть заказ / накладную по номеру (для окон «Заказы» и «Накладные» приложения) ----------
+  // Kotlin зовёт раз в ~0,5 с: window.__cgOpenDocTick(номер, 'orders'|'notes', stJson). Ничего, кроме открытия документа, не делает.
+  window.__cgOpenDocTick = function(num, which, stJson){
+    var st = { s: {} };
+    try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}
+    var res;
+    try {
+      var k = kind();
+      var want = which === 'orders' ? 'order' : 'note';
+      var onNum = bodyText().indexOf(norm(num)) >= 0;
+      var listRx = which === 'orders' ? /^(заказы|bestellungen)$/ : /^(накладные|lieferscheine)$/;
+      if (k === want && onNum) {
+        res = { status: 'ready', msg: '' };
+      } else if (k === 'addnote' || k === 'collect' || k === 'goodsin') {
+        res = { status: 'error', msg: 'На сайте сейчас открыта другая форма. Закройте её на сайте (кнопка «Отмена» или «Назад») и повторите.' };
+      } else if (k === 'other' && listRx.test(title()) && searchInput()) {
+        var link = orderLink(num);
+        if (link) { click(link); st.s.opened = Date.now(); res = { status: 'acted', msg: 'Открываю ' + num }; }
+        else {
+          var si = searchInput();
+          if (!st.s.searched) {
+            st.s.searched = Date.now();
+            setValue(si, num);
+            fire(si, ['keydown', 'keypress', 'keyup']);
+            try { si.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
+            try { si.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
+            res = { status: 'acted', msg: 'Ищу ' + num + '…' };
+          } else if (Date.now() - st.s.searched > 12000) {
+            res = { status: 'error', msg: 'Документ ' + num + ' не найден в списке на сайте.' };
+          } else res = { status: 'wait', msg: 'Жду результат поиска…' };
+        }
+      } else if (st.s.opened && Date.now() - st.s.opened < 10000) {
+        res = { status: 'wait', msg: 'Жду страницу…' };
+      } else if (k === 'other' && onNum && !st.s.tabbed) {
+        // документ открыт, но блок «Позиции» свёрнут
+        var tabEl = all('a,button,div,span,h4,h5,h6,[role=button]').filter(function(e){
+          return vis(e) && e.children.length <= 3 && /^(позиции|positionen)$/.test(txt(e));
+        })[0];
+        st.s.tabbed = Date.now();
+        if (tabEl) { try { tabEl.click(); } catch (x) {} res = { status: 'acted', msg: 'Открываю позиции…' }; }
+        else res = { status: 'need_menu', msg: '' };
+      } else if (st.s.tabbed && Date.now() - st.s.tabbed < 3000) {
+        res = { status: 'wait', msg: 'Жду позиции…' };
+      } else {
+        res = { status: 'need_menu', msg: 'Открываю список…' };
       }
     } catch (e) {
       res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };

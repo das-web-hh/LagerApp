@@ -16,7 +16,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -32,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -304,8 +309,120 @@ object WorkLists {
 
 @Composable
 fun WorkListScreen(kind: String, onScan: () -> Unit) {
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { OrderScan.init(ctx) }
     val d = WorkLists.st(kind).detail
-    if (d != null) WorkDetailScreen(kind, d, onScan) else WorkListMain(kind, onScan)
+    var dlg by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        // верхняя строка: шестерёнка с выключателем «Автоматика заказов»
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (OrderScan.enabled) "Автоматика заказов: включена" else "Автоматика заказов: выключена",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = { dlg = true }) { Icon(Icons.Default.Settings, contentDescription = "Автоматика заказов") }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (d != null) WorkDetailScreen(kind, d, onScan) else WorkListMain(kind, onScan)
+        }
+    }
+    if (dlg) {
+        AlertDialog(
+            onDismissRequest = { dlg = false },
+            confirmButton = { TextButton(onClick = { dlg = false }) { Text("Закрыть") } },
+            title = { Text("Автоматика заказов") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Включить", fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = OrderScan.enabled, onCheckedChange = { OrderScan.setEnabled(ctx, it) })
+                    }
+                    Text(
+                        "Когда включено, скан в открытом заказе или накладной сам находит товар на сайте и отмечает его галочкой. " +
+                            "Кнопку «Провести» приложение никогда не нажимает. Когда выключено, всё работает как раньше: код попадает в строку поиска.",
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
+}
+
+/** Состояние автоматики под строкой поиска: что делает, плашка скана, предупреждения, кнопка «Отсканировано». */
+@Composable
+private fun ScanPanel(s: OrderScan.Sess) {
+    var list by remember { mutableStateOf(false) }
+    LaunchedEffect(s.bannerTick) {
+        val t = s.bannerTick
+        if (t > 0) {
+            kotlinx.coroutines.delay(5000)
+            if (s.bannerTick == t) s.banner = ""
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (s.busy.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text("  " + s.busy, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (s.banner.isNotEmpty()) Text(s.banner, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+        if (s.warn.isNotEmpty()) Text(s.warn, fontSize = 13.sp, color = Color(0xFFB26A00))
+        if (s.error.isNotEmpty()) Text(s.error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        OutlinedButton(onClick = { list = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Отсканировано: ${s.total()} шт. · товаров: ${s.items.size}")
+        }
+    }
+    if (list) {
+        AlertDialog(
+            onDismissRequest = { list = false },
+            confirmButton = { TextButton(onClick = { list = false }) { Text("Закрыть") } },
+            title = { Text("Что отсканировано") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (s.items.isEmpty()) Text("Пока ничего.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    s.items.toList().forEach { item ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name.ifEmpty { item.code }, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    listOf(item.article, item.gtin, if (item.manual) "выбрано вручную" else "").filter { x -> x.isNotEmpty() }.joinToString(" · "),
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(onClick = { OrderScan.minus(s, item) }) { Text("−") }
+                            Text("${item.count}", fontSize = 16.sp, modifier = Modifier.padding(horizontal = 8.dp))
+                            OutlinedButton(onClick = { OrderScan.plus(item) }) { Text("+") }
+                        }
+                    }
+                }
+            }
+        )
+    }
+    if (s.cands.isNotEmpty()) {
+        val ctx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { OrderScan.cancelPick(s) },
+            confirmButton = { TextButton(onClick = { OrderScan.cancelPick(s) }) { Text("Отмена") } },
+            title = { Text("Выберите товар") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("По коду ${s.candCode} сайт нашёл несколько позиций. Ничего не отмечено.", fontSize = 13.sp)
+                    s.cands.forEach { c ->
+                        OutlinedButton(onClick = { OrderScan.pick(ctx, s, c) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(c.name.ifEmpty { "Позиция ${c.idx + 1}" }, fontSize = 14.sp)
+                                Text(
+                                    listOf(c.article, c.gtin, if (c.done) "уже принята" else "").filter { x -> x.isNotEmpty() }.joinToString(" · "),
+                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -403,6 +520,7 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
             shape = MaterialTheme.shapes.large,
             trailingIcon = { IconButton(onClick = onScan) { CgBarcodeIcon(MaterialTheme.colorScheme.primary) } }
         )
+        if (OrderScan.enabled) ScanPanel(OrderScan.sess(kind, d.id, d.title))
         val head = d.header.filter { it.second.length <= 40 }.take(4).joinToString(" · ") { it.second }
         if (head.isNotEmpty()) Text(head, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         if (d.busy) {

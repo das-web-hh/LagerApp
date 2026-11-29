@@ -295,8 +295,10 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                     st.tab = 1
                     CoglasWeb.deliverScan(code)
                 } else if (target == "wl") {
-                    // окна «Заказы» / «Накладные»: код вставляется в строку поиска
-                    WorkLists.setQuery(mode, code)
+                    // окна «Заказы» / «Накладные»: с включённой автоматикой код идёт на сайт, иначе вставляется в строку поиска
+                    val wd = WorkLists.st(mode).detail
+                    if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
+                    else WorkLists.setQuery(mode, code)
                 } else if (target == "app") {
                     // код попадает в строку поиска того окна App, где нажали значок сканера
                     val lr = st.listRec
