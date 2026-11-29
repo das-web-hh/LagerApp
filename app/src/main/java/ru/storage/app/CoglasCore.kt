@@ -74,9 +74,12 @@ class CgBridge {
     @Volatile var darkMode = false
     @Volatile var listMode = 0
     @Volatile var noticesNative = true
+    /** Мост фоновой вкладки: её журнал, «Провести» и вердикты скана не должны попадать в состояние видимого сайта. */
+    @Volatile var quiet = false
 
     @JavascriptInterface
     fun log(line: String) {
+        if (quiet) return
         synchronized(items) {
             items.add(line)
             if (items.size > 200) items.removeAt(0)
@@ -99,18 +102,21 @@ class CgBridge {
     /** Нажата кнопка «Провести» / Buchen: запоминаем количество товаров. */
     @JavascriptInterface
     fun buchenClick(rows: Int) {
+        if (quiet) return
         main.post { CoglasWeb.onBuchenClick(rows) }
     }
 
     /** Сайт показал зелёное уведомление «накладная проведена» (на любом языке сайта). */
     @JavascriptInterface
     fun posted(text: String) {
+        if (quiet) return
         main.post { CoglasWeb.onPosted(text) }
     }
 
     /** Итог поиска кода в окне «Заказ» (режим GTIN): found = false — сайт не нашёл товар. */
     @JavascriptInterface
     fun scanVerdict(code: String, found: Boolean) {
+        if (quiet) return
         main.post { CoglasWeb.siteVerdict(code, found) }
     }
 
@@ -812,13 +818,38 @@ object CoglasWeb {
             noteTouch(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> v.parent?.requestDisallowInterceptTouchEvent(true)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.parent?.requestDisallowInterceptTouchEvent(false)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                    // страница у верхней/нижней границы: лишний толчок перерисовки, чтобы не оставалась пустая полоса
+                    v.postInvalidateDelayed(120L)
+                }
             }
             false
         }
         w.isVerticalScrollBarEnabled = false
         w.isHorizontalScrollBarEnabled = false
         w.setBackgroundColor(darkBg(dark))
+        // Размер окна сайта изменился (панель кнопок внизу уехала/приехала, клавиатура, поворот): WebView иногда продолжает рисовать
+        // страницу по старой высоте, а ниже остаётся серая пустота. Заставляем его заново принять размер и перерисоваться.
+        var lastW = 0
+        var lastH = 0
+        w.addOnLayoutChangeListener { v, l, t0, r, b, _, _, _, _ ->
+            val nw = r - l
+            val nh = b - t0
+            if (nw > 0 && nh > 0 && (nw != lastW || nh != lastH)) {
+                lastW = nw; lastH = nh
+                val wv = v as? WebView ?: return@addOnLayoutChangeListener
+                for (d in longArrayOf(60L, 300L, 900L)) {
+                    main.postDelayed({
+                        if (web === wv) {
+                            wv.requestLayout()
+                            wv.invalidate()
+                            wv.evaluateJavascript("try{window.dispatchEvent(new Event('resize'))}catch(e){}", null)
+                        }
+                    }, d)
+                }
+            }
+        }
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
@@ -891,6 +922,7 @@ object CoglasWeb {
                     view.evaluateJavascript(script, null); watch(view); nudge(view, 0)
                     pushUnload()
                     applyZoom(400L); applyZoom(1500L); applyZoom(3500L)
+                    bgRefresh()
                 }
                 canGoBack = view.canGoBack()
             }
@@ -951,6 +983,7 @@ object CoglasWeb {
 
     /** Экран закрыт: сайт остаётся жить (сессия и страница сохраняются), но отцепляется от экрана. */
     fun detach() {
+        bgDetach()
         val w = web ?: return
         (w.parent as? ViewGroup)?.removeView(w)
         appCtx?.let { (w.context as? MutableContextWrapper)?.baseContext = it }
@@ -1009,6 +1042,7 @@ object CoglasWeb {
 
     /** Экран снова виден: будим WebView (после сна/фона он мог остановить таймеры и отрисовку). */
     fun wake() {
+        bg?.let { b -> b.onResume(); b.resumeTimers() }
         val w = web ?: return
         w.onResume()
         w.resumeTimers()
@@ -1111,6 +1145,127 @@ object CoglasWeb {
             val js = "window.__cgUnload=" + arr.toString() + ";"
             main.post { try { w.evaluateJavascript(js, null) } catch (e: Exception) { } }
         } catch (e: Exception) {
+        }
+    }
+
+    // ---------------- фоновая вкладка (как вторая вкладка браузера) ----------------
+    // Второй WebView с тем же входом (куки и хранилище общие). Автоматика заказов и накладных (OrderScan, OrderNote, OrderRecv)
+    // работает в нём, поэтому не мешает тому, что открыто на видимой вкладке «Сайт», и наоборот. Пока фоновая вкладка
+    // не загрузилась или показывает экран входа, автоматика работает на видимом сайте, как раньше.
+
+    val bgBridge = CgBridge().apply { quiet = true; noticesNative = false; scanNative = false; translateOn = false }
+    private var bg: WebView? = null
+    private var bgScript = ""
+    /** Меняется, если фоновую вкладку пришлось создать заново. */
+    var bgKey by mutableIntStateOf(0)
+    /** Фоновая вкладка загружена, вход выполнен: можно работать в ней. */
+    @Volatile var bgReady = false
+    private var bgReloads = 0
+
+    fun bgUsable(): Boolean = bgReady && bg != null
+
+    private fun bgCheck(w: WebView) {
+        w.evaluateJavascript("(document.querySelector('input[type=password]')?'login':'ok')") { raw ->
+            if (bg !== w) return@evaluateJavascript
+            bgReady = (raw ?: "").contains("ok")
+        }
+    }
+
+    /** Если вход в фоновой вкладке не прошёл, а на видимой странице он уже есть: перезагружаем фоновую (куки уже общие). */
+    private fun bgRefresh() {
+        val w = bg ?: return
+        if (bgReady || bgReloads >= 6) return
+        bgReloads++
+        main.postDelayed({ if (bg === w && !bgReady) w.loadUrl(START_URL) }, 2500L)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun bgView(ctx: Context): WebView {
+        appCtx = ctx.applicationContext
+        bg?.let { w ->
+            (w.context as? MutableContextWrapper)?.baseContext = ctx
+            (w.parent as? ViewGroup)?.removeView(w)
+            w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            w.onResume()
+            w.resumeTimers()
+            return w
+        }
+        val app = ctx.applicationContext
+        if (bgScript.isEmpty()) bgScript = asset(app, "hook.js")
+        val w = WebView(MutableContextWrapper(ctx))
+        w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        val s = w.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = true
+        s.mediaPlaybackRequiresUserGesture = true
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        s.textZoom = 100
+        // тот же вид сайта, что на видимой вкладке (мобильный или как на ПК): скрипты автоматики рассчитаны на него
+        if (desktop) {
+            val ua = s.userAgentString
+            s.userAgentString = ua
+                .replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)")
+                .replace(" Mobile", "")
+                .replace("; wv", "")
+        }
+        w.overScrollMode = View.OVER_SCROLL_NEVER
+        w.setBackgroundColor(android.graphics.Color.WHITE)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        w.addJavascriptInterface(bgBridge, "WmsBridge")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(w, bgScript, setOf("https://stroeh.coglas.com"))
+        }
+        w.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val host = request.url.host ?: return false
+                return !host.endsWith(HOST)
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                bgReady = false
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (!hostOk(url)) return
+                view.evaluateJavascript(bgScript, null)
+                // страница одностраничная: даём ей время нарисовать форму входа или рабочий экран, потом смотрим, что на ней
+                main.postDelayed({ if (bg === view) bgCheck(view) }, 2500L)
+                main.postDelayed({ if (bg === view && !bgReady) bgCheck(view) }, 6000L)
+            }
+        }
+        w.loadUrl(START_URL)
+        bg = w
+        return w
+    }
+
+    private fun bgDetach() {
+        val w = bg ?: return
+        (w.parent as? ViewGroup)?.removeView(w)
+        appCtx?.let { (w.context as? MutableContextWrapper)?.baseContext = it }
+    }
+
+    /** Для автоматики заказов: фоновая вкладка, если она готова, иначе видимый сайт (как раньше). */
+    fun runJsAuto(js: String, onResult: (String) -> Unit) {
+        val w = if (bgUsable()) bg else web
+        if (w == null) { onResult("Сайт ещё не открыт."); return }
+        w.evaluateJavascript(js) { raw ->
+            val text = try {
+                (JSONTokener(raw ?: "null").nextValue() as? String) ?: (raw ?: "")
+            } catch (e: Exception) {
+                raw ?: ""
+            }
+            onResult(text)
+        }
+    }
+
+    /** Открыть окно сайта (Bestellungen / Lieferscheine) для автоматики: в фоновой вкладке или, если она не готова, на видимой. */
+    fun openMenuAuto(de: String, ru: String) {
+        main.post {
+            runJsAuto("window.__cgOpenMenu ? window.__cgOpenMenu(" + JSONObject.quote(de) + "," + JSONObject.quote(ru) + ") : 'nohook'") { r ->
+                if (r == "nohook") menuToast("Сайт ещё не загрузился. Подождите и повторите.")
+            }
         }
     }
 

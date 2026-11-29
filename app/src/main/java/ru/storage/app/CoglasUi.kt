@@ -454,6 +454,21 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 }
             }
         ) {
+            // фоновая вкладка сайта (вторая «вкладка браузера»): лежит под видимым сайтом, ею никто не пользуется руками,
+            // в ней работает автоматика заказов и накладных. Нужен настоящий размер, иначе сайт считает высоту 0.
+            key(CoglasWeb.bgKey) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { c ->
+                        CoglasWeb.bgView(c).apply {
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    }
+                )
+            }
             // сайт всегда живёт под родными окнами: у него общая сессия входа, через неё идут запросы заказов
             key(CoglasWeb.viewKey) {
                 AndroidView(

@@ -278,7 +278,7 @@ object OrderScan {
 
     internal suspend fun js(code: String): String = withTimeoutOrNull(6000L) {
         suspendCancellableCoroutine<String> { cont ->
-            CoglasWeb.runJs(code) { if (cont.isActive) cont.resume(it) }
+            CoglasWeb.runJsAuto(code) { if (cont.isActive) cont.resume(it) }
         }
     } ?: ""
 
@@ -311,7 +311,7 @@ object OrderScan {
                         return "Не удалось открыть ${if (s.kind == "orders") "заказ" else "накладную"} ${s.number} на сайте. Откройте его на сайте вручную и повторите скан."
                     }
                     menuTries++
-                    CoglasWeb.openMenu(WorkLists.de(s.kind), WorkLists.ru(s.kind))
+                    CoglasWeb.openMenuAuto(WorkLists.de(s.kind), WorkLists.ru(s.kind))
                     waitUntil = now + 5000
                 }
             }
@@ -336,7 +336,7 @@ object OrderScan {
             suspendCancellableCoroutine<JSONObject> { c ->
                 waiters[id] = { if (c.isActive) c.resume(it) }
                 c.invokeOnCancellation { waiters.remove(id) }
-                CoglasWeb.runJs(script.replace("%ID%", id.toString())) { res ->
+                CoglasWeb.runJsAuto(script.replace("%ID%", id.toString())) { res ->
                     if (res != "ok") {
                         waiters.remove(id)
                         if (c.isActive) c.resume(JSONObject().put("v", if (res == "busy") "busy" else "error").put("msg", if (res == "nohook") "скрипт сайта не загружен" else res))

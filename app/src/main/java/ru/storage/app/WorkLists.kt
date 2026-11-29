@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -173,6 +174,21 @@ object WorkLists {
     private fun artOf(p: JSONObject): JSONObject? = p.optJSONObject("Calculated")?.optJSONObject("Article") ?: p.optJSONObject("Article")
 
     fun gtinOf(p: JSONObject): String = artOf(p)?.optString("GTIN").orEmpty()
+
+    /** Имя поставщика записи списка (без слова «Lieferant»); пусто, если сайт его не прислал. */
+    private fun supplierOf(f: List<Pair<String, String>>): String =
+        f.firstOrNull { it.first == "Supplier.Name1" || it.first.endsWith(".Supplier.Name1") }?.second.orEmpty().trim()
+
+    /** Первая строка записи списка: имя поставщика; нет имени — как раньше (номер EB). */
+    fun rowTitle(f: List<Pair<String, String>>): String = supplierOf(f).ifEmpty { CgList.titleOf(f) }
+
+    /** Вторая строка: номер EB и после него дата создания. Нет имени поставщика — как раньше. */
+    fun rowSub(f: List<Pair<String, String>>): String {
+        if (supplierOf(f).isEmpty()) return CgList.subOf(f)
+        val eb = CgList.titleOf(f)
+        val date = f.firstOrNull { it.first.substringAfterLast('.') == "CreationDate" }?.second.orEmpty()
+        return listOf(eb, date).filter { it.isNotEmpty() }.joinToString(" · ")
+    }
 
     /** Ключ позиции для галочек: Id записи, а если его нет — артикул + штрихкод. */
     fun posKey(p: JSONObject): String {
@@ -526,8 +542,8 @@ private fun WorkListMain(kind: String, onScan: () -> Unit) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(rows) { r ->
                 Column(Modifier.fillMaxWidth().clickable { WorkLists.openDetail(kind, r.second, CgList.titleOf(r.first)) }.padding(vertical = 12.dp)) {
-                    Text(CgList.titleOf(r.first), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    val sub = CgList.subOf(r.first)
+                    Text(WorkLists.rowTitle(r.first), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    val sub = WorkLists.rowSub(r.first)
                     if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -602,8 +618,8 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
                 val toggle = { if (ss.picked.contains(key)) ss.picked.remove(key) else ss.picked.add(key); Unit }
                 Row(
                     Modifier.fillMaxWidth().combinedClickable(
-                        onClick = { sel = p },
-                        onLongClick = { if (OrderScan.enabled) toggle() }
+                        onClick = { if (OrderScan.enabled) toggle() else sel = p },
+                        onLongClick = { sel = p }
                     ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -612,6 +628,9 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
                         Text(WorkLists.posTitle(p), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         val sub = WorkLists.posSub(p)
                         if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (OrderScan.enabled) IconButton(onClick = { sel = p }) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Информация о товаре")
                     }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
