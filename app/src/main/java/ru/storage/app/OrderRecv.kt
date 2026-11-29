@@ -466,8 +466,43 @@ object OrderRecv {
                 error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }
                 return@guard
             }
-            delay(1200) // окно сканера на сайте должно открыться
-            CoglasWeb.deliverScan(clean)
+            // как человек: значок штрихкода -> значок клавиатуры -> поле -> набрать номер -> галочка
+            var st: JSONObject? = null
+            for (t in 0 until 10) {
+                delay(500)
+                st = call(app, "bcKbd", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 4))
+                if (st == null || !st.optBoolean("ok")) break
+                if (!st.optBoolean("wait")) break
+            }
+            if (st == null || !st.optBoolean("ok") || st.optBoolean("wait")) {
+                pendingRow = -1
+                error = st?.str("msg").orEmpty().ifEmpty { "Не нашёл на сайте значок клавиатуры у палеты ${row.idx + 1}. Введите код на вкладке «Сайт»." }
+                return@guard
+            }
+            var ty: JSONObject? = null
+            for (t in 0 until 10) {
+                delay(400)
+                ty = call(app, "bcType", JSONObject().put("i", row.idx).put("article", row.article).put("value", clean))
+                if (ty == null || !ty.optBoolean("ok")) break
+                if (!ty.optBoolean("wait")) break
+            }
+            if (ty == null || !ty.optBoolean("ok") || ty.optBoolean("wait")) {
+                pendingRow = -1
+                error = ty?.str("msg").orEmpty().ifEmpty { "На сайте не появилось поле для ввода кода палеты ${row.idx + 1}. Проверьте вкладку «Сайт»." }
+                return@guard
+            }
+            delay(500) // галочка появляется после набора номера
+            var cf: JSONObject? = null
+            for (t in 0 until 8) {
+                cf = call(app, "bcConfirm", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 3))
+                if (cf == null || !cf.optBoolean("ok") || !cf.optBoolean("wait")) break
+                delay(400)
+            }
+            if (cf == null || !cf.optBoolean("ok") || cf.optBoolean("wait")) {
+                pendingRow = -1
+                error = cf?.str("msg").orEmpty().ifEmpty { "Не нашёл галочку для подтверждения кода. Нажмите её на вкладке «Сайт»." }
+                return@guard
+            }
             afterSiteScan(app, clean)
         }
     }

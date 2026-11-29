@@ -172,6 +172,7 @@
         type: typeLab ? nextAfter(typeLab, 'select', el) : null,
         split: splitLab ? nextAfter(splitLab, BTN, el) : null,
         bcBtn: ent.length ? ent[0] : null,
+        enterLab: enterLab,
         gewLab: gewLab
       });
     });
@@ -385,6 +386,118 @@
     if (a.noCam) { window.__cgNoCam = true; setTimeout(function(){ window.__cgNoCam = false; }, 3000); }
     click(g.r.bcBtn);
     return { ok: true };
+  };
+
+  // ---------- ручной ввод штрихкода палеты, как это делает человек ----------
+  // 1) значок штрихкода в строке (bcClick): он меняется на галочку, а внизу страницы появляется панель «Bereit zum scannen»
+  //    со значками «клавиатура» (слева) и «сканер» (справа); 2) значок клавиатуры -> внизу появляется поле;
+  // 3) в поле набирают номер; 4) под полем стоит синяя галочка: по ней код встаёт в строку сайта (под «Ladeeinheit»).
+  // Панель, поле и галочка находятся ВНЕ строки палеты, поэтому ищем их по всей странице.
+  var RX_KBD = /keyboard|tastatur|клавиатур|keypad/i;
+  var RX_CHECK = /check|tick|\bok\b|галоч|apply|confirm|accept|done|übernehm|bestät/i;
+  var RX_READY2 = /bereit\s+(zum|zur|für|fuer)\s+scan|готов\S*\s+к\s+сканир|ready\s+(to|for)\s+scan/i;
+  var CLICKABLE2 = 'button,[role=button],a,mat-icon,i,svg,img,span[class*=icon],div[class*=icon],[class*=btn],[class*=button]';
+  function sigOf(e){
+    try {
+      var cls = typeof e.className === 'string' ? e.className : ((e.className && e.className.baseVal) || '');
+      return String((e.outerHTML || '').slice(0, 500) + ' ' + cls + ' ' + (e.getAttribute('title') || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('alt') || '')).toLowerCase();
+    } catch (x) { return ''; }
+  }
+  function tgtOf(e){ return e.closest ? (e.closest('button,[role=button],a') || e) : e; }
+  // панель «Bereit zum scannen»: элемент с этой надписью (подпись или поле)
+  function readyAnchor(){
+    var inps = all('input,textarea').filter(function(e){ return vis(e) && RX_READY2.test((e.placeholder || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.value || '')); });
+    if (inps.length) return inps[0];
+    var tw = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null), tn;
+    while ((tn = tw.nextNode())) {
+      var tv = tn.nodeValue || '';
+      if (tv.length < 120 && RX_READY2.test(tv) && tn.parentElement && vis(tn.parentElement)) return tn.parentElement;
+    }
+    return null;
+  }
+  // поле для ручного ввода кода (после значка клавиатуры): видимое текстовое поле вне количества и даты строк
+  function bcInput(){
+    var skip = [];
+    collectRows().forEach(function(r){ if (r.qty) skip.push(r.qty); if (r.date) skip.push(r.date); });
+    var l = all(INPUT).filter(function(e){
+      try {
+        if (!vis(e) || e.disabled || e.readOnly || skip.indexOf(e) >= 0) return false;
+        if (!/^(text|search|tel|number|)$/i.test(e.type || '')) return false;
+        if (RX_READY2.test((e.placeholder || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.value || ''))) return false;
+        if (e.closest('header,nav,.navbar,.topbar,.navbar-mobile,.select2-container,.select2-dropdown,[class*=select2]')) return false;
+        return true;
+      } catch (x) { return false; }
+    });
+    return l.length ? l[l.length - 1] : null;
+  }
+  CMD.bcKbd = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    if (bcInput()) return { ok: true, state: 'input' };
+    var anc = readyAnchor();
+    if (!anc) return { ok: true, wait: true };
+    // значки панели: поднимаемся от надписи, пока рядом не найдутся значки; клавиатура — по имени, иначе левый
+    var p = anc, i, list = [];
+    for (i = 0; i < 5 && p && p !== document.body && !list.length; i++, p = p.parentElement) {
+      var seen = [];
+      all(CLICKABLE2, p).forEach(function(e){
+        if (!vis(e)) return;
+        var t = tgtOf(e);
+        if (t === anc || (t.contains && t.contains(anc)) || seen.indexOf(t) >= 0) return;
+        seen.push(t);
+      });
+      list = seen;
+    }
+    if (!list.length) return { ok: true, wait: true };
+    var kb = null, k;
+    for (k = 0; k < list.length; k++) if (RX_KBD.test(sigOf(list[k]))) { kb = list[k]; break; }
+    if (!kb) {
+      list.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
+      if (list.length < 2 && !a.fallback) return { ok: true, wait: true };
+      kb = list[0];
+    }
+    click(kb);
+    return { ok: true, state: 'kbd' };
+  };
+  CMD.bcType = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var v = String(a.value == null ? '' : a.value).trim();
+    if (!v || RX_DATE.test(v)) return { ok: false, msg: 'Это не штрихкод (пусто или похоже на дату). Ничего не вписано.' };
+    var inp = bcInput();
+    if (!inp) return { ok: true, wait: true };
+    window.__wmsAllowFocus = true;
+    try { inp.focus(); } catch (x) {}
+    try { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(inp, v); } catch (x) { inp.value = v; }
+    fire(inp, ['input', 'change', 'keyup']);
+    setTimeout(function(){ window.__wmsAllowFocus = false; }, 1500);
+    return { ok: true, done: true, value: inp.value };
+  };
+  // синяя галочка стоит ПОД полем (значок сканера у самого поля и галочка у «Erfassen» не подходят)
+  CMD.bcConfirm = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var inp = bcInput();
+    if (!inp) return { ok: true, wait: true };
+    var ir = inp.getBoundingClientRect();
+    var cand = all(CLICKABLE2).map(tgtOf).filter(function(b, i, arr){
+      if (arr.indexOf(b) !== i || !vis(b) || b.disabled || b === inp || b.contains(inp)) return false;
+      var br = b.getBoundingClientRect();
+      return br.top >= ir.bottom - 6 && br.top - ir.bottom < 220 && !RX_KBD.test(sigOf(b));
+    });
+    var ok = null, i;
+    for (i = 0; i < cand.length; i++) if (RX_CHECK.test(sigOf(cand[i]))) { ok = cand[i]; break; }
+    if (!ok) {
+      var blank = cand.filter(function(b){ return !txt(b); });
+      blank.sort(function(x, y){ return x.getBoundingClientRect().top - y.getBoundingClientRect().top; });
+      ok = blank[0] || null;
+    }
+    if (!ok) {
+      if (!a.fallback) return { ok: true, wait: true };
+      // галочки нет: подтверждаем клавишей Enter в поле
+      try { inp.focus(); } catch (x) {}
+      ['keydown', 'keypress', 'keyup'].forEach(function(t){ try { inp.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })); } catch (x) {} });
+      return { ok: true, done: true, via: 'enter' };
+    }
+    click(ok);
+    return { ok: true, done: true, via: 'check' };
   };
   CMD.closeModal = function(){
     var mr = modalRoot();
