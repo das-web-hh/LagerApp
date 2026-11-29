@@ -293,6 +293,6 @@ object OrderScan {
             }
         }
         waiters.remove(id)
-        return r
+        return out
     }
 }
