@@ -468,15 +468,20 @@ object OrderRecv {
             }
             // как человек: значок штрихкода -> значок клавиатуры -> поле -> набрать номер -> галочка
             var st: JSONObject? = null
-            for (t in 0 until 10) {
+            var kbdDbg = ""
+            for (t in 0 until 12) {
                 delay(500)
                 st = call(app, "bcKbd", JSONObject().put("i", row.idx).put("article", row.article).put("fallback", t >= 4))
                 if (st == null || !st.optBoolean("ok")) break
                 if (!st.optBoolean("wait")) break
+                kbdDbg = st.str("dbg")
             }
             if (st == null || !st.optBoolean("ok") || st.optBoolean("wait")) {
                 pendingRow = -1
-                error = st?.str("msg").orEmpty().ifEmpty { "Не нашёл на сайте значок клавиатуры у палеты ${row.idx + 1}. Введите код на вкладке «Сайт»." }
+                error = st?.str("msg").orEmpty().ifEmpty {
+                    "Не нашёл на сайте значок клавиатуры у палеты ${row.idx + 1}. Введите код на вкладке «Сайт»." +
+                        (if (kbdDbg.isNotEmpty()) " [$kbdDbg]" else if (st == null) " [сайт не ответил]" else "")
+                }
                 return@guard
             }
             var ty: JSONObject? = null

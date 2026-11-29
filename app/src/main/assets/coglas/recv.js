@@ -384,7 +384,7 @@
     window.__cgSimScan = true;
     setTimeout(function(){ window.__cgSimScan = false; }, 2500);
     if (a.noCam) { window.__cgNoCam = true; setTimeout(function(){ window.__cgNoCam = false; }, 3000); }
-    click(g.r.bcBtn);
+    tap(g.r.bcBtn);
     return { ok: true };
   };
 
@@ -430,32 +430,57 @@
     });
     return l.length ? l[l.length - 1] : null;
   }
+  // нажатие «как пальцем»: полная цепочка событий (часть значков сайта слушает не click, а pointer/mouse)
+  function tap(e){
+    try { e.scrollIntoView({ block: 'center' }); } catch (x) {}
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup'].forEach(function(t){
+      try {
+        e.dispatchEvent(/^pointer/.test(t)
+          ? new PointerEvent(t, { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: true, view: window })
+          : new MouseEvent(t, { bubbles: true, cancelable: true, view: window, button: 0 }));
+      } catch (x) {}
+    });
+    try { e.click(); } catch (x) {}
+  }
   CMD.bcKbd = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
     if (bcInput()) return { ok: true, state: 'input' };
     var anc = readyAnchor();
-    if (!anc) return { ok: true, wait: true };
-    // значки панели: поднимаемся от надписи, пока рядом не найдутся значки; клавиатура — по имени, иначе левый
-    var p = anc, i, list = [];
-    for (i = 0; i < 5 && p && p !== document.body && !list.length; i++, p = p.parentElement) {
-      var seen = [];
-      all(CLICKABLE2, p).forEach(function(e){
-        if (!vis(e)) return;
-        var t = tgtOf(e);
-        if (t === anc || (t.contains && t.contains(anc)) || seen.indexOf(t) >= 0) return;
-        seen.push(t);
-      });
-      list = seen;
+    var dbg = 'панель «Bereit zum scannen»: ' + (anc ? 'есть' : 'нет');
+    var kb = null, k, list = [];
+    if (anc) {
+      // значки панели: поднимаемся от надписи, пока рядом не найдутся значки; клавиатура — по имени, иначе левый
+      var p = anc, i;
+      for (i = 0; i < 5 && p && p !== document.body && !list.length; i++, p = p.parentElement) {
+        var seen = [];
+        all(CLICKABLE2, p).forEach(function(e){
+          if (!vis(e)) return;
+          var t = tgtOf(e);
+          if (t === anc || (t.contains && t.contains(anc)) || seen.indexOf(t) >= 0) return;
+          seen.push(t);
+        });
+        list = seen;
+      }
+      dbg += ', значков рядом: ' + list.length;
+      for (k = 0; k < list.length; k++) if (RX_KBD.test(sigOf(list[k]))) { kb = list[k]; break; }
+      if (!kb && list.length) {
+        list.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
+        if (list.length >= 2 || a.fallback) kb = list[0];
+      }
     }
-    if (!list.length) return { ok: true, wait: true };
-    var kb = null, k;
-    for (k = 0; k < list.length; k++) if (RX_KBD.test(sigOf(list[k]))) { kb = list[k]; break; }
     if (!kb) {
-      list.sort(function(x, y){ return x.getBoundingClientRect().left - y.getBoundingClientRect().left; });
-      if (list.length < 2 && !a.fallback) return { ok: true, wait: true };
-      kb = list[0];
+      // запасной поиск: значок клавиатуры по имени где угодно на странице (кроме верхней панели)
+      var any = all(CLICKABLE2).filter(vis).map(tgtOf).filter(function(e, i, arr){
+        return arr.indexOf(e) === i && RX_KBD.test(sigOf(e)) && !e.closest('header,nav,.navbar,.topbar,.navbar-mobile');
+      });
+      dbg += ', значков клавиатуры на странице: ' + any.length;
+      if (any.length) kb = any[any.length - 1];
     }
-    click(kb);
+    if (!kb) {
+      var bb = g.r.bcBtn ? sigOf(g.r.bcBtn).slice(0, 120) : 'нет';
+      return { ok: true, wait: true, dbg: dbg + '; кнопка у «Erfassen»: ' + bb };
+    }
+    tap(kb);
     return { ok: true, state: 'kbd' };
   };
   CMD.bcType = function(a){
@@ -496,7 +521,7 @@
       ['keydown', 'keypress', 'keyup'].forEach(function(t){ try { inp.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })); } catch (x) {} });
       return { ok: true, done: true, via: 'enter' };
     }
-    click(ok);
+    tap(ok);
     return { ok: true, done: true, via: 'check' };
   };
   CMD.closeModal = function(){
