@@ -1,6 +1,7 @@
 package ru.storage.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -172,6 +173,19 @@ object WorkLists {
     private fun artOf(p: JSONObject): JSONObject? = p.optJSONObject("Calculated")?.optJSONObject("Article") ?: p.optJSONObject("Article")
 
     fun gtinOf(p: JSONObject): String = artOf(p)?.optString("GTIN").orEmpty()
+
+    /** Ключ позиции для галочек: Id записи, а если его нет — артикул + штрихкод. */
+    fun posKey(p: JSONObject): String {
+        val id = p.optLong("Id")
+        return if (id != 0L) id.toString() else posTitle(p) + "|" + gtinOf(p)
+    }
+
+    /** Количество позиции из списка, не меньше 1. */
+    fun qtyOf(p: JSONObject): Int {
+        if (!p.has("Quantity") || p.isNull("Quantity")) return 1
+        val q = p.optDouble("Quantity")
+        return if (q.isNaN() || q < 1.0) 1 else Math.round(q).toInt()
+    }
 
     fun posTitle(p: JSONObject): String {
         val a = artOf(p)
@@ -352,7 +366,7 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
 
 /** Состояние автоматики под строкой поиска: что делает, плашка скана, предупреждения, кнопка «Отсканировано». */
 @Composable
-private fun ScanPanel(s: OrderScan.Sess) {
+private fun ScanPanel(s: OrderScan.Sess, picks: List<Pair<String, Int>> = emptyList(), onPicksUsed: () -> Unit = {}) {
     var list by remember { mutableStateOf(false) }
     // окно закрыли, пока мини-окно «Новая накладная» ждало ответа: форму на сайте закрываем кнопкой «Отмена», накладная не создаётся
     androidx.compose.runtime.DisposableEffect(s) {
@@ -391,10 +405,13 @@ private fun ScanPanel(s: OrderScan.Sess) {
         // если на сайте уже открыто «Оприходование», «Приход товара» или форма позиции — просто открывает окно приложения
         val rctx = LocalContext.current
         Button(
-            onClick = { OrderNote.press(rctx, s) },
+            onClick = {
+                if (picks.isNotEmpty()) { OrderScan.receiveSelected(rctx, s, picks); onPicksUsed() }
+                else OrderNote.press(rctx, s)
+            },
             enabled = !s.noteRunning && s.busy.isEmpty() && s.cands.isEmpty(),
             modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text("Оприходование / Приход товара", fontSize = 16.sp) }
+        ) { Text(if (picks.isNotEmpty()) "Оприходовать выбранные (${picks.size})" else "Оприходование / Приход товара", fontSize = 16.sp) }
     }
     if (s.noteAsk) NoteDialog(s)
     if (OrderRecv.open) RecvDialog()
@@ -531,6 +548,7 @@ private fun WorkListMain(kind: String, onScan: () -> Unit) {
 }
 
 /** Открытая запись: сверху поиск со сканером штрихкодов, под ним позиции (поиск по артикулу, названию, штрихкоду). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Unit) {
     var sel by remember { mutableStateOf<JSONObject?>(null) }
@@ -545,7 +563,23 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
             shape = MaterialTheme.shapes.large,
             trailingIcon = { IconButton(onClick = onScan) { CgBarcodeIcon(MaterialTheme.colorScheme.primary) } }
         )
-        if (OrderScan.enabled) ScanPanel(OrderScan.sess(kind, d.id, d.title))
+        val ss = OrderScan.sess(kind, d.id, d.title)
+        val pickedRows = d.items.filter { ss.picked.contains(WorkLists.posKey(it)) }
+        val pickList = pickedRows.mapNotNull { p ->
+            val g = WorkLists.gtinOf(p)
+            if (g.isEmpty()) null else g to WorkLists.qtyOf(p)
+        }
+        if (OrderScan.enabled) ScanPanel(ss, pickList) { ss.picked.clear() }
+        if (OrderScan.enabled && pickedRows.size > pickList.size) {
+            Text("У ${pickedRows.size - pickList.size} выбранных нет штрихкода: они будут пропущены.", fontSize = 12.sp, color = Color(0xFFB26A00))
+        }
+        if (OrderScan.enabled && d.items.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Выбрано: ${ss.picked.size}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                TextButton(onClick = { rows.forEach { r -> val k = WorkLists.posKey(r); if (!ss.picked.contains(k)) ss.picked.add(k) } }) { Text("Выбрать все") }
+                TextButton(onClick = { ss.picked.clear() }, enabled = ss.picked.isNotEmpty()) { Text("Снять") }
+            }
+        }
         val head = d.header.filter { it.second.length <= 40 }.take(4).joinToString(" · ") { it.second }
         if (head.isNotEmpty()) Text(head, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         if (d.busy) {
@@ -564,10 +598,21 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             items(rows) { p ->
-                Column(Modifier.fillMaxWidth().clickable { sel = p }.padding(vertical = 12.dp)) {
-                    Text(WorkLists.posTitle(p), fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    val sub = WorkLists.posSub(p)
-                    if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val key = WorkLists.posKey(p)
+                val toggle = { if (ss.picked.contains(key)) ss.picked.remove(key) else ss.picked.add(key); Unit }
+                Row(
+                    Modifier.fillMaxWidth().combinedClickable(
+                        onClick = { sel = p },
+                        onLongClick = { if (OrderScan.enabled) toggle() }
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (OrderScan.enabled) androidx.compose.material3.Checkbox(checked = ss.picked.contains(key), onCheckedChange = { toggle() })
+                    Column(Modifier.weight(1f).padding(vertical = 12.dp)) {
+                        Text(WorkLists.posTitle(p), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        val sub = WorkLists.posSub(p)
+                        if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
             }

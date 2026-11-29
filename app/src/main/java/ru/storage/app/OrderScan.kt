@@ -41,6 +41,8 @@ object OrderScan {
         var candCode = ""
         val queue = ArrayDeque<String>()
         val extra = HashMap<String, Int>()
+        // позиции, выбранные галочками в списке окна (ключ позиции); живут, пока жив сеанс окна
+        val picked = androidx.compose.runtime.mutableStateListOf<String>()
         var working = false
         // этап 2: создание накладной (OrderNote)
         var noteRunning by mutableStateOf(false)
@@ -229,6 +231,39 @@ object OrderScan {
         s.extra.remove(s.candCode)
         s.cands = emptyList()
         s.warn = "Выбор отменён. Ничего не отмечено."
+    }
+
+    /**
+     * Выбранные галочками позиции → оприходование. Каждый выбранный код проходит тот же путь, что и скан
+     * (сайт находит позицию и ставит галочку), количество = количество позиции из списка.
+     * Когда все найдены без ошибок, сразу нажимается обычная кнопка «Оприходование / Приход товара».
+     * Если хоть один код не найден или нужен выбор из нескольких — останавливаемся и показываем причину, оприходование не начинаем.
+     */
+    fun receiveSelected(ctx: Context, s: Sess, picks: List<Pair<String, Int>>) {
+        if (s.noteRunning) return
+        if (s.cands.isNotEmpty()) { s.warn = "Сначала выберите товар из списка (или отмените выбор)."; return }
+        s.error = ""
+        s.warn = ""
+        s.noteError = ""
+        s.noteDone = ""
+        for ((code, qty) in picks) {
+            val ex = s.items.firstOrNull { it.code == code }
+            if (ex != null) { if (qty > ex.count) ex.count = qty; continue }
+            if (s.queue.contains(code) || curCode[s.kind + ":" + s.id] == code) continue
+            if (qty > 1) s.extra[code] = qty - 1
+            s.queue.addLast(code)
+        }
+        pump(ctx, s)
+        scope.launch {
+            while (s.working || (s.queue.isNotEmpty() && s.cands.isEmpty())) delay(300)
+            if (s.cands.isNotEmpty()) return@launch
+            if (s.error.isNotEmpty()) {
+                s.error = s.error + " Оприходование не начато: исправьте и нажмите кнопку ещё раз."
+                return@launch
+            }
+            if (s.items.isEmpty()) { s.noteError = "Нет выбранных товаров для оприходования."; return@launch }
+            OrderNote.press(ctx, s)
+        }
     }
 
     // ---------------------------------------------------------------- правка счёта
