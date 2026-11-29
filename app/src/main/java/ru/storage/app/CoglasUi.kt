@@ -222,9 +222,11 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     val st = CoglasState
     val ctx = LocalContext.current
     val isAdmin = Session.isAdmin
-    val forcedTab = when (mode) { "app" -> 0; "settings" -> 2; else -> 1 }
+    val isList = mode == "orders" || mode == "notes"
+    val forcedTab = when (mode) { "app", "orders", "notes" -> 0; "settings" -> 2; else -> 1 }
     remember(mode) { st.tab = forcedTab; 0 }
     SideEffect { if (st.tab != forcedTab) st.tab = forcedTab }
+    LaunchedEffect(mode) { if (mode == "site") CoglasWeb.runPendingMenu() }
     // ландшафт: больше места под работу — нижние кнопки уходят, шапка приложения сжимается до «Назад» и «Скан»,
     // шапка сайта прокручивается вместе со страницей
     val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
@@ -232,6 +234,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     LaunchedEffect(landscape) { CoglasWeb.applyLandscape(landscape) }
     // кто просит сканер: "" никто, "info" — Infoscan в App, "site" — сайт (вместо своей камеры)
     var scanFor by remember { mutableStateOf("") }
+    // вкладка COGLAS внизу: пока открыт сканер, нижние кнопки приложения скрыты
+    SideEffect { if (mode == "site") TabRoot.set(4, scanFor.isEmpty()) }
     // нажали на поле даты на сайте: показываем календарь приложения (initial — дата в поле, label — подпись поля)
     var datePick by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -259,6 +263,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     // тот же шаг назад делает и стрелка в шапке окна
     val stepBack: () -> Unit = {
         when {
+            isList -> onBack()
             st.tab == 0 && st.receiveOpen -> if (st.receiveStep == 1) st.receiveStep = 0 else st.receiveOpen = false
             st.tab == 0 && st.appPage == "orders" && st.openOrder != null -> st.closeOrder()
             st.tab == 0 && st.appPage.isNotEmpty() -> st.appPage = ""
@@ -289,6 +294,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 if (target == "site") {
                     st.tab = 1
                     CoglasWeb.deliverScan(code)
+                } else if (target == "wl") {
+                    // окна «Заказы» / «Накладные»: код вставляется в строку поиска
+                    WorkLists.setQuery(mode, code)
                 } else if (target == "app") {
                     // код попадает в строку поиска того окна App, где нажали значок сканера
                     val lr = st.listRec
@@ -405,7 +413,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             onBack = stepBack,
             onRefresh = {
                 when (tab) {
-                    0 -> when (st.appPage) {
+                    0 -> if (isList) WorkLists.reload(mode) else when (st.appPage) {
                         "orders" -> if (st.openOrder != null) st.open(st.openOrder!!) else st.loadOrders()
                         "info" -> if (st.scanned.isNotEmpty()) st.search(st.scanned)
                         else -> { if (st.appPage.startsWith("menu:")) CgList.load(st.appPage.removePrefix("menu:")) }
@@ -414,7 +422,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 }
             },
             onHome = { st.tab = 1; CoglasWeb.home() },
-            onScan = { if (tab == 1) CoglasWeb.requestScanSmart() else scanFor = "info" },
+            onScan = { if (tab == 1) CoglasWeb.requestScanSmart() else scanFor = if (isList) "wl" else "info" },
+            titleOverride = when (mode) { "orders" -> "Заказы"; "notes" -> "Накладные"; else -> null },
             receive = tab == 0 && st.receiveOpen,
             compact = landscape,
             onSearch = { st.receiveSearchTick++ },
@@ -537,7 +546,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             if (tab != 1) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when (tab) {
-                        0 -> AppTab(onCamera = { scanFor = "info" }, goSite = { st.tab = 1 })
+                        0 -> if (isList) WorkListScreen(mode, onScan = { scanFor = "wl" }) else AppTab(onCamera = { scanFor = "info" }, goSite = { st.tab = 1 })
                         else -> Column(Modifier.fillMaxSize()) {
                             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick = { langDlg = true }, modifier = Modifier.weight(1f)) {
@@ -557,9 +566,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
 }
 
 @Composable
-private fun CgTopBar(tab: Int, appPage: String, desktop: Boolean, onToggleView: () -> Unit, onBack: () -> Unit, onRefresh: () -> Unit, onHome: () -> Unit, onScan: () -> Unit, receive: Boolean = false, onSearch: () -> Unit = {}, receiveScan: (() -> Unit)? = null, compact: Boolean = false) {
+private fun CgTopBar(tab: Int, appPage: String, desktop: Boolean, onToggleView: () -> Unit, onBack: () -> Unit, onRefresh: () -> Unit, onHome: () -> Unit, onScan: () -> Unit, receive: Boolean = false, onSearch: () -> Unit = {}, receiveScan: (() -> Unit)? = null, compact: Boolean = false, titleOverride: String? = null) {
     // название открытого окна — по центру шапки
-    val title = when (tab) {
+    val title = titleOverride ?: when (tab) {
         0 -> if (receive) "Прием товаров" else when (appPage) {
             "orders" -> "Заказы на приход"
             "info" -> "Infoscan"

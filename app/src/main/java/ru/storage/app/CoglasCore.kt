@@ -398,6 +398,30 @@ object CoglasWeb {
         }
     }
 
+    /** Окно сайта, которое надо открыть сразу после входа в COGLAS (кнопки «Заказы» / «Накладные» на «Работе»): (de, ru). */
+    var pendingMenu: Pair<String, String>? = null
+    private var pendingTries = 0
+
+    fun runPendingMenu() {
+        pendingTries = 0
+        pendingStep()
+    }
+
+    private fun pendingStep() {
+        val p = pendingMenu ?: return
+        if (pendingTries++ > 40) { pendingMenu = null; return }
+        main.post {
+            runJs("window.__cgOpenMenu ? 'ready' : 'nohook'") { r ->
+                if (r == "ready") {
+                    pendingMenu = null
+                    openMenu(p.first, p.second)
+                } else {
+                    main.postDelayed({ pendingStep() }, 700)
+                }
+            }
+        }
+    }
+
     /** Пока идёт сканер, итог открытия пункта меню получает он (без всплывающих сообщений). */
     var menuListener: ((String) -> Unit)? = null
 

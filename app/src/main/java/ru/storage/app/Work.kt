@@ -163,6 +163,8 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                 l == "unload" -> UnloadingScreen(prefs, onOpenReceive = { live = "manual" }) { live = null }
                 l == "manual" -> ManualReceiveScreen(prefs, receiver) { live = null }
                 l == "coglas" -> CoglasScreen(prefs) { live = null }
+                l == "wl_orders" -> CoglasScreen(prefs, "orders") { live = null }
+                l == "wl_notes" -> CoglasScreen(prefs, "notes") { live = null }
                 l == "assembly" -> AssemblyScreen(prefs, receiver) { live = null }
                 l == "send" -> SendHubScreen { live = null }
                 l == "inventory" -> InventoryScreen(receiver) { live = null }
@@ -187,16 +189,14 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text("Работа", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { live = "search" },
-                    modifier = Modifier.fillMaxWidth().height(56.dp)
-                ) {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Поиск товара / ячейки", style = MaterialTheme.typography.titleMedium)
-                }
-                Spacer(Modifier.height(16.dp))
-                TileGrid(listOf(TileSpec("COGLAS", Icons.Default.Place) { live = "coglas" }) + WORK_SECTIONS.map { s -> TileSpec(s.title, s.icon) { section = s.title } })
+                // на главной «Работы» только три кнопки: COGLAS и сразу окна сайта «Заказы» и «Накладные»
+                TileGrid(
+                    listOf(
+                        TileSpec("COGLAS", Icons.Default.Place) { CoglasWeb.pendingMenu = null; live = "coglas" },
+                        TileSpec("Заказы", Icons.Default.ShoppingCart) { live = "wl_orders" },
+                        TileSpec("Накладные", Icons.Default.Done) { live = "wl_notes" }
+                    )
+                )
             }
         }
     }

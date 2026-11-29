@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -333,7 +334,7 @@ private data class Tab(val title: String, val icon: ImageVector)
 
 /** Какие из четырёх главных вкладок сейчас на своём первом экране. Свайп между вкладками работает только там. */
 object TabRoot {
-    val flags = mutableStateListOf(true, true, true, true)
+    val flags = mutableStateListOf(true, true, true, true, true)
     fun set(i: Int, root: Boolean) { if (flags[i] != root) flags[i] = root }
 }
 
@@ -343,13 +344,16 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
         Tab("Главная", Icons.Default.Home),
         Tab("Работа", Icons.Default.Add),
         Tab("Прочее", Icons.Default.Menu),
-        Tab("Еще", Icons.Default.Settings)
+        Tab("Еще", Icons.Default.Settings),
+        Tab("COGLAS", Icons.Default.Place)
     )
+    // порядок кнопок внизу: Главная, Работа, COGLAS, Прочее, Еще (внутренние номера вкладок прежние, COGLAS — 4)
+    val order = listOf(0, 1, 4, 2, 3)
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val ctx = LocalContext.current
     // у каждой вкладки свой цвет фона (у «Главной» — собственный синий); счётчик сбрасывает вкладку к корню
-    val accents = listOf<Color?>(null, Color(0xFF1FA971), Color(0xFFF08A24), Color(0xFF8E5BD6))
-    val resets = remember { mutableStateListOf(0, 0, 0, 0) }
+    val accents = listOf<Color?>(null, Color(0xFF1FA971), Color(0xFFF08A24), Color(0xFF8E5BD6), null)
+    val resets = remember { mutableStateListOf(0, 0, 0, 0, 0) }
     /** Открыть вкладку из любого места: свёрнутая партия закрывается (остаётся в работе), вкладка открывается с начала. */
     fun go(i: Int) {
         Incoming.openPath = null
@@ -451,7 +455,8 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
     Scaffold(
         bottomBar = {
             if (!hideBar) NavigationBar {
-                tabs.forEachIndexed { i, tab ->
+                order.forEach { i ->
+                    val tab = tabs[i]
                     NavigationBarItem(
                         selected = selected == i,
                         onClick = { go(i) },
@@ -487,8 +492,9 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                         onDragEnd = {
                             // только на первом экране каждой из четырёх вкладок
                             val canSwipe = TabRoot.flags[selected] && Incoming.openPath == null
-                            if (canSwipe && total <= -swipePx && selected < tabs.lastIndex) go(selected + 1)
-                            else if (canSwipe && total >= swipePx && selected > 0) go(selected - 1)
+                            val pos = order.indexOf(selected)
+                            if (canSwipe && total <= -swipePx && pos < order.lastIndex) go(order[pos + 1])
+                            else if (canSwipe && total >= swipePx && pos > 0) go(order[pos - 1])
                             total = 0f
                         },
                         onHorizontalDrag = { _, dx -> total += dx }
@@ -498,7 +504,7 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
             AnimatedContent(
                 targetState = selected,
                 transitionSpec = {
-                    val dir = if (targetState > initialState) 1 else -1
+                    val dir = if (order.indexOf(targetState) > order.indexOf(initialState)) 1 else -1
                     (slideInHorizontally(tween(220)) { w -> w * dir / 3 } + fadeIn(tween(220))) togetherWith
                         (slideOutHorizontally(tween(220)) { w -> -w * dir / 3 } + fadeOut(tween(120)))
                 },
@@ -524,6 +530,7 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                             0 -> HomeScreen(prefs, profile.firstName) { go(it) }
                             1 -> WorkScreen(prefs, "${profile.firstName} ${profile.lastName}".trim())
                             2 -> OtherScreen(prefs, "${profile.firstName} ${profile.lastName}".trim())
+                            4 -> CoglasScreen(prefs) { selected = 0 }
                             else -> MoreScreen(profile, prefs, onLogout)
                         }
                     }
