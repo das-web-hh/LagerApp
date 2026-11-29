@@ -475,6 +475,8 @@
     var d = 'codepicker: ' + all1.length + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
     var f = freshIcons(r);
     d += '; новых элементов: ' + f.length + (f.length ? ' [' + f.slice(0, 5).map(brief).join(', ') + ']' : '');
+    try { d += '; текст в конце строки: «' + String(r.el.innerText || '').replace(/\s+/g, ' ').trim().slice(-150) + '»'; } catch (x) {}
+    if (f.length) { try { d += '; код первого: ' + compact(f[0].parentElement ? f[0].parentElement.outerHTML : f[0].outerHTML, 220); } catch (x) {} }
     return d;
   }
   // открыть панель ввода (значок штрихкода — переключатель): запоминаем страницу ДО нажатия, чтобы потом найти, что появилось
