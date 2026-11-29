@@ -1214,7 +1214,7 @@ object CoglasWeb {
         s.domStorageEnabled = true
         s.useWideViewPort = true
         s.loadWithOverviewMode = true
-        s.mediaPlaybackRequiresUserGesture = true
+        s.mediaPlaybackRequiresUserGesture = false
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         s.textZoom = 100
         // тот же вид сайта, что на видимой вкладке (мобильный или как на ПК): скрипты автоматики рассчитаны на него

@@ -288,6 +288,54 @@
     }
   } catch (e) {}
 
+  // ---------- сайт перед включением сканера проверяет, есть ли камера (список устройств / разрешение) ----------
+  // В WebView без выданного разрешения список пуст, и сайт молча не включает режим «Erfassen» (панель «Bereit zum scannen»).
+  // Поэтому в списке всегда есть «камера», а разрешение камеры считается выданным; сам видеопоток подменяется выше.
+  try {
+    var md3 = navigator.mediaDevices;
+    if (md3 && md3.enumerateDevices && !md3.__cgEnum) {
+      md3.__cgEnum = true;
+      var oen = md3.enumerateDevices.bind(md3);
+      md3.enumerateDevices = function(){
+        window.__cgEnumN = (window.__cgEnumN || 0) + 1;
+        return oen().catch(function(){ return []; }).then(function(l){
+          l = (l || []).slice();
+          var has = false;
+          for (var i = 0; i < l.length; i++) if (l[i].kind === 'videoinput') has = true;
+          if (!has) l.push({ kind: 'videoinput', deviceId: 'cg-cam', label: 'Camera', groupId: 'cg', toJSON: function(){ return { kind: 'videoinput', deviceId: 'cg-cam', label: 'Camera', groupId: 'cg' }; } });
+          return l;
+        });
+      };
+    }
+    var pm = navigator.permissions;
+    if (pm && pm.query && !pm.__cgPerm) {
+      pm.__cgPerm = true;
+      var opq = pm.query.bind(pm);
+      pm.query = function(d){
+        try {
+          if (d && d.name === 'camera') {
+            window.__cgPermN = (window.__cgPermN || 0) + 1;
+            return Promise.resolve({ state: 'granted', onchange: null, addEventListener: function(){}, removeEventListener: function(){} });
+          }
+        } catch (e) {}
+        return opq(d);
+      };
+    }
+  } catch (e) {}
+  // последние ошибки страницы (для сообщения об ошибке в приложении)
+  try {
+    if (!window.__cgErr) {
+      window.__cgErr = [];
+      var pushErr = function(m){ try { window.__cgErr.push(String(m).slice(0, 140)); if (window.__cgErr.length > 6) window.__cgErr.shift(); } catch (x) {} };
+      window.addEventListener('error', function(e){ pushErr('err: ' + (e && e.message)); });
+      window.addEventListener('unhandledrejection', function(e){ pushErr('rej: ' + (e && e.reason && (e.reason.message || e.reason.name) || e.reason)); });
+      ['error', 'warn'].forEach(function(k){
+        var o = console[k];
+        console[k] = function(){ try { pushErr(k + ': ' + [].slice.call(arguments).map(String).join(' ')); } catch (x) {} return o.apply(console, arguments); };
+      });
+    }
+  } catch (e) {}
+
   // ---------- сканер в заказе: код -> фильтр «Артикул GTIN» -> галочка у найденной позиции ----------
   (function(){
     var q = [], busy = false;

@@ -554,6 +554,12 @@
     var any1 = all('[class*=codepicker]');
     var d = 'codepicker: ' + all1.length + ' (любых классов codepicker: ' + any1.length + ', видимых ' + any1.filter(vis).length + '); панель «Bereit»: ' + (readyAnchor() ? 'есть' : 'нет') + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
     try { d += '; камера: заглушка ' + (window.__cgGumNative || 0) + ' из ' + (window.__cgGum || 0) + ' запросов, патч ' + (navigator.mediaDevices && navigator.mediaDevices.__cgPatched ? 'есть' : 'НЕТ'); } catch (x) {}
+    try { d += '; список камер запрошен ' + (window.__cgEnumN || 0) + ' раз'; } catch (x) {}
+    try { d += '; ошибки страницы: ' + ((window.__cgErr || []).slice(-3).join(' | ') || 'нет'); } catch (x) {}
+    try {
+      var tt = all('.toast,.toast-message,.alert,.noty_body,.notifyjs-corner,.notification,[class*=toastr],[class*=notif]').filter(vis).map(function(e){ return txt(e).slice(0, 90); }).filter(Boolean);
+      d += '; сообщения сайта: ' + (tt.slice(0, 2).join(' | ') || 'нет');
+    } catch (x) {}
     var f = freshIcons(r);
     d += '; новых элементов: ' + f.length + (f.length ? ' [' + f.slice(0, 5).map(brief).join(', ') + ']' : '');
     try { d += '; текст в конце строки: «' + String(r.el.innerText || '').replace(/\s+/g, ' ').trim().slice(-150) + '»'; } catch (x) {}
