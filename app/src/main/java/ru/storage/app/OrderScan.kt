@@ -309,12 +309,13 @@ object OrderScan {
         var menuTries = 0
         var waitUntil = 0L
         var injected = false
+        var homeTries = 0
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < 60000L) {
             delay(500)
             val now = System.currentTimeMillis()
             if (now < waitUntil) continue
-            val raw = js("(window.__cgOpenDocTick ? window.__cgOpenDocTick(${q(s.number)},${q(s.kind)},${q(st)}) : 'nohook')")
+            val raw = js("(window.__cgAutoVer === 4 && window.__cgOpenDocTick ? window.__cgOpenDocTick(${q(s.number)},${q(s.kind)},${q(st)}) : 'nohook')")
             if (raw == "nohook") {
                 if (injected) return "Скрипт сайта не загрузился. Откройте вкладку «Сайт» и повторите."
                 injected = true
@@ -326,6 +327,16 @@ object OrderScan {
             o.optJSONObject("st")?.let { st = it.toString() }
             o.optString("dbg").takeIf { it.isNotEmpty() }?.let(onDbg)
             when (o.optString("status")) {
+                "otherform" -> {
+                    // на сайте открыта другая форма: сами уходим на главную и заходим заново через меню
+                    if (homeTries >= 2) return "На сайте остаётся открытой другая форма. Закройте её на сайте (кнопка «Отмена» или «Назад») и повторите."
+                    homeTries++
+                    CoglasWeb.homeAuto()
+                    st = "{\"s\":{}}"
+                    menuTries = 0
+                    injected = false
+                    waitUntil = now + 6000
+                }
                 "ready" -> return null
                 "error" -> return o.optString("msg").ifEmpty { "Не удалось открыть документ на сайте." }
                 "need_menu" -> {

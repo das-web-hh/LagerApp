@@ -275,6 +275,7 @@
         var act = true;
         try { if (navigator.userActivation) act = navigator.userActivation.isActive; } catch (e) {}
         if (window.__cgSimScan) act = true; // нажатие имитировало приложение по кнопке сканера
+        if (window.__cgNoCam) act = false; // код вводится с клавиатуры приложения: камеру не открываем
         if (act) { try { window.WmsBridge.scan(); } catch (e) {} }
         return Promise.resolve(st);
       };

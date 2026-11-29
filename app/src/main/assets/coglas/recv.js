@@ -7,7 +7,8 @@
  * Подписи ищутся на немецком и русском, плюс по структуре страницы (порядок элементов после подписи).
  */
 (function(){
-  if (window.__cgRecv) return;
+  if (window.__cgRecvVer === 3) return;
+  window.__cgRecvVer = 3;
 
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
   function txt(e){ try { return norm(e.innerText || e.textContent || e.value || ''); } catch (x) { return ''; } }
@@ -191,6 +192,13 @@
     for (var k = 0; k < (all || []).length; k++) if (hasToken(r.text, all[k])) return all[k];
     return '';
   }
+  // у уже разделённой строки на месте «Aufteilen» стоит кнопка-корзина (удалить разделение)
+  function isTrash(b){
+    try {
+      var h = ((b.outerHTML || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.getAttribute('aria-label') || '')).toLowerCase();
+      return /trash|delete|remove|papierkorb|löschen|loeschen|entfernen|удал/.test(h);
+    } catch (x) { return false; }
+  }
   function rowView(r, i, codes){
     return {
       i: i, pos: r.pos, article: r.article, name: r.name,
@@ -199,7 +207,7 @@
       unit: r.unit ? selText(r.unit) : '', unitSet: !!(r.unit && r.unit.value && !RX_PH.test(norm(selText(r.unit)))),
       type: r.type ? selText(r.type) : '',
       height: heightOf(r),
-      canScan: !!r.bcBtn, canSplit: !!r.split,
+      canScan: !!r.bcBtn, canSplit: !!r.split && !isTrash(r.split), canUnsplit: !!r.split && isTrash(r.split),
       code: codeIn(r, codes)
     };
   }
@@ -327,6 +335,15 @@
   CMD.split = function(a){
     var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
     if (!g.r.split) return { ok: false, msg: 'Не нашёл кнопку «Разделить» у «' + g.r.name + '».' };
+    if (isTrash(g.r.split)) return { ok: false, msg: 'В этой строке на сайте кнопка удаления, а не «Разделить». Ничего не нажато.' };
+    click(g.r.split);
+    return { ok: true, before: g.rows.length };
+  };
+
+  // удалить разделение: нажать корзину в строке (сайт сам возвращает количество в первую палету)
+  CMD.unsplit = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    if (!g.r.split || !isTrash(g.r.split)) return { ok: false, msg: 'В строке ' + (a.i + 1) + ' нет кнопки удаления разделения. Ничего не нажато.' };
     click(g.r.split);
     return { ok: true, before: g.rows.length };
   };
@@ -365,6 +382,7 @@
     if (!g.r.bcBtn) return { ok: false, msg: 'Нет значка сканера «Ввод» в строке ' + (a.i + 1) + '.' };
     window.__cgSimScan = true;
     setTimeout(function(){ window.__cgSimScan = false; }, 2500);
+    if (a.noCam) { window.__cgNoCam = true; setTimeout(function(){ window.__cgNoCam = false; }, 3000); }
     click(g.r.bcBtn);
     return { ok: true };
   };

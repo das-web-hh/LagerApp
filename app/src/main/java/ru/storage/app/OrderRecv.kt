@@ -68,6 +68,7 @@ object OrderRecv {
         var barcode by mutableStateOf("")
         var canScan by mutableStateOf(true)
         var canSplit by mutableStateOf(true)
+        var canUnsplit by mutableStateOf(false)
     }
 
     class RItem(val idx: Int, val article: String, val name: String, val qty: String, val mhd: String, val barcode: String, val type: String)
@@ -117,7 +118,7 @@ object OrderRecv {
     // ---------------------------------------------------------------- связь со скриптом сайта
 
     private suspend fun call(app: Context, cmd: String, args: JSONObject = JSONObject()): JSONObject? {
-        val script = "(window.__cgRecv ? window.__cgRecv(" + q(cmd) + "," + q(args.toString()) + ") : 'nohook')"
+        val script = "(window.__cgRecvVer === 3 && window.__cgRecv ? window.__cgRecv(" + q(cmd) + "," + q(args.toString()) + ") : 'nohook')"
         var raw = OrderScan.js(script)
         if (raw == "nohook") {
             OrderScan.js(CoglasWeb.asset(app, "recv.js"))
@@ -240,6 +241,7 @@ object OrderRecv {
             row.barcode = o.str("code")
             row.canScan = o.optBoolean("canScan", true)
             row.canSplit = o.optBoolean("canSplit", true)
+            row.canUnsplit = o.optBoolean("canUnsplit", false)
             fresh.add(row)
         }
         rows.clear()
@@ -403,6 +405,32 @@ object OrderRecv {
         }
     }
 
+    /** «Удалить разделение»: корзина в строке сайта. Количество этой палеты сайт возвращает в первую палету. */
+    fun unsplit(ctx: Context, row: Row) {
+        val app = ctx.applicationContext
+        guard {
+            if (!flushQty(app)) return@guard
+            busy = "Удаляю разделение…"
+            val before = rows.size
+            val art = row.article
+            val s = call(app, "unsplit", JSONObject().put("i", row.idx).put("article", art))
+            if (s == null || !s.optBoolean("ok")) { error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }; return@guard }
+            var shrunk = false
+            for (t in 0 until 12) {
+                delay(600)
+                val r = readCollect(app)
+                if (r != null && r.str("kind") == "collect") {
+                    val n = r.optJSONArray("rows")?.length() ?: 0
+                    if (n < before) { applyRead(r); shrunk = true; break }
+                }
+            }
+            if (!shrunk) { error = "После удаления палета на сайте не исчезла. Проверьте вкладку «Сайт»."; return@guard }
+            // правду показывает сайт: набранные ранее числа этого товара сбрасываем на значения сайта
+            rows.filter { it.article == art }.forEach { it.qtyIn = it.qty }
+            info = "Разделение удалено, количество вернулось в первую палету."
+        }
+    }
+
     /** Запускает сканер сайта для палеты: нажимается значок сканера именно в этой строке, дальше всё идёт обычным путём. */
     fun scanRow(ctx: Context, row: Row) {
         val app = ctx.applicationContext
@@ -416,6 +444,28 @@ object OrderRecv {
                 pendingRow = -1
                 error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }
             }
+        }
+    }
+
+    /** Штрихкод палеты, набранный на клавиатуре: сайт получает его так же, как от сканера, но камера не открывается. */
+    fun typeCode(ctx: Context, row: Row, code: String) {
+        val app = ctx.applicationContext
+        val clean = code.filter { !it.isWhitespace() }
+        if (clean.isEmpty()) { error = "Введите номер штрихкода."; return }
+        guard {
+            busy = "Ввожу штрихкод палеты ${row.idx + 1}…"
+            pendingRow = row.idx
+            pendingAt = System.currentTimeMillis()
+            pendingMhd = row.mhd
+            val s = call(app, "bcClick", JSONObject().put("i", row.idx).put("article", row.article).put("noCam", true))
+            if (s == null || !s.optBoolean("ok")) {
+                pendingRow = -1
+                error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }
+                return@guard
+            }
+            delay(1200) // окно сканера на сайте должно открыться
+            CoglasWeb.deliverScan(clean)
+            afterSiteScan(app, clean)
         }
     }
 
@@ -734,6 +784,8 @@ fun RecvDialog() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val s = OrderRecv
     var pickRow by remember { mutableStateOf<Int?>(null) }
+    var typeRow by remember { mutableStateOf<Int?>(null) }
+    var typeText by remember { mutableStateOf("") }
     var pickEdit by remember { mutableStateOf(false) }
     var confirmBook by remember { mutableStateOf(false) }
     val title = when (s.phase) {
@@ -793,12 +845,24 @@ fun RecvDialog() {
                                                 enabled = s.busy.isEmpty() && r.canScan,
                                                 modifier = Modifier.fillMaxWidth().height(52.dp)
                                             ) { Text(if (r.barcode.isBlank()) "Сканировать штрихкод палеты" else "Штрихкод: ${r.barcode} (пересканировать)", fontSize = 15.sp) }
+                                            OutlinedButton(
+                                                onClick = { typeRow = r.idx; typeText = "" },
+                                                enabled = s.busy.isEmpty() && r.canScan,
+                                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                                            ) { Text("Ввести код с клавиатуры", fontSize = 15.sp) }
+                                            if (k > 0) {
+                                                OutlinedButton(
+                                                    onClick = { s.unsplit(ctx, r) },
+                                                    enabled = s.busy.isEmpty() && r.canUnsplit,
+                                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                                ) { Text("Удалить разделение (палета ${k + 1})", fontSize = 15.sp, color = MaterialTheme.colorScheme.error) }
+                                            }
                                         }
                                         if (k < list.size - 1) androidx.compose.material3.HorizontalDivider()
                                     }
                                     OutlinedButton(
-                                        onClick = { s.split(ctx, list.last()) },
-                                        enabled = s.busy.isEmpty() && list.last().canSplit,
+                                        onClick = { s.split(ctx, list.firstOrNull { it.canSplit } ?: list.last()) },
+                                        enabled = s.busy.isEmpty() && list.any { it.canSplit },
                                         modifier = Modifier.fillMaxWidth().height(48.dp)
                                     ) { Text("Разделить на палеты", fontSize = 15.sp) }
                                 }
@@ -911,6 +975,32 @@ fun RecvDialog() {
             initial = r?.mhd.orEmpty(),
             onPick = { d -> pickRow = null; if (r != null) s.setMhd(ctx, r, d) },
             onDismiss = { pickRow = null }
+        )
+    }
+    val tr = typeRow
+    if (tr != null) {
+        val r = s.rows.firstOrNull { it.idx == tr }
+        AlertDialog(
+            onDismissRequest = { typeRow = null },
+            title = { Text("Штрихкод палеты ${tr + 1}") },
+            text = {
+                OutlinedTextField(
+                    value = typeText, onValueChange = { v -> typeText = v.filter { c -> !c.isWhitespace() }.take(40) },
+                    singleLine = true, label = { Text("Номер штрихкода") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { typeRow = null; if (r != null) s.typeCode(ctx, r, typeText) },
+                    enabled = typeText.isNotBlank(),
+                    modifier = Modifier.height(52.dp)
+                ) { Text("Готово", fontSize = 16.sp) }
+            },
+            dismissButton = {
+                TextButton(onClick = { typeRow = null }, modifier = Modifier.height(52.dp)) { Text("Отмена", fontSize = 16.sp) }
+            }
         )
     }
     if (pickEdit) {

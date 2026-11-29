@@ -1091,6 +1091,9 @@ object CoglasWeb {
     fun reload() { web?.reload() }
     fun home() { web?.loadUrl(START_URL) }
 
+    /** Автоматика: уйти на главную страницу сайта (в той же вкладке, где работает автоматика) — закрывает любую открытую форму. */
+    fun homeAuto() { main.post { (if (bgUsable()) bg else web)?.loadUrl(START_URL) } }
+
     fun setTranslate(ctx: Context, on: Boolean) {
         CoglasTr.setEnabled(ctx, on)
         trOn = on

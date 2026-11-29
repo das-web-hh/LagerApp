@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 3) return;
-  window.__cgAutoVer = 3;
+  if (window.__cgAutoVer === 4) return;
+  window.__cgAutoVer = 4;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -689,7 +689,7 @@
       if (k === want && onNum) {
         res = { status: 'ready', msg: '' };
       } else if (k === 'addnote' || k === 'collect' || k === 'goodsin') {
-        res = { status: 'error', msg: 'На сайте сейчас открыта другая форма. Закройте её на сайте (кнопка «Отмена» или «Назад») и повторите.' };
+        res = { status: 'otherform', msg: 'На сайте открыта другая форма.' };
       } else if ((k === 'other' || k === 'orders') && listRx.test(title()) && searchInput()) {
         var link = orderLink(num);
         if (link) { click(link); st.s.opened = Date.now(); res = { status: 'acted', msg: 'Открываю ' + num }; }
