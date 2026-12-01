@@ -19,33 +19,24 @@ android {
         versionName = "2.47.8"
     }
 
-    // Фиксированный ключ подписи (app/stable-debug.jks лежит в репозитории, это не секрет).
-    // Один и тот же ключ в каждой сборке => новый APK ставится поверх старого без удаления.
-    // Если заданы переменные окружения LAGER_KEYSTORE_FILE и др. (GitHub Secrets), используется они.
+    // Ключ и пароли — ТОЛЬКО из переменных окружения (GitHub Secrets). В коде и в репозитории их нет.
+    // Без секретов release собирается неподписанным, а debug использует стандартный debug-ключ Android.
     val envStore = System.getenv("LAGER_KEYSTORE_FILE")
-    val hasEnvSigning = !envStore.isNullOrBlank()
-    signingConfigs {
-        create("lager") {
-            if (hasEnvSigning) {
+    val hasSigning = !envStore.isNullOrBlank()
+    if (hasSigning) {
+        signingConfigs {
+            create("lager") {
                 storeFile = file(envStore!!)
                 storePassword = System.getenv("LAGER_STORE_PASSWORD")
                 keyAlias = System.getenv("LAGER_KEY_ALIAS")
                 keyPassword = System.getenv("LAGER_KEY_PASSWORD")
-            } else {
-                storeFile = file("stable-debug.jks")
-                storePassword = "android"
-                keyAlias = "lagerdebug"
-                keyPassword = "android"
             }
         }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("lager")
-        }
-        debug {
-            signingConfig = signingConfigs.getByName("lager")
+            if (hasSigning) signingConfig = signingConfigs.getByName("lager")
         }
     }
     lint {
