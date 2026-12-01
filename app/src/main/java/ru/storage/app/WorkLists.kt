@@ -598,6 +598,7 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
             // нет штрихкода: ищем товар на сайте по артикулу
             if (g.isNotEmpty()) g to WorkLists.qtyOf(p) else if (a.isNotEmpty()) ("@A:" + a) to WorkLists.qtyOf(p) else null
         }
+        pickedRows.forEach { p -> val g = WorkLists.gtinOf(p); val a = WorkLists.articleOf(p); if (g.isNotEmpty() && a.isNotEmpty()) ss.arts[g] = a }
         if (OrderScan.enabled) ScanPanel(ss, pickList) { ss.picked.clear() }
         if (OrderScan.enabled && pickedRows.size > pickList.size) {
             Text("У ${pickedRows.size - pickList.size} выбранных нет ни штрихкода, ни артикула: они будут пропущены.", fontSize = 12.sp, color = Color(0xFFB26A00))

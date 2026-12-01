@@ -592,6 +592,49 @@
       } catch (x) {}
       return out;
     }
+    // текст карточки позиции вокруг галочки (та же логика, что в cardInfo)
+    function cardText(cb){
+      try {
+        var anc = cb, row = null;
+        for (var q = 0; q < 10 && anc && anc !== document.body; q++, anc = anc.parentElement) {
+          var raw = anc.innerText || '';
+          if (raw.length > 900) break;
+          if (RX_NR.test(raw)) { row = anc; break; }
+        }
+        if (!row) return '';
+        var best = row, p = row.parentElement;
+        for (var i = 0; i < 4 && p && p !== document.body; i++, p = p.parentElement) {
+          var r2 = p.innerText || '';
+          if (r2.length > 900) break;
+          if ((r2.match(/(?:№|\bNr\.?)\s*:?\s*[A-Za-z0-9]/gi) || []).length > 1) break;
+          best = p;
+        }
+        return best.innerText || '';
+      } catch (x) { return ''; }
+    }
+    // позиции, которые УЖЕ видны в списке страницы: по GTIN в карточке (ведущие нули не важны), а если так не нашлось — по артикулу (Nr).
+    // Возвращает массив только когда позиция ровно одна; иначе пусто (дальше работает обычный поиск через фильтр сайта).
+    function localMatches(code, art, bySearch){
+      var wantG = (!bySearch && /^\d{8,14}$/.test(String(code))) ? String(code).replace(/^0+/, '') : '';
+      var wantA = String(bySearch ? code : (art || '')).trim().toLowerCase();
+      if (!wantG && !wantA) return [];
+      var byG = [], byA = [];
+      rowChecks().forEach(function(cb){
+        var t = cardText(cb);
+        if (!t) return;
+        if (wantG) {
+          var nums = (t.match(/\d{8,14}/g) || []).map(function(x){ return x.replace(/^0+/, ''); });
+          if (nums.indexOf(wantG) >= 0) byG.push(cb);
+        }
+        if (wantA) {
+          var m = /(?:№|\bNr\.?)\s*:?\s*([A-Za-z0-9._\-]+)/i.exec(t);
+          if (m && m[1].toLowerCase() === wantA) byA.push(cb);
+        }
+      });
+      if (byG.length === 1) return byG;
+      if (!byG.length && byA.length === 1) return byA;
+      return [];
+    }
     async function expandAdvanced(){
       var el = [].slice.call(document.querySelectorAll('a,button,div,span,h4,h5,h6,[role=button]')).filter(function(e){
         return vis(e) && e.children.length <= 3 && /^(расширенный поиск|erweiterte suche)(\s*\(\d+\))?$/i.test(txt(e));
@@ -624,11 +667,20 @@
       return { v: 'ok', article: ci.article, name: ci.name, gtin: ci.gtin, done: ci.done, selected: selectedCount() };
     }
 
-    async function run(code){
+    async function run(code, art){
       window.__wmsAllowFocus = false;
       // «@A:артикул» — у товара нет штрихкода: ищем его по артикулу в общей строке поиска окна
       var bySearch = false;
       if (typeof code === 'string' && code.indexOf('@A:') === 0) { bySearch = true; code = code.slice(3); }
+      // сначала ищем среди позиций, которые уже показаны на странице (GTIN или артикул): фильтр сайта не нужен
+      var cb = null, verdict = '', localHit = false;
+      function tryLocal(){
+        var l = localMatches(code, art, bySearch);
+        if (l.length === 1) { cb = l[0]; verdict = 'one'; localHit = true; }
+        return localHit;
+      }
+      tryLocal();
+      if (!localHit) {
       // прошлый поиск другого вида мешает новому (фильтр GTIN и строка поиска действуют вместе): очищаем «чужое» поле
       try {
         var other = bySearch ? gtinInput() : searchInput();
@@ -665,6 +717,10 @@
         inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
       }
       var base = total();
+      // если позиция с этим кодом уже есть в списке на странице (в заказе мало позиций) — отмечаем её сразу, без набора в фильтр:
+      // так находится и товар, у которого сайт не находит код через фильтр «Artikel GTIN»
+      tryLocal();   // список уже без чужого фильтра: ещё раз ищем среди показанных позиций
+      if (!localHit) {
       // одно нажатие на строку, потом набор кода
       await tapField(inp);
       await typeInto(inp, String(code));
@@ -672,7 +728,7 @@
       try { inp.blur(); } catch (x) {}
       window.__wmsAllowFocus = false;
       // сайт ищет сам. Галочку ставим только когда список СТАЛ из одной позиции и так стоит без изменений (не раньше, чем сайт нашёл товар)
-      var t0 = Date.now(), last = '', since = Date.now(), cb = null, verdict = '';
+      var t0 = Date.now(), last = '', since = Date.now();
       while (Date.now() - t0 < 10000) {
         await sleep(120);
         var n = total();
@@ -685,6 +741,8 @@
         if (n === 1 && cbs.length >= 1) { cb = cbs[0]; verdict = 'one'; break; }
         if (n === 0) { verdict = 'zero'; break; }
         if (n > 1) { verdict = 'many'; break; }
+      }
+      }
       }
       if (verdict === 'zero') {
         lastRes = { v: 'zero' };
@@ -781,11 +839,11 @@
       autoBusy(true);
       try {
         while (q.length) {
-          var c = q.shift(), cid = null;
-          if (c && typeof c === 'object') { cid = c.id; c = c.code; }
+          var c = q.shift(), cid = null, ca = '';
+          if (c && typeof c === 'object') { cid = c.id; ca = c.art || ''; c = c.code; }
           curId = cid;
           lastRes = { v: 'error', msg: 'нет итога' };
-          try { await run(c); } catch (e) { lastRes = { v: 'error', msg: String(e) }; toast('Ошибка сканера GTIN: ' + e); }
+          try { await run(c, ca); } catch (e) { lastRes = { v: 'error', msg: String(e) }; toast('Ошибка сканера GTIN: ' + e); }
           if (cid != null) report(cid);
           curId = null;
         }
@@ -793,9 +851,9 @@
     }
     window.__cgGtinFlow = function(code){ q.push(code); pump(); };
     // запуск из приложения (окна «Заказы»/«Накладные»): итог приходит в WmsBridge.gtinResult
-    window.__cgGtinScan = function(id, code){
+    window.__cgGtinScan = function(id, code, art){
       if (busy || q.length) return 'busy';
-      q.push({ id: id, code: String(code) });
+      q.push({ id: id, code: String(code), art: String(art || '') });
       pump();
       return 'ok';
     };

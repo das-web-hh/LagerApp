@@ -41,6 +41,8 @@ object OrderScan {
         var candCode = ""
         val queue = ArrayDeque<String>()
         val extra = HashMap<String, Int>()
+        // код (штрихкод) -> артикул из списка приложения: по нему позиция ищется в списке на сайте, если по GTIN не нашлась
+        val arts = HashMap<String, String>()
         // позиции, выбранные галочками в списке окна (ключ позиции); живут, пока жив сеанс окна
         val picked = androidx.compose.runtime.mutableStateListOf<String>()
         var working = false
@@ -156,7 +158,7 @@ object OrderScan {
         var r: JSONObject? = null
         var tries = 0
         while (tries < 4) {
-            r = askSite(s, "window.__cgGtinScan ? window.__cgGtinScan(%ID%, ${q(code)}) : 'nohook'")
+            r = askSite(s, "window.__cgGtinScan ? window.__cgGtinScan(%ID%, ${q(code)}, ${q(s.arts[code].orEmpty())}) : 'nohook'")
             if (r?.optString("v") != "busy") break
             tries++
             delay(1200)
