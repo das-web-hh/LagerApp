@@ -442,7 +442,7 @@
     window.__cgSimScan = true;
     setTimeout(function(){ window.__cgSimScan = false; }, 2500);
     if (a.noCam) { window.__cgNoCam = true; setTimeout(function(){ window.__cgNoCam = false; }, 3000); }
-    tap(g.r.bcBtn);
+    tapReal(g.r.bcBtn);
     return { ok: true };
   };
 
@@ -513,6 +513,19 @@
     return all('codepicker,[class*=codepicker]').length > 0 || !!readyAnchor();
   }
   // нажатие «пальцем»: полная цепочка touch + pointer + mouse + click, сначала по значку внутри кнопки, затем по самой кнопке
+  // настоящее касание (через приложение) — только для цепочки «Erfassen → клавиатура → поле → галочка»
+  function tapReal(e){
+    try {
+      e.scrollIntoView({ block: 'center', behavior: 'instant' });
+      var r = e.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && window.WmsBridge && window.WmsBridge.realTap) {
+        var ok = window.WmsBridge.realTap(r.left + r.width / 2, r.top + r.height / 2, window.innerWidth || 0);
+        window.__cgRealTaps = (window.__cgRealTaps || 0) + 1;
+        if (ok) return;
+      }
+    } catch (x) {}
+    tap(e);
+  }
   function tapHard(b){
     try { b.scrollIntoView({ block: 'center' }); } catch (x) {}
     var r = b.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -554,6 +567,7 @@
     var any1 = all('[class*=codepicker]');
     var d = 'codepicker: ' + all1.length + ' (любых классов codepicker: ' + any1.length + ', видимых ' + any1.filter(vis).length + '); панель «Bereit»: ' + (readyAnchor() ? 'есть' : 'нет') + '; значок «Erfassen»: ' + (r.bcBtn ? (bcOn(r.bcBtn) ? 'ВКЛ ' : 'выкл ') + compact(r.bcBtn.innerHTML, 70) : 'нет');
     try { d += '; камера: заглушка ' + (window.__cgGumNative || 0) + ' из ' + (window.__cgGum || 0) + ' запросов, патч ' + (navigator.mediaDevices && navigator.mediaDevices.__cgPatched ? 'есть' : 'НЕТ'); } catch (x) {}
+    try { d += '; касаний пальцем: ' + (window.__cgRealTaps || 0); } catch (x) {}
     try { d += '; список камер запрошен ' + (window.__cgEnumN || 0) + ' раз'; } catch (x) {}
     try { d += '; ошибки страницы: ' + ((window.__cgErr || []).slice(-3).join(' | ') || 'нет'); } catch (x) {}
     try {
@@ -576,15 +590,15 @@
     window.__cgBcInps = all(INPUT).filter(vis);
     if (bcOn(b)) {
       // уже включено (осталось от прошлой попытки): выключаем, запоминаем страницу и включаем снова
-      tap(b);
+      tapReal(b);
       setTimeout(function(){
         window.__cgBcSnap = clk(); window.__cgBcInps = all(INPUT).filter(vis);
-        var g2 = rowAt(a.i, a.article); if (!g2.err && g2.r.bcBtn) tap(g2.r.bcBtn);
+        var g2 = rowAt(a.i, a.article); if (!g2.err && g2.r.bcBtn) tapReal(g2.r.bcBtn);
       }, 700);
       return { ok: true, reopened: true };
     }
     window.__cgBcSnap = clk();
-    tap(b);
+    tapReal(b);
     return { ok: true };
   };
   CMD.bcKbd = function(a){
@@ -625,10 +639,10 @@
     if (!kb) {
       // панели нет совсем (ни видимой, ни скрытой) и значок не включился: нажатие не дошло до сайта — повторяем более «настоящим» нажатием
       var n = a.n || 0;
-      if (r.bcBtn && !bcOn(r.bcBtn) && !panelAny() && (n === 2 || n === 5 || n === 8)) {
+      if (r.bcBtn && !bcOn(r.bcBtn) && !panelAny() && (n === 4)) {
         window.__cgBcSnap = clk(); window.__cgSimScan = true; window.__cgNoCam = true;
         setTimeout(function(){ window.__cgSimScan = false; window.__cgNoCam = false; }, 4000);
-        tapHard(r.bcBtn);
+        tapReal(r.bcBtn);
         return { ok: true, wait: true, dbg: 'значок штрихкода нажат повторно (способ ' + (n === 2 ? 1 : n === 5 ? 2 : 3) + ')' };
       }
       // значок штрихкода выключен и панели нет: мог переключиться обратно — нажимаем ещё раз (один раз)
@@ -636,7 +650,7 @@
       return { ok: true, wait: true, dbg: bcDiag(r) };
     }
     window.__cgBcSnap2 = clk();
-    tap(kb);
+    tapReal(kb);
     return { ok: true, state: 'kbd' };
   };
   CMD.bcType = function(a){
@@ -658,7 +672,7 @@
     var inp = bcInput();
     if (!inp) return { ok: true, wait: true };
     var own = all('.codepicker-manual-submit-btn button,.codepicker-manual-submit-btn a,button.codepicker-manual-submit-btn,a.codepicker-manual-submit-btn,.codepicker .fa-check').filter(vis)[0];
-    if (own) { tap(tgtOf(own)); return { ok: true, done: true, via: 'site-check' }; }
+    if (own) { tapReal(tgtOf(own)); return { ok: true, done: true, via: 'site-check' }; }
     var ir = inp.getBoundingClientRect();
     var cand = all(CLICKABLE2).map(tgtOf).filter(function(b, i, arr){
       if (arr.indexOf(b) !== i || !vis(b) || b.disabled || b === inp || b.contains(inp)) return false;
@@ -682,7 +696,7 @@
       ['keydown', 'keypress', 'keyup'].forEach(function(t){ try { inp.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true })); } catch (x) {} });
       return { ok: true, done: true, via: 'enter' };
     }
-    tap(ok);
+    tapReal(ok);
     return { ok: true, done: true, via: 'check' };
   };
   CMD.closeModal = function(){

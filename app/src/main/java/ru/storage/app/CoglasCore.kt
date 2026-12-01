@@ -91,6 +91,13 @@ class CgBridge {
     @JavascriptInterface
     fun scanOn(): Boolean = scanNative
 
+    /**
+     * Настоящее касание экрана в точке (x, y) окна страницы (CSS-пиксели, dpr — масштаб): сайт не реагирует на «программные»
+     * нажатия значка «Erfassen», а на касание пальцем реагирует. Возвращает false, если вкладки нет.
+     */
+    @JavascriptInterface
+    fun realTap(x: Double, y: Double, innerWidth: Double): Boolean = CoglasWeb.realTapOn(quiet, x, y, innerWidth)
+
     /** Вспомогательные уведомления приложения включены: false — сообщения сайта показываются как на самом сайте. */
     @JavascriptInterface
     fun noticesOn(): Boolean = noticesNative
@@ -1259,6 +1266,31 @@ object CoglasWeb {
         val w = bg ?: return
         (w.parent as? ViewGroup)?.removeView(w)
         appCtx?.let { (w.context as? MutableContextWrapper)?.baseContext = it }
+    }
+
+    /** Касание пальцем во вкладке: фоновой (isBg) или видимой. Вызывается из потока моста, само касание — в основном потоке. */
+    fun realTapOn(isBg: Boolean, x: Double, y: Double, innerWidth: Double): Boolean {
+        val w = (if (isBg) bg else web) ?: return false
+        if (w.width <= 0 || innerWidth <= 0.0) return false
+        // масштаб «CSS-пиксель → пиксель экрана» берём из ширины окна страницы
+        val k = w.width.toDouble() / innerWidth
+        val px = (x * k).toFloat()
+        val py = (y * k).toFloat()
+        main.post {
+            try {
+                val t0 = android.os.SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, px, py, 0)
+                w.dispatchTouchEvent(down); down.recycle()
+                main.postDelayed({
+                    try {
+                        val t1 = android.os.SystemClock.uptimeMillis()
+                        val up = MotionEvent.obtain(t0, t1, MotionEvent.ACTION_UP, px, py, 0)
+                        w.dispatchTouchEvent(up); up.recycle()
+                    } catch (e: Exception) {}
+                }, 70L)
+            } catch (e: Exception) {}
+        }
+        return true
     }
 
     /** Для автоматики заказов: фоновая вкладка, если она готова, иначе видимый сайт (как раньше). */
