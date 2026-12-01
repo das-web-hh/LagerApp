@@ -64,6 +64,7 @@ object OrderRecv {
         var mhd by mutableStateOf("")
         var unit by mutableStateOf("")
         var type by mutableStateOf("")
+        var typeManual by mutableStateOf(false) // тип выбран человеком вручную: автоматика его не меняет
         var height by mutableStateOf("")
         var barcode by mutableStateOf("")
         var canScan by mutableStateOf(true)
@@ -118,7 +119,7 @@ object OrderRecv {
     // ---------------------------------------------------------------- связь со скриптом сайта
 
     private suspend fun call(app: Context, cmd: String, args: JSONObject = JSONObject()): JSONObject? {
-        val script = "(window.__cgRecvVer === 3 && window.__cgRecv ? window.__cgRecv(" + q(cmd) + "," + q(args.toString()) + ") : 'nohook')"
+        val script = "(window.__cgRecvVer === 4 && window.__cgRecv ? window.__cgRecv(" + q(cmd) + "," + q(args.toString()) + ") : 'nohook')"
         var raw = OrderScan.js(script)
         if (raw == "nohook") {
             OrderScan.js(CoglasWeb.asset(app, "recv.js"))
@@ -190,6 +191,7 @@ object OrderRecv {
 
     fun close() {
         open = false
+        typePick = null
         scope.launch { try { OrderScan.js("window.__cgRecvActive=false") } catch (e: Exception) { } }
     }
 
@@ -237,6 +239,7 @@ object OrderRecv {
             row.mhd = o.str("mhd")
             row.unit = o.str("unit")
             row.type = o.str("type")
+            row.typeManual = prev?.typeManual == true
             row.height = o.str("height")
             row.barcode = o.str("code")
             row.canScan = o.optBoolean("canScan", true)
@@ -298,7 +301,7 @@ object OrderRecv {
         val notes = ArrayList<String>()
         for (row in rows.toList()) {
             busy = "Готовлю палеты (${row.idx + 1}/${rows.size})…"
-            val a = JSONObject().put("i", row.idx).put("article", row.article)
+            val a = JSONObject().put("i", row.idx).put("article", row.article).put("manualType", row.typeManual)
             val p = call(app, "prep", a)
             if (p == null) { notes.add("Сайт не ответил при подготовке строки ${row.idx + 1}."); continue }
             if (!p.optBoolean("ok")) { val m = p.str("msg"); if (m.isNotEmpty()) notes.add(m) }
@@ -321,7 +324,10 @@ object OrderRecv {
         if (r != null && r.str("kind") == "collect") {
             applyRead(r)
             rows.forEach { if (it.height.isNotEmpty() && it.height != "1,4") notes.add("Палета ${it.idx + 1}: высота на сайте ${it.height} м, нужно 1,4.") }
-            rows.forEach { if (!it.type.lowercase().contains("euro") && !it.type.lowercase().contains("евро")) notes.add("Палета ${it.idx + 1}: тип «${it.type}», нужен EURO.") }
+            rows.forEach {
+                if (isNoType(it.type)) notes.add("Палета ${it.idx + 1}: тип не выбран. Нажмите «Тип палеты» и выберите.")
+                else if (!it.typeManual && !it.type.lowercase().contains("euro") && !it.type.lowercase().contains("евро")) notes.add("Палета ${it.idx + 1}: тип «${it.type}», нужен EURO.")
+            }
         }
         if (notes.isNotEmpty()) {
             val extra = notes.filter { it.isNotBlank() }.distinct().joinToString("\n")
@@ -362,6 +368,59 @@ object OrderRecv {
         val rr = readCollect(app)
         if (rr != null && rr.str("kind") == "collect") applyRead(rr)
         return true
+    }
+
+    /** Тип не выбран: пусто или «Bitte wählen…» / «Выберите…». */
+    fun isNoType(t: String): Boolean = t.trim().isEmpty() || isPlaceholderType(t)
+
+    /** Явная заглушка списка («Bitte wählen…» / «Выберите…»): «Далее» ждёт, пока тип не выбран. */
+    fun isPlaceholderType(t: String): Boolean {
+        val x = t.trim().lowercase()
+        return x.startsWith("bitte w") || x.startsWith("выберите")
+    }
+
+    // ручной выбор типа палеты (кнопка «Тип палеты»)
+    var typePick by mutableStateOf<Int?>(null)    // номер строки, для которой открыт список
+    val typeOptions = mutableStateListOf<String>()
+
+    fun openTypePicker(ctx: Context, row: Row) {
+        val app = ctx.applicationContext
+        guard {
+            busy = "Читаю типы палет…"
+            val r = call(app, "typeOpts", JSONObject().put("i", row.idx).put("article", row.article))
+            if (r == null || !r.optBoolean("ok")) { error = r?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }; return@guard }
+            val arr = r.optJSONArray("options") ?: JSONArray()
+            typeOptions.clear()
+            for (i in 0 until arr.length()) typeOptions.add(arr.optString(i))
+            if (typeOptions.isEmpty()) { error = "В списке «Тип» на сайте нет вариантов."; return@guard }
+            typePick = row.idx
+        }
+    }
+
+    /** text == null — вернуть автовыбор (EURO), иначе поставить выбранный тип и больше его не менять. */
+    fun setType(ctx: Context, row: Row, text: String?) {
+        val app = ctx.applicationContext
+        guard {
+            busy = "Ставлю тип палеты…"
+            val a = JSONObject().put("i", row.idx).put("article", row.article)
+            if (text == null) {
+                row.typeManual = false
+                val p = call(app, "prep", a.put("manualType", false))
+                if (p == null) { error = "Сайт не ответил."; return@guard }
+                if (!p.optBoolean("ok")) warn = p.str("msg")
+            } else {
+                val s = call(app, "setType", a.put("value", text))
+                if (s == null || !s.optBoolean("ok")) { error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }; return@guard }
+                row.typeManual = true
+            }
+            delay(700)
+            val r = readCollect(app)
+            if (r != null && r.str("kind") == "collect") applyRead(r)
+            val now = rows.getOrNull(row.idx)
+            if (text != null && now != null && !now.type.trim().equals(text.trim(), ignoreCase = true))
+                error = "Сайт не принял тип «$text» в строке ${row.idx + 1}. Проверьте на вкладке «Сайт»."
+            else if (now != null && !isNoType(now.type)) warn = warn.lines().filter { !it.contains("тип") }.joinToString("\n")
+        }
     }
 
     fun setMhd(ctx: Context, row: Row, date: String) {
@@ -564,6 +623,7 @@ object OrderRecv {
             if (v == null || v < 1) out.add("$label: количество")
             if (r.hasMhd && r.mhd.isBlank()) out.add("$label: срок годности")
             if (r.barcode.isBlank()) out.add("$label: штрихкод")
+            if (isPlaceholderType(r.type)) out.add("$label: тип палеты")
         }
         val codes = rows.map { it.barcode }.filter { it.isNotBlank() }
         if (codes.size != codes.toSet().size) out.add("есть палеты с одинаковым штрихкодом")
@@ -879,6 +939,17 @@ fun RecvDialog() {
                                                 "Палета ${k + 1}" + (if (r.unit.isNotEmpty()) " · ${r.unit}" else "") + " · " + (if (r.type.isNotEmpty()) r.type else "тип?") + " · высота " + (r.height.ifEmpty { "?" }) + " м",
                                                 fontSize = 13.sp, fontWeight = FontWeight.Medium
                                             )
+                                            OutlinedButton(
+                                                onClick = { s.openTypePicker(ctx, r) },
+                                                enabled = s.busy.isEmpty(),
+                                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                                            ) {
+                                                Text(
+                                                    if (s.isNoType(r.type)) "Тип палеты: выбрать"
+                                                    else "Тип палеты: ${r.type}" + (if (r.typeManual) " (вручную)" else " (авто)") + " — изменить",
+                                                    fontSize = 15.sp
+                                                )
+                                            }
                                             OutlinedTextField(
                                                 value = r.qtyIn, onValueChange = { v -> r.qtyIn = v.filter { c -> c.isDigit() }.take(6) },
                                                 singleLine = true, label = { Text("Количество") },
@@ -1028,6 +1099,33 @@ fun RecvDialog() {
             initial = r?.mhd.orEmpty(),
             onPick = { d -> pickRow = null; if (r != null) s.setMhd(ctx, r, d) },
             onDismiss = { pickRow = null }
+        )
+    }
+    val tp = s.typePick
+    if (tp != null) {
+        val r = s.rows.firstOrNull { it.idx == tp }
+        AlertDialog(
+            onDismissRequest = { s.typePick = null },
+            title = { Text("Тип палеты ${tp + 1}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { s.typePick = null; if (r != null) s.setType(ctx, r, null) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) { Text("Как обычно: EURO (авто)", fontSize = 15.sp) }
+                    s.typeOptions.toList().forEach { opt ->
+                        val cur = r != null && r.type.trim().equals(opt.trim(), ignoreCase = true)
+                        OutlinedButton(
+                            onClick = { s.typePick = null; if (r != null) s.setType(ctx, r, opt) },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) { Text(opt + (if (cur) "  ✓" else ""), fontSize = 15.sp) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { s.typePick = null }, modifier = Modifier.height(52.dp)) { Text("Отмена", fontSize = 16.sp) }
+            }
         )
     }
     val tr = typeRow

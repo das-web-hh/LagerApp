@@ -7,8 +7,8 @@
  * Подписи ищутся на немецком и русском, плюс по структуре страницы (порядок элементов после подписи).
  */
 (function(){
-  if (window.__cgRecvVer === 3) return;
-  window.__cgRecvVer = 3;
+  if (window.__cgRecvVer === 4) return;
+  window.__cgRecvVer = 4;
 
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
   function txt(e){ try { return norm(e.innerText || e.textContent || e.value || ''); } catch (x) { return ''; } }
@@ -383,12 +383,50 @@
       }
     } else msg.push('Нет списка «Грузовая единица» в строке ' + (a.i + 1) + '.');
     if (r.type) {
-      if (!RX_EURO.test(norm(selText(r.type)))) {
-        var to = pickOpt(r.type, RX_EURO);
-        if (to) setSel(r.type, to); else msg.push('В списке «Тип» нет EURO (строка ' + (a.i + 1) + ').');
+      // тип выбран человеком вручную (кнопка «Тип палеты» в приложении): не трогаем
+      if (!a.manualType && !RX_EURO.test(norm(selText(r.type)))) {
+        var to = pickOpt(r.type, RX_EURO) || pickEuroLoose(r.type);
+        if (to) setSel(r.type, to); else msg.push('В списке «Тип» нет EURO (строка ' + (a.i + 1) + '). Выберите тип кнопкой.');
       }
     } else msg.push('Нет списка «Тип» в строке ' + (a.i + 1) + '.');
     return { ok: msg.length === 0, msg: msg.join(' ') };
+  };
+
+  // запасной поиск EURO: «EURO-Palette», «Europalette» и т.п. — только если такой вариант в списке один
+  function pickEuroLoose(sel){
+    var o = [].slice.call(sel.options || []), hit = [], i;
+    for (i = 0; i < o.length; i++) {
+      var t = norm(o[i].text);
+      if (!t || !o[i].value || RX_PH.test(t) || /einweg|одноразов/.test(t)) continue;
+      if (/^(euro|евро)|europal|euro[- ]?pal|\beur\b/.test(t)) hit.push(o[i]);
+    }
+    return hit.length === 1 ? hit[0] : null;
+  }
+
+  // список типов палеты из выпадающего списка «Тип» этой строки (без пункта «Bitte wählen…»)
+  CMD.typeOpts = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var r = g.r;
+    if (!r.type) return { ok: false, msg: 'Нет списка «Тип» в строке ' + (a.i + 1) + '.' };
+    var out = [], o = [].slice.call(r.type.options || []), i;
+    for (i = 0; i < o.length; i++) {
+      var t = (o[i].text || '').replace(/\s+/g, ' ').trim();
+      if (!t || !o[i].value || RX_PH.test(norm(t))) continue;
+      out.push(t);
+    }
+    return { ok: true, current: selText(r.type), options: out };
+  };
+
+  // выбрать тип по точному тексту пункта
+  CMD.setType = function(a){
+    var g = rowAt(a.i, a.article); if (g.err) return { ok: false, msg: g.err };
+    var r = g.r;
+    if (!r.type) return { ok: false, msg: 'Нет списка «Тип» в строке ' + (a.i + 1) + '.' };
+    var want = norm(a.value), o = [].slice.call(r.type.options || []), i;
+    for (i = 0; i < o.length; i++) {
+      if (o[i].value && norm(o[i].text) === want) { setSel(r.type, o[i]); return { ok: true }; }
+    }
+    return { ok: false, msg: 'В списке «Тип» нет пункта «' + a.value + '».' };
   };
 
   CMD.split = function(a){
