@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.jks
+*.keystore
+!app/stable-debug.jks
+key_base64.txt
+.config/
