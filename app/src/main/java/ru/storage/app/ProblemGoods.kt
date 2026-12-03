@@ -116,14 +116,10 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                     }
                 }
                 when {
-                    found.size == 1 -> {
-                        val a = found[0]
-                        note = addItem(a.number, a.name, a.gtin)
-                        query = ""
-                    }
-                    found.size > 1 -> {
+                    found.isNotEmpty() -> {
                         candidates = found
-                        note = "Найдено несколько товаров, выберите нужный"
+                        note = if (found.size == 1) "Найден товар. Нажмите на него, чтобы добавить в список."
+                        else "Найдено: ${found.size}. Нажмите на нужный товар, чтобы добавить в список."
                     }
                     else -> {
                         manual = true

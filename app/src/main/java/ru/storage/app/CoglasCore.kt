@@ -2016,29 +2016,51 @@ object CoglasData {
 
     /** Поиск по артикулу или части названия, как поле «Поиск» в списке артикулов сайта. */
     suspend fun articleSearch(text: String): List<CgArticle> {
+        val words = text.lowercase().split(' ', '\t').filter { it.isNotBlank() }
+        if (words.isEmpty()) return emptyList()
         val keys = articleKeyOk?.let { listOf(it) } ?: articleSearchKeys
         var last: CgError? = null
         for (key in keys) {
-            val body = "{\"SearchRequest\":{\"SearchText\":" + JSONObject.quote(text) +
-                ",\"InvertSorting\":false,\"CancelSearchRequestIfAbortedByClient\":true,\"Skip\":0,\"Top\":20},\"IncludeDeactivated\":false}"
             try {
-                val txt = call(key, body, retry = true)
-                val list = ArrayList<CgArticle>()
-                parsing {
-                    val items = JSONObject(txt).optJSONObject("PageResult")?.optJSONArray("Items")
-                    if (items != null) for (i in 0 until items.length()) {
-                        val a = items.getJSONObject(i)
-                        if (a.str("Number").isNotEmpty() || a.str("Name").isNotEmpty()) list.add(toArticle(a))
+                val out = ArrayList<CgArticle>()
+                var skip = 0
+                var total = Int.MAX_VALUE
+                while (out.size < 30 && skip < total && skip < 4000) {
+                    val sr = JSONObject()
+                        .put("SortConfigurationKey", JSONObject.NULL)
+                        .put("PropertyFilters", org.json.JSONArray())
+                        .put("InvertSorting", false)
+                        .put("CancelSearchRequestIfAbortedByClient", true)
+                        .put("Skip", skip)
+                        .put("Top", 100)
+                    // имя поля полнотекстового фильтра на сайте неизвестно: лишние поля сервер игнорирует
+                    for (k in listOf("FullTextFilter", "FullTextSearch", "FullText", "SearchText", "FilterText", "Filter", "Text")) sr.put(k, text)
+                    val body = JSONObject().put("SearchRequest", sr).put("IncludeDeactivated", false).toString()
+                    val txt = call(key, body, retry = true)
+                    var got = 0
+                    parsing {
+                        val pr = JSONObject(txt).optJSONObject("PageResult")
+                        total = pr?.optInt("Total") ?: 0
+                        val items = pr?.optJSONArray("Items")
+                        if (items != null) for (i in 0 until items.length()) {
+                            val o = items.getJSONObject(i)
+                            got++
+                            val art = toArticle(o)
+                            val hay = (art.number + " " + art.name + " " + art.gtin).lowercase()
+                            if (words.all { hay.contains(it) }) out.add(art)
+                        }
                     }
+                    articleKeyOk = key
+                    if (got <= 0) break
+                    skip += got
                 }
-                articleKeyOk = key
-                return list
+                return out
             } catch (e: CgError) {
                 if (e.needSite) throw e
                 last = e
             }
         }
-        throw CgError("Поиск по артикулу на сайте пока не настроен (" + (last?.message ?: "нет ответа") + "). Штрихкод ищется как обычно.")
+        throw CgError("Поиск по артикулу на сайте не сработал (" + (last?.message ?: "нет ответа") + "). Штрихкод ищется как обычно.")
     }
 
     // ---------------- Infoscan ----------------
