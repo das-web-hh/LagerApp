@@ -165,6 +165,7 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                 l == "coglas" -> CoglasScreen(prefs) { live = null }
                 l == "wl_orders" -> CoglasScreen(prefs, "orders") { live = null }
                 l == "wl_notes" -> CoglasScreen(prefs, "notes") { live = null }
+                l == "problem_goods" -> ProblemGoodsScreen(prefs) { live = null }
                 l == "assembly" -> AssemblyScreen(prefs, receiver) { live = null }
                 l == "send" -> SendHubScreen { live = null }
                 l == "inventory" -> InventoryScreen(receiver) { live = null }
@@ -194,7 +195,8 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                     listOf(
                         TileSpec("COGLAS", Icons.Default.Place) { CoglasWeb.pendingMenu = null; live = "coglas" },
                         TileSpec("Заказы", Icons.Default.ShoppingCart) { live = "wl_orders" },
-                        TileSpec("Накладные", Icons.Default.Done) { live = "wl_notes" }
+                        TileSpec("Накладные", Icons.Default.Done) { live = "wl_notes" },
+                        TileSpec("Проблемные товары", Icons.Default.Warning) { live = "problem_goods" }
                     )
                 )
             }

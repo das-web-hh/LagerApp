@@ -1762,6 +1762,7 @@ data class CgOrderDetail(
     val done: Int, val proc: Int, val created: Int, val positions: List<CgPos>
 )
 data class CgCard(val title: String, val lines: List<String>)
+data class CgArticle(val number: String, val name: String, val gtin: String)
 data class CgScan(val entities: List<CgCard>, val contents: List<CgCard>, val contentTotal: Int)
 
 object CoglasData {
@@ -1967,6 +1968,77 @@ object CoglasData {
             if (got <= 0 || skip >= total || skip >= 500) break
         }
         return CgOrderDetail(id, number, header, total, skip, done, proc, created, positions)
+    }
+
+    // ---------------- Поиск артикула (экран «Проблемные товары») ----------------
+
+    /** Адреса поиска в списке артикулов сайта (Система → Артикул). Точный ключ пока не подтверждён: пробуем по очереди. */
+    private val articleSearchKeys = listOf(
+        "Article.Forms.ArticleList.LayoutItems.ArticleList.Actions.Search",
+        "Articles.Forms.ArticleList.LayoutItems.ArticleList.Actions.Search",
+        "Warehouse.Forms.ArticleList.LayoutItems.ArticleList.Actions.Search"
+    )
+
+    /** Ключ, который сработал, запоминается до закрытия приложения. */
+    @Volatile private var articleKeyOk: String? = null
+
+    private fun toArticle(a: JSONObject, code: String = ""): CgArticle {
+        var gtin = a.str("GTIN")
+        if (gtin.isEmpty() && code.length >= 8 && code.all { it.isDigit() }) gtin = code
+        return CgArticle(a.str("Number"), a.str("Name"), gtin)
+    }
+
+    /** Товар по штрихкоду: тот же запрос, что и у формы «Информация о сканировании». null — сайт ничего не нашёл. */
+    suspend fun articleByBarcode(code: String): CgArticle? {
+        val body = JSONObject()
+            .put("Barcode", code)
+            .put("BarcodeConfigurationName", JSONObject.NULL)
+            .put("IncludeAllBarcodeInfos", false)
+            .toString()
+        val txt = call("Warehouse.Forms.InfoScan.LayoutItems.InfoScan.Actions.GetEntitiesFromBarcode", body, retry = true)
+        var found: CgArticle? = null
+        parsing {
+            val ents = JSONObject(txt).optJSONObject("Result")?.optJSONArray("Entities")
+            if (ents != null) {
+                for (i in 0 until ents.length()) {
+                    val e = ents.getJSONObject(i)
+                    val type = e.str("EntityType")
+                    val art = if (type.endsWith("Article")) e else e.optJSONObject("Calculated")?.optJSONObject("Article")
+                    if (art != null && (art.str("Number").isNotEmpty() || art.str("Name").isNotEmpty())) {
+                        found = toArticle(art, code)
+                        break
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    /** Поиск по артикулу или части названия, как поле «Поиск» в списке артикулов сайта. */
+    suspend fun articleSearch(text: String): List<CgArticle> {
+        val keys = articleKeyOk?.let { listOf(it) } ?: articleSearchKeys
+        var last: CgError? = null
+        for (key in keys) {
+            val body = "{\"SearchRequest\":{\"SearchText\":" + JSONObject.quote(text) +
+                ",\"InvertSorting\":false,\"CancelSearchRequestIfAbortedByClient\":true,\"Skip\":0,\"Top\":20},\"IncludeDeactivated\":false}"
+            try {
+                val txt = call(key, body, retry = true)
+                val list = ArrayList<CgArticle>()
+                parsing {
+                    val items = JSONObject(txt).optJSONObject("PageResult")?.optJSONArray("Items")
+                    if (items != null) for (i in 0 until items.length()) {
+                        val a = items.getJSONObject(i)
+                        if (a.str("Number").isNotEmpty() || a.str("Name").isNotEmpty()) list.add(toArticle(a))
+                    }
+                }
+                articleKeyOk = key
+                return list
+            } catch (e: CgError) {
+                if (e.needSite) throw e
+                last = e
+            }
+        }
+        throw CgError("Поиск по артикулу на сайте пока не настроен (" + (last?.message ?: "нет ответа") + "). Штрихкод ищется как обычно.")
     }
 
     // ---------------- Infoscan ----------------
