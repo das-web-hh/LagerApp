@@ -16,7 +16,7 @@ android {
         // versionCode = минуты с 1970 года: каждая следующая сборка всегда новее предыдущей
         // (даже если репозиторий создан заново и счётчик запусков GitHub начался с 1)
         versionCode = (System.currentTimeMillis() / 60000L).toInt()
-        versionName = "2.48.1"
+        versionName = "2.48.2"
     }
 
     // Фиксированный ключ подписи (app/stable-debug.jks лежит в репозитории, это не секрет).

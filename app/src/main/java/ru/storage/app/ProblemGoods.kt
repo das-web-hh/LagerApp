@@ -1,6 +1,15 @@
 package ru.storage.app
 
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -73,6 +82,40 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     var mName by remember { mutableStateOf("") }
     var mArticle by remember { mutableStateOf("") }
     var mGtin by remember { mutableStateOf("") }
+    var pdfBusy by remember { mutableStateOf(false) }
+
+    /** «Далее»: список → PDF на немецком → меню «Поделиться» телефона (WhatsApp, Telegram, почта и т.д.). */
+    fun makePdfAndShare() {
+        if (pdfBusy || items.isEmpty()) return
+        pdfBusy = true
+        scope.launch {
+            try {
+                val now = Date()
+                val pdf = HtmlPdf.render(ctx, buildProblemHtml(items, now))
+                if (pdf == null) {
+                    Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
+                } else {
+                    val name = "Problemware_" + SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.GERMANY).format(now) + ".pdf"
+                    val f = withContext(Dispatchers.IO) {
+                        val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
+                        File(dir, name).also { it.writeBytes(pdf) }
+                    }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Problemware Wareneingang " + SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ctx.startActivity(Intent.createChooser(send, "Отправить отчёт").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Ошибка: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+            } finally {
+                pdfBusy = false
+            }
+        }
+    }
 
     fun commit(list: List<ProblemItem>) {
         items = list
@@ -166,6 +209,12 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 onClick = { adding = true; note = ""; manual = false; candidates = emptyList() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             ) { Text("Добавить", style = MaterialTheme.typography.titleMedium) }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { makePdfAndShare() },
+                enabled = items.isNotEmpty() && !pdfBusy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            ) { Text(if (pdfBusy) "Создаю PDF…" else "Далее", style = MaterialTheme.typography.titleMedium) }
             Spacer(Modifier.height(8.dp))
         } else {
             TextButton(onClick = { adding = false }) { Text("‹ К списку") }
@@ -288,4 +337,35 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
             }
         }
     }
+}
+
+
+private fun htmlEsc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+/** Отчёт на немецком: шапка (дата) и таблица проблемных товаров. */
+private fun buildProblemHtml(items: List<ProblemItem>, now: Date): String {
+    val date = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now)
+    val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(now)
+    val rows = StringBuilder()
+    items.reversed().forEachIndexed { i, it ->
+        rows.append("<tr><td class=\"c\">${i + 1}</td><td>${htmlEsc(it.article)}</td><td>${htmlEsc(it.name)}</td>")
+            .append("<td>${htmlEsc(it.gtin)}</td><td class=\"c\">${it.qty}</td></tr>")
+    }
+    return """<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
+<style>
+body{font-family:Arial,Helvetica,sans-serif;font-size:11pt;color:#111}
+h1{font-size:18pt;margin:0 0 4px}
+.meta{margin:0 0 14px;color:#444}
+table{width:100%;border-collapse:collapse}
+th,td{border:1px solid #888;padding:6px 8px;text-align:left;vertical-align:top}
+th{background:#e8e8e8}
+.c{text-align:center;white-space:nowrap}
+</style></head><body>
+<h1>Problemware im Wareneingang</h1>
+<p class="meta">Datum: $date, $time Uhr &nbsp;|&nbsp; Positionen: ${items.size}</p>
+<table>
+<tr><th class="c">Nr.</th><th>Artikel-Nr.</th><th>Bezeichnung</th><th>GTIN</th><th class="c">Menge</th></tr>
+$rows
+</table>
+</body></html>"""
 }
