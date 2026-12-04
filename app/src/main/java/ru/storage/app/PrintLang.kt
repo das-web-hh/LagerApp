@@ -154,6 +154,8 @@ private val T: Map<String, Array<String>> = mapOf(
     "sig_recipient" to arrayOf("Unterschrift des Empfängers:", "Подпись принимающего:", "Recipient's signature:"),
     "bw_t1" to arrayOf("ANNAHMEPROTOKOLL —", "АКТ ПРИЁМА —", "RECEIPT REPORT —"),
     "bw_t2" to arrayOf("B-Ware (beschädigte Ware)", "B-Ware (повреждённый товар)", "B-Ware (damaged goods)"),
+    "pg_t1" to arrayOf("PROBLEMMELDUNG —", "СООБЩЕНИЕ О ПРОБЛЕМЕ —", "PROBLEM REPORT —"),
+    "pg_t2" to arrayOf("Wareneingang (Warenannahme)", "Приёмка товара", "Goods receipt"),
     "inv_t1" to arrayOf("INVENTARLISTE —", "ОПИСЬ —", "INVENTORY —"),
     "inv_t2" to arrayOf("B-Ware (beschädigte Ware im Lager)", "B-Ware (испорченный товар на складе)", "B-Ware (damaged goods in the warehouse)"),
     "internal" to arrayOf("INTERN – FÜR BÜRO", "ВНУТРЕННИЙ – ДЛЯ ОФИСА", "INTERN – FOR OFFICE"),

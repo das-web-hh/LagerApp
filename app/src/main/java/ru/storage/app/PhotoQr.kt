@@ -46,6 +46,23 @@ object PhotoQr {
         }
     }
 
+    /** Ссылка на папку с фото на Google Диске (для QR в PDF «Проблемные товары»); null — фото нет, Диск не настроен или нет связи. */
+    suspend fun shareUrl(ctx: Context, number: String, photoNames: List<String>): String? {
+        val app = ctx.applicationContext
+        val names = photoNames.filter { it.isNotBlank() }.distinct()
+        if (names.isEmpty()) return null
+        if (!DriveCfg.ready(app)) {
+            toast(app, "QR с фото не создан: Google Диск не настроен")
+            return null
+        }
+        return try {
+            withContext(Dispatchers.IO) { publish(app, number, names) }
+        } catch (e: Exception) {
+            toast(app, "QR с фото не создан: ${e.message ?: e.javaClass.simpleName}")
+            null
+        }
+    }
+
     private suspend fun publish(app: Context, number: String, names: List<String>): String {
         val safe = number.filter { it.isLetterOrDigit() || it == '_' }.take(30).ifBlank { "DOC" }
         val (folderId, url) = DriveApi.makeShare(app, safe)

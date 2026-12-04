@@ -219,8 +219,11 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 val now = Date()
                 val number = "PW" + SimpleDateFormat("yyMMddHHmm", Locale.GERMANY).format(now)
                 val snapshot = rows.toList()
-                val qr = PhotoQr.html(ctx, number, snapshot.map { it.photo }, force = true)
-                val pdf = HtmlPdf.render(ctx, buildProblemHtml(snapshot, now, qr, sender, order))
+                val qrUrl = PhotoQr.shareUrl(ctx, number, snapshot.map { it.photo })
+                val receiver = AutoReceiveHolder.receiver.ifBlank { Session.displayName }
+                val pdf = withContext(Dispatchers.Default) {
+                    ProblemPdf.build(snapshot, receiver, now, sender, order, qrUrl, number)
+                }
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
                 } else {
@@ -470,44 +473,4 @@ private fun ProblemHeaderLine(sender: String, order: String, note: String, onCli
             if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-}
-
-private fun htmlEsc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-/** Отчёт на немецком: шапка (дата) и таблица проблемных товаров; qr — блок QR на фото (пусто, если фото нет). */
-private fun buildProblemHtml(items: List<ItemRow>, now: Date, qr: String, sender: String, order: String): String {
-    val date = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now)
-    val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(now)
-    val rows = StringBuilder()
-    items.forEachIndexed { i, r ->
-        rows.append("<tr><td class=\"c\">${i + 1}</td><td>${htmlEsc(r.article)}</td><td>${htmlEsc(r.name)}</td>")
-            .append("<td>${htmlEsc(r.barcode)}</td><td class=\"c\">${htmlEsc(r.fact.ifBlank { "1" })}</td>")
-            .append("<td class=\"c\">${htmlEsc(r.expiry)}</td><td class=\"c\">${if (r.photo.isNotBlank()) "Ja" else ""}</td></tr>")
-    }
-    val docMeta = if (sender.isNotBlank() || order.isNotBlank())
-        "<p class=\"meta\">" + listOf(
-            if (sender.isNotBlank()) "Lieferant: ${htmlEsc(sender)}" else "",
-            if (order.isNotBlank()) "Bestellnummer: ${htmlEsc(order)}" else ""
-        ).filter { it.isNotEmpty() }.joinToString(" &nbsp;|&nbsp; ") + "</p>"
-    else ""
-    val qrBlock = if (qr.isNotBlank()) "<div style=\"margin-top:16px\">$qr</div>" else ""
-    return """<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
-<style>
-body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#111}
-h1{font-size:18pt;margin:0 0 4px}
-.meta{margin:0 0 14px;color:#444}
-table{width:100%;border-collapse:collapse}
-th,td{border:1px solid #888;padding:5px 6px;text-align:left;vertical-align:top}
-th{background:#e8e8e8}
-.c{text-align:center;white-space:nowrap}
-</style></head><body>
-<h1>Problemware im Wareneingang</h1>
-<p class="meta">Datum: $date, $time Uhr &nbsp;|&nbsp; Positionen: ${items.size}</p>
-$docMeta
-<table>
-<tr><th class="c">Nr.</th><th>Artikel-Nr.</th><th>Bezeichnung</th><th>GTIN</th><th class="c">Menge</th><th class="c">MHD</th><th class="c">Foto</th></tr>
-$rows
-</table>
-$qrBlock
-</body></html>"""
 }
