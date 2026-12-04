@@ -221,8 +221,12 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 val snapshot = rows.toList()
                 val qrUrl = PhotoQr.shareUrl(ctx, number, snapshot.map { it.photo })
                 val receiver = AutoReceiveHolder.receiver.ifBlank { Session.displayName }
+                // цветные фото на последних листах (если не выключено в настройках)
+                val photos = if (ProblemDocCfg.photosOn(ctx)) snapshot.mapNotNull { r ->
+                    if (r.photo.isBlank()) null else Media.load(ctx, r.photo)?.let { f -> r to f }
+                } else emptyList()
                 val pdf = withContext(Dispatchers.Default) {
-                    ProblemPdf.build(snapshot, receiver, now, sender, order, qrUrl, number)
+                    ProblemPdf.build(snapshot, receiver, now, sender, order, qrUrl, number, photos)
                 }
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()

@@ -1,6 +1,13 @@
 package ru.storage.app
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.media.ExifInterface
+import java.io.File
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -18,6 +25,13 @@ import java.util.Locale
  * поэтому документ создаётся всегда и сразу. Оформление как у документов приёма: шапка LAGER / WARENEINGANG с адресом,
  * данные слева, название справа, таблица, внизу QR на фото и место для подписи. Срок годности — только если указан.
  */
+/** Настройка: печатать ли цветные фото товаров на последних листах документа «Проблемные товары». По умолчанию включено. */
+object ProblemDocCfg {
+    private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("problem_doc", Context.MODE_PRIVATE)
+    fun photosOn(ctx: Context): Boolean = sp(ctx).getBoolean("photos", true)
+    fun setPhotos(ctx: Context, v: Boolean) = sp(ctx).edit().putBoolean("photos", v).apply()
+}
+
 object ProblemPdf {
     private const val W = 595
     private const val H = 842
@@ -122,7 +136,8 @@ object ProblemPdf {
 
     fun build(
         items: List<ItemRow>, receiver: String, now: Date,
-        sender: String, order: String, qrUrl: String?, number: String
+        sender: String, order: String, qrUrl: String?, number: String,
+        photos: List<Pair<ItemRow, File>> = emptyList()
     ): ByteArray {
         val doc = PdfDocument()
         val pg = Pg(doc)
@@ -196,6 +211,8 @@ object ProblemPdf {
             }
         }
         val sx = W - M - 230f
+        // автоподпись (имя принявшего и дата, рукописные штрихи) над линией — если включена в настройках печати
+        if (PrintCfg.sign) Signature.drawOn(pg.c, receiver, now.time, sx + 4f, by + 30f, 222f, 48f)
         pg.c.drawLine(sx, by + 70f, W - M, by + 70f, Paint().apply { color = INK; strokeWidth = 1f })
         pg.c.drawText("Unterschrift des Empfängers:", sx, by + 83f, paint(9f))
         wrap(receiver.trim(), paint(9f, true), 230f).take(2).forEachIndexed { i, s ->
@@ -203,9 +220,82 @@ object ProblemPdf {
         }
 
         pg.finish()
+
+        // фото: каждое цветное фото — отдельный лист в конце документа и занимает больше 80% листа
+        var pageNo = pg.num
+        photos.forEachIndexed { i, (row, file) ->
+            val bmp = loadBitmap(file) ?: return@forEachIndexed
+            try {
+                pageNo++
+                val cap = "Foto ${i + 1} von ${photos.size}  ·  " +
+                    listOf(row.article.trim().takeIf { it.isNotEmpty() }?.let { "Artikel-Nr. $it" } ?: "", row.name.trim())
+                        .filter { it.isNotEmpty() }.joinToString("  ·  ")
+                photoPage(doc, pageNo, bmp, cap)
+            } finally {
+                bmp.recycle()
+            }
+        }
+
         val out = ByteArrayOutputStream()
         doc.writeTo(out)
         doc.close()
         return out.toByteArray()
+    }
+
+    /** Фото по размеру: длинная сторона не больше maxSide (PDF не раздувается), поворот по EXIF учтён. */
+    private fun loadBitmap(f: File, maxSide: Int = 1400): Bitmap? = try {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) null else {
+            var ss = 1
+            while (maxOf(o.outWidth, o.outHeight) / (ss * 2) >= maxSide) ss *= 2
+            var b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = ss })
+            if (b == null) null else {
+                val rot = try {
+                    when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                        else -> 0f
+                    }
+                } catch (e: Exception) { 0f }
+                val m = Matrix()
+                if (rot != 0f) m.postRotate(rot)
+                val big = maxOf(b.width, b.height)
+                if (big > maxSide) { val k = maxSide.toFloat() / big; m.postScale(k, k) }
+                if (!m.isIdentity) {
+                    val nb = Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true)
+                    if (nb !== b) b.recycle()
+                    b = nb
+                }
+                b
+            }
+        }
+    } catch (e: Throwable) {
+        null
+    }
+
+    /**
+     * Лист с одним фото: альбомное фото — альбомный лист, книжное — книжный, поля 6 pt и узкая строка подписи сверху;
+     * фото вписывается без обрезки (для обычного кадра 4:3 это 84–90% площади листа).
+     */
+    private fun photoPage(doc: PdfDocument, no: Int, bmp: Bitmap, caption: String) {
+        val land = bmp.width >= bmp.height
+        val pw = if (land) H else W
+        val ph = if (land) W else H
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(pw, ph, no).create())
+        val c = page.canvas
+        val mg = 6f
+        val capH = 20f
+        c.drawText(wrap(caption, paint(9f), pw - 2 * mg - 4f).first(), mg + 2f, mg + 11f, paint(9f, color = GRAY))
+        val bw = pw - 2 * mg
+        val bh = ph - 2 * mg - capH
+        val sc = minOf(bw / bmp.width, bh / bmp.height)
+        val dw = bmp.width * sc
+        val dh = bmp.height * sc
+        val dx = mg + (bw - dw) / 2f
+        val dy = mg + capH + (bh - dh) / 2f
+        c.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+        doc.finishPage(page)
     }
 }

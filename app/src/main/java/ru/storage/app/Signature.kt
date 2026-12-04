@@ -1,5 +1,8 @@
 package ru.storage.app
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.core.graphics.PathParser
 import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -116,6 +119,67 @@ object Signature {
             ".h1s{font-size:13px;font-weight:normal;color:#444}"
 
     /** Блок подписи без линии (для актов, где линий для подписи не было). Выключена автоподпись — ничего не выводится. */
+    /**
+     * Та же рукописная подпись (имя и дата), но прямо на холсте PDF (документы без WebView).
+     * Вписывается в maxWidth × maxHeight от точки (left, top). false — имя пустое, ничего не нарисовано.
+     */
+    fun drawOn(c: Canvas, name: String, ms: Long, left: Float, top: Float, maxWidth: Float, maxHeight: Float): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) return false
+        val date = SimpleDateFormat("dd.MM.yy", Locale.ROOT).format(Date(ms))
+        fun adv(text: String, start: Double): Double {
+            var x = start
+            for (ch in text) {
+                if (ch == ' ') x += 16.0 else {
+                    val g = glyph(ch) ?: continue
+                    x += g.w + 7.0
+                }
+            }
+            return x
+        }
+        val xDate = adv(n, 20.0) + 24.0
+        val wUnits = (adv(date, xDate) + 12.0).toFloat()
+        val sc = minOf(maxHeight / 100f, maxWidth / wUnits)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = 0xFF1A1A1A.toInt()
+            strokeWidth = 2.8f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        c.save()
+        c.translate(left, top)
+        c.scale(sc, sc)
+        c.translate(0f, -14f)
+        c.skew(-0.1405f, 0f)
+        fun glyphs(text: String, start: Double, seed: Int) {
+            var x = start
+            text.forEachIndexed { i, ch ->
+                if (ch == ' ') {
+                    x += 16.0
+                    return@forEachIndexed
+                }
+                val g = glyph(ch) ?: return@forEachIndexed
+                val k = hash("$seed:$i:$ch")
+                val rot = (k % 7) - 3
+                val dy = ((k / 7) % 5) - 2
+                val path = PathParser.createPathFromPathData(g.d)
+                if (path != null) {
+                    c.save()
+                    c.translate(x.toFloat(), dy.toFloat())
+                    c.rotate(rot.toFloat(), (g.w / 2).toFloat(), 82f)
+                    c.drawPath(path, paint)
+                    c.restore()
+                }
+                x += g.w + 7.0
+            }
+        }
+        glyphs(n, 20.0, hash(n))
+        glyphs(date, xDate, 17)
+        c.restore()
+        return true
+    }
+
     fun box(capKey: String, name: String, ms: Long): String {
         if (!PrintCfg.sign || name.isBlank()) return ""
         return "<div class='sigbox'>" + svg(name, ms) + "<div class='sigcap'>" + tr(capKey) + "</div></div>"

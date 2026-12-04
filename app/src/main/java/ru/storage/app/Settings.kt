@@ -955,6 +955,20 @@ private fun PrintSettings(prefs: Prefs, onBack: () -> Unit) {
             Switch(checked = photoQr, onCheckedChange = { photoQr = it; PhotoQr.setEnabled(ctx, it) })
         }
         Spacer(Modifier.height(20.dp))
+        var problemPhotos by remember { mutableStateOf(ProblemDocCfg.photosOn(ctx)) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Фото в документе «Проблемные товары»", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Цветные фото товаров печатаются на последних листах PDF: одно фото на лист, оно занимает больше 80% листа. " +
+                        "Сколько товаров с фото, столько и листов; нет фото — листов нет. " +
+                        "Выключено — в документе только таблица (и QR, если он включён выше).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = problemPhotos, onCheckedChange = { problemPhotos = it; ProblemDocCfg.setPhotos(ctx, it) })
+        }
+        Spacer(Modifier.height(20.dp))
         var docCam by remember { mutableStateOf(DocCam.enabled(ctx)) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
