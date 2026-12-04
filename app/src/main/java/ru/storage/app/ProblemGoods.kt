@@ -60,6 +60,15 @@ private object ProblemStore {
         emptyList()
     }
 
+    fun loadHeader(c: Context): Pair<String, String> {
+        val sp = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        return (sp.getString("sender", "") ?: "") to (sp.getString("order", "") ?: "")
+    }
+
+    fun saveHeader(c: Context, sender: String, order: String) {
+        c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("sender", sender).putString("order", order).apply()
+    }
+
     fun save(c: Context, list: List<ItemRow>) {
         val arr = JSONArray()
         list.forEach {
@@ -111,6 +120,33 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     var mGtin by remember { mutableStateOf("") }
     var pdfBusy by remember { mutableStateOf(false) }
     var clearOpen by remember { mutableStateOf(false) }
+    val hdr0 = remember { ProblemStore.loadHeader(ctx) }
+    var sender by remember { mutableStateOf(hdr0.first) }
+    var order by remember { mutableStateOf(hdr0.second) }
+    var docBusy by remember { mutableStateOf(false) }
+    var docNote by remember { mutableStateOf("") }
+    var headerOpen by remember { mutableStateOf(false) }
+
+    /** Скан документа → сразу на ИИ: подставляются отправитель и номер нашего заказа EB. */
+    val startDocScan = rememberDocScannerFor { uri ->
+        docBusy = true
+        docNote = ""
+        scope.launch {
+            try {
+                val r = recognizeDocHeader(ctx, uri)
+                if (r.sender.isNotEmpty()) sender = r.sender
+                if (r.order.isNotEmpty()) order = r.order
+                ProblemStore.saveHeader(ctx, sender, order)
+                docNote = if (r.sender.isEmpty() && r.order.isEmpty())
+                    "Документ не распознан" + (if (r.error.isNotEmpty()) " (" + r.error + ")" else "") + ". Данные можно ввести вручную, нажав на строку."
+                else "Документ распознан."
+            } catch (e: Exception) {
+                docNote = "Ошибка распознавания: " + (e.message ?: e.javaClass.simpleName)
+            } finally {
+                docBusy = false
+            }
+        }
+    }
 
     /** Новая строка в конец списка; тот же товар (по GTIN или артикулу) не дублируется, а увеличивает количество. */
     fun addItem(article: String, name: String, gtin: String): String {
@@ -184,7 +220,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 val number = "PW" + SimpleDateFormat("yyMMddHHmm", Locale.GERMANY).format(now)
                 val snapshot = rows.toList()
                 val qr = PhotoQr.html(ctx, number, snapshot.map { it.photo }, force = true)
-                val pdf = HtmlPdf.render(ctx, buildProblemHtml(snapshot, now, qr))
+                val pdf = HtmlPdf.render(ctx, buildProblemHtml(snapshot, now, qr, sender, order))
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
                 } else {
@@ -227,6 +263,30 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
         if (adding) adding = false else onBack()
     }
 
+    if (headerOpen) {
+        var eS by remember { mutableStateOf(sender) }
+        var eO by remember { mutableStateOf(order) }
+        AlertDialog(
+            onDismissRequest = { headerOpen = false },
+            title = { Text("Данные документа") },
+            text = {
+                Column {
+                    OutlinedTextField(value = eS, onValueChange = { eS = it }, label = { Text("Отправитель") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(value = eO, onValueChange = { eO = it }, label = { Text("Номер нашего заказа (EB…)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    sender = eS.trim(); order = eO.trim().uppercase()
+                    ProblemStore.saveHeader(ctx, sender, order)
+                    headerOpen = false
+                }) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { headerOpen = false }) { Text("Отмена") } }
+        )
+    }
+
     if (!adding) {
         // ---------- главное окно: «Добавить» и список под ней ----------
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -237,6 +297,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 onClick = { adding = true; note = ""; manual = false; candidates = emptyList() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             ) { Text("Добавить", style = MaterialTheme.typography.titleMedium) }
+            ProblemHeaderLine(sender, order, docNote) { headerOpen = true }
             Spacer(Modifier.height(8.dp))
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 if (rows.isEmpty()) {
@@ -268,7 +329,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 onDismissRequest = { clearOpen = false },
                 title = { Text("Очистить список?") },
                 text = { Text("Все строки будут удалены из списка.") },
-                confirmButton = { Button(onClick = { rows.clear(); clearOpen = false }) { Text("Очистить") } },
+                confirmButton = { Button(onClick = { rows.clear(); sender = ""; order = ""; docNote = ""; ProblemStore.saveHeader(ctx, "", ""); clearOpen = false }) { Text("Очистить") } },
                 dismissButton = { TextButton(onClick = { clearOpen = false }) { Text("Отмена") } }
             )
         }
@@ -277,7 +338,15 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
 
     // ---------- окно добавления: сверху поисковик, посередине список со свайпом, внизу «Далее» ----------
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        TextButton(onClick = { adding = false }) { Text("‹ К списку") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            TextButton(onClick = { adding = false }) { Text("‹ К списку") }
+            Spacer(Modifier.weight(1f))
+            FilledTonalButton(onClick = { startDocScan() }, enabled = !docBusy) {
+                Text(if (docBusy) "Распознаю…" else "Скан документа")
+            }
+        }
+        ProblemHeaderLine(sender, order, docNote) { headerOpen = true }
+        Spacer(Modifier.height(4.dp))
         SearchBar(
             query = query,
             onChange = { query = it },
@@ -389,10 +458,24 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     }
 }
 
+@Composable
+private fun ProblemHeaderLine(sender: String, order: String, note: String, onClick: () -> Unit) {
+    val line = listOf(
+        if (sender.isNotBlank()) "Отправитель: $sender" else "",
+        if (order.isNotBlank()) "Заказ: $order" else ""
+    ).filter { it.isNotEmpty() }.joinToString(" · ")
+    if (line.isNotEmpty() || note.isNotBlank()) {
+        Column(Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 6.dp)) {
+            if (line.isNotEmpty()) Text(line, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 private fun htmlEsc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 /** Отчёт на немецком: шапка (дата) и таблица проблемных товаров; qr — блок QR на фото (пусто, если фото нет). */
-private fun buildProblemHtml(items: List<ItemRow>, now: Date, qr: String): String {
+private fun buildProblemHtml(items: List<ItemRow>, now: Date, qr: String, sender: String, order: String): String {
     val date = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now)
     val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(now)
     val rows = StringBuilder()
@@ -401,6 +484,12 @@ private fun buildProblemHtml(items: List<ItemRow>, now: Date, qr: String): Strin
             .append("<td>${htmlEsc(r.barcode)}</td><td class=\"c\">${htmlEsc(r.fact.ifBlank { "1" })}</td>")
             .append("<td class=\"c\">${htmlEsc(r.expiry)}</td><td class=\"c\">${if (r.photo.isNotBlank()) "Ja" else ""}</td></tr>")
     }
+    val docMeta = if (sender.isNotBlank() || order.isNotBlank())
+        "<p class=\"meta\">" + listOf(
+            if (sender.isNotBlank()) "Lieferant: ${htmlEsc(sender)}" else "",
+            if (order.isNotBlank()) "Bestellnummer: ${htmlEsc(order)}" else ""
+        ).filter { it.isNotEmpty() }.joinToString(" &nbsp;|&nbsp; ") + "</p>"
+    else ""
     val qrBlock = if (qr.isNotBlank()) "<div style=\"margin-top:16px\">$qr</div>" else ""
     return """<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
 <style>
@@ -414,6 +503,7 @@ th{background:#e8e8e8}
 </style></head><body>
 <h1>Problemware im Wareneingang</h1>
 <p class="meta">Datum: $date, $time Uhr &nbsp;|&nbsp; Positionen: ${items.size}</p>
+$docMeta
 <table>
 <tr><th class="c">Nr.</th><th>Artikel-Nr.</th><th>Bezeichnung</th><th>GTIN</th><th class="c">Menge</th><th class="c">MHD</th><th class="c">Foto</th></tr>
 $rows
