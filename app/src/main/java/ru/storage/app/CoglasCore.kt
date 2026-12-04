@@ -772,6 +772,8 @@ object CoglasWeb {
         web?.let { w ->
             (w.context as? MutableContextWrapper)?.baseContext = ctx
             (w.parent as? ViewGroup)?.removeView(w)
+            holdParent = null
+            w.alpha = 1f
             w.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             w.onResume()
             w.resumeTimers()
@@ -993,6 +995,41 @@ object CoglasWeb {
         w.loadUrl(START_URL)
         web = w
         return w
+    }
+
+    private var holdParent: ViewGroup? = null
+
+    /**
+     * Окна приложения, которые работают с сайтом через его страницу (поиск артикулов и т.п.), на время работы крепят страницу
+     * к экрану: размером 2 пикселя и почти прозрачную. Страница, отцеплённая от экрана, через несколько секунд «засыпает»
+     * и перестаёт отвечать на запросы. Если сайт ещё не открывался, ничего не делает.
+     */
+    fun hold(act: android.app.Activity) {
+        val w = web ?: return
+        if (w.parent != null) {
+            w.onResume()
+            w.resumeTimers()
+            return
+        }
+        val root = act.findViewById<ViewGroup>(android.R.id.content) ?: return
+        (w.context as? MutableContextWrapper)?.baseContext = act
+        w.alpha = 0.01f
+        root.addView(w, android.widget.FrameLayout.LayoutParams(2, 2))
+        holdParent = root
+        w.onResume()
+        w.resumeTimers()
+    }
+
+    /** Окно закрыто: страница снова отцепляется (только если держали её мы). */
+    fun release() {
+        val w = web ?: return
+        val hp = holdParent ?: return
+        holdParent = null
+        if (w.parent === hp) {
+            hp.removeView(w)
+            w.alpha = 1f
+            appCtx?.let { (w.context as? MutableContextWrapper)?.baseContext = it }
+        }
     }
 
     /** Экран закрыт: сайт остаётся жить (сессия и страница сохраняются), но отцепляется от экрана. */
@@ -1342,6 +1379,9 @@ object CoglasWeb {
     suspend fun api(method: String, path: String, body: String?): Pair<Int, String> {
         val w = web ?: return -1 to "hook"
         return withContext(Dispatchers.Main) {
+            // страница могла «заснуть» (экран сайта закрыт): будим перед каждым запросом
+            w.onResume()
+            w.resumeTimers()
             val id = nextId++
             val r = withTimeoutOrNull(15000L) {
                 suspendCancellableCoroutine<Pair<Int, String>> { cont ->
@@ -1988,36 +2028,70 @@ object CoglasData {
         return CgArticle(a.str("Number"), a.str("Name"), gtin)
     }
 
-    /** Товар по штрихкоду: тот же запрос, что и у формы «Информация о сканировании». null — сайт ничего не нашёл. */
+    /** Ищет в сущности (или в её вложенных объектах) карточку артикула: объект с Number/Name и GTIN или типом …Article. */
+    private fun findArticle(o: JSONObject, depth: Int = 0): JSONObject? {
+        if (depth > 3) return null
+        val type = o.str("EntityType")
+        if ((type.endsWith("Article") || o.has("GTIN")) && (o.str("Number").isNotEmpty() || o.str("Name").isNotEmpty())) return o
+        for (k in listOf("Article", "Calculated")) {
+            o.optJSONObject(k)?.let { n -> findArticle(n, depth + 1)?.let { r -> return r } }
+        }
+        val ks = o.keys()
+        while (ks.hasNext()) {
+            val v = o.opt(ks.next())
+            if (v is JSONObject) findArticle(v, depth + 1)?.let { r -> return r }
+        }
+        return null
+    }
+
+    /**
+     * Товар по штрихкоду (GTIN/EAN): тот же запрос, что у формы «Информация о сканировании».
+     * Если код не нашёлся как есть, пробуются варианты записи (без нулей слева, с нулями до 14 знаков). null — сайт ничего не нашёл.
+     */
     suspend fun articleByBarcode(code: String): CgArticle? {
-        val body = JSONObject()
-            .put("Barcode", code)
-            .put("BarcodeConfigurationName", JSONObject.NULL)
-            .put("IncludeAllBarcodeInfos", false)
-            .toString()
-        val txt = call("Warehouse.Forms.InfoScan.LayoutItems.InfoScan.Actions.GetEntitiesFromBarcode", body, retry = true)
-        var found: CgArticle? = null
-        parsing {
-            val ents = JSONObject(txt).optJSONObject("Result")?.optJSONArray("Entities")
-            if (ents != null) {
-                for (i in 0 until ents.length()) {
-                    val e = ents.getJSONObject(i)
-                    val type = e.str("EntityType")
-                    val art = if (type.endsWith("Article")) e else e.optJSONObject("Calculated")?.optJSONObject("Article")
-                    if (art != null && (art.str("Number").isNotEmpty() || art.str("Name").isNotEmpty())) {
-                        found = toArticle(art, code)
-                        break
+        val digits = code.isNotEmpty() && code.all { it.isDigit() }
+        val variants = LinkedHashSet<String>()
+        variants.add(code)
+        if (digits) {
+            val z = code.trimStart('0')
+            if (z.isNotEmpty()) variants.add(z)
+            if (code.length < 14) variants.add(code.padStart(14, '0'))
+            if (code.length == 14 && code.startsWith("0")) variants.add(code.substring(1))
+        }
+        for (v in variants) {
+            val body = JSONObject()
+                .put("Barcode", v)
+                .put("BarcodeConfigurationName", JSONObject.NULL)
+                .put("IncludeAllBarcodeInfos", false)
+                .toString()
+            val txt = call("Warehouse.Forms.InfoScan.LayoutItems.InfoScan.Actions.GetEntitiesFromBarcode", body, retry = true)
+            var found: CgArticle? = null
+            parsing {
+                val ents = JSONObject(txt).optJSONObject("Result")?.optJSONArray("Entities")
+                if (ents != null) {
+                    for (i in 0 until ents.length()) {
+                        val art = findArticle(ents.getJSONObject(i))
+                        if (art != null) {
+                            found = toArticle(art, code)
+                            break
+                        }
                     }
                 }
             }
+            if (found != null) return found
         }
-        return found
+        return null
     }
 
-    /** Поиск по артикулу или части названия, как поле «Поиск» в списке артикулов сайта. */
+    /**
+     * Поиск по артикулу, части названия или штрихкоду в списке артикулов сайта (Система → Артикул).
+     * Сервер текст фильтра может не принять, поэтому страницы читаются по 100 и отбираются здесь. Для штрихкода совпадение
+     * ищется по всей записи артикула (поле GTIN может называться иначе) и поиск останавливается на первом найденном.
+     */
     suspend fun articleSearch(text: String): List<CgArticle> {
         val words = text.lowercase().split(' ', '\t').filter { it.isNotBlank() }
         if (words.isEmpty()) return emptyList()
+        val barcodeMode = text.trim().length >= 8 && text.trim().all { it.isDigit() }
         val keys = articleKeyOk?.let { listOf(it) } ?: articleSearchKeys
         var last: CgError? = null
         for (key in keys) {
@@ -2025,7 +2099,7 @@ object CoglasData {
                 val out = ArrayList<CgArticle>()
                 var skip = 0
                 var total = Int.MAX_VALUE
-                while (out.size < 30 && skip < total && skip < 4000) {
+                while (out.size < 30 && skip < total && skip < 2000) {
                     val sr = JSONObject()
                         .put("SortConfigurationKey", JSONObject.NULL)
                         .put("PropertyFilters", org.json.JSONArray())
@@ -2045,13 +2119,18 @@ object CoglasData {
                         if (items != null) for (i in 0 until items.length()) {
                             val o = items.getJSONObject(i)
                             got++
-                            val art = toArticle(o)
-                            val hay = (art.number + " " + art.name + " " + art.gtin).lowercase()
-                            if (words.all { hay.contains(it) }) out.add(art)
+                            val art = toArticle(o, if (barcodeMode) text.trim() else "")
+                            val hay = if (barcodeMode) o.toString().lowercase()
+                            else (art.number + " " + art.name + " " + art.gtin).lowercase()
+                            if (words.all { hay.contains(it) }) {
+                                // для штрихкода берём GTIN, который нашёлся в записи
+                                out.add(if (barcodeMode && art.gtin.isEmpty()) art.copy(gtin = text.trim()) else art)
+                            }
                         }
                     }
                     articleKeyOk = key
                     if (got <= 0) break
+                    if (barcodeMode && out.isNotEmpty()) break
                     skip += got
                 }
                 return out

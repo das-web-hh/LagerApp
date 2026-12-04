@@ -135,6 +135,12 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
 
+    // пока окно открыто, страница сайта (через неё идёт поиск) не должна «засыпать»
+    DisposableEffect(Unit) {
+        ctx.pgActivity()?.let { CoglasWeb.hold(it) }
+        onDispose { CoglasWeb.release() }
+    }
+
     val rows = remember { ProblemStore.load(ctx).toMutableStateList() }
     LaunchedEffect(Unit) {
         snapshotFlow { rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.newBarcode, it.reasons.joinToString("|")) } }
