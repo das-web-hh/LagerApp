@@ -3,20 +3,11 @@ package ru.storage.app
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import androidx.core.content.FileProvider
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,43 +17,74 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /*
  * «Проблемные товары»: товары, которые приёмщик не может внести в систему (не заказаны, испорчены, лишнее количество, просрочены).
- * Этап 1: сканируем штрихкод или вводим артикул, приложение спрашивает сайт Coglas и само записывает в список
- * артикул, полное название и GTIN. Если сайт товар не нашёл — название вводится вручную.
+ *
+ * Главное окно: сверху «Добавить», под ней список созданных строк.
+ * Окно добавления: сверху «Поисковик» (штрихкод или артикул, сканер внутри), в середине список со свайпом как в инвентаризации
+ * (срок годности, количество, фото), внизу «Далее» — PDF на немецком с QR-кодом на фото и меню «Поделиться».
+ * Найденный на сайте товар сначала показывается в подсказках и попадает в список только после нажатия.
  * Список хранится на телефоне.
  */
-
-data class ProblemItem(val id: Long, val article: String, val name: String, val gtin: String, val qty: Int)
 
 private object ProblemStore {
     private const val FILE = "problem_goods"
     private const val KEY = "items"
 
-    fun load(c: Context): List<ProblemItem> = try {
+    fun load(c: Context): List<ItemRow> = try {
         val arr = JSONArray(c.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]")
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            ProblemItem(o.optLong("id"), o.optString("article"), o.optString("name"), o.optString("gtin"), o.optInt("qty", 1))
+            ItemRow(o.optString("name"), "").also { r ->
+                r.article = o.optString("article")
+                r.barcode = o.optString("gtin")
+                r.fact = o.optString("qty").ifBlank { "1" }
+                r.expiry = o.optString("expiry")
+                r.photo = o.optString("photo")
+            }
         }
     } catch (e: Exception) {
         emptyList()
     }
 
-    fun save(c: Context, list: List<ProblemItem>) {
+    fun save(c: Context, list: List<ItemRow>) {
         val arr = JSONArray()
         list.forEach {
             arr.put(
-                JSONObject().put("id", it.id).put("article", it.article).put("name", it.name)
-                    .put("gtin", it.gtin).put("qty", it.qty)
+                JSONObject().put("name", it.name).put("article", it.article).put("gtin", it.barcode)
+                    .put("qty", it.fact).put("expiry", it.expiry).put("photo", it.photo)
             )
         }
         c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
     }
+}
+
+private fun rowInfo(r: ItemRow): String {
+    val parts = ArrayList<String>()
+    parts.add(if (r.article.isNotEmpty()) "арт. ${r.article}" else "арт. не указан")
+    parts.add(if (r.barcode.isNotEmpty()) "GTIN ${r.barcode}" else "GTIN не указан")
+    return parts.joinToString(" · ")
+}
+
+private fun rowExtra(r: ItemRow): String {
+    val parts = ArrayList<String>()
+    parts.add("кол-во: " + r.fact.ifBlank { "1" })
+    if (r.expiry.isNotBlank()) parts.add("срок: " + r.expiry)
+    if (r.photo.isNotBlank()) parts.add("фото ✓")
+    return parts.joinToString(" · ")
 }
 
 @Composable
@@ -71,7 +93,12 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
 
-    var items by remember { mutableStateOf(ProblemStore.load(ctx)) }
+    val rows = remember { ProblemStore.load(ctx).toMutableStateList() }
+    LaunchedEffect(Unit) {
+        snapshotFlow { rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo) } }
+            .collect { ProblemStore.save(ctx, rows.toList()) }
+    }
+
     var adding by rememberSaveable { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -83,56 +110,23 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     var mArticle by remember { mutableStateOf("") }
     var mGtin by remember { mutableStateOf("") }
     var pdfBusy by remember { mutableStateOf(false) }
+    var clearOpen by remember { mutableStateOf(false) }
 
-    /** «Далее»: список → PDF на немецком → меню «Поделиться» телефона (WhatsApp, Telegram, почта и т.д.). */
-    fun makePdfAndShare() {
-        if (pdfBusy || items.isEmpty()) return
-        pdfBusy = true
-        scope.launch {
-            try {
-                val now = Date()
-                val pdf = HtmlPdf.render(ctx, buildProblemHtml(items, now))
-                if (pdf == null) {
-                    Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
-                } else {
-                    val name = "Problemware_" + SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.GERMANY).format(now) + ".pdf"
-                    val f = withContext(Dispatchers.IO) {
-                        val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
-                        File(dir, name).also { it.writeBytes(pdf) }
-                    }
-                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/pdf"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        putExtra(Intent.EXTRA_SUBJECT, "Problemware Wareneingang " + SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now))
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    ctx.startActivity(Intent.createChooser(send, "Отправить отчёт").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            } catch (e: Exception) {
-                Toast.makeText(ctx, "Ошибка: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
-            } finally {
-                pdfBusy = false
-            }
-        }
-    }
-
-    fun commit(list: List<ProblemItem>) {
-        items = list
-        ProblemStore.save(ctx, list)
-    }
-
-    /** Новая строка в начало списка; тот же товар (по GTIN или артикулу) не дублируется, а увеличивает количество. */
+    /** Новая строка в конец списка; тот же товар (по GTIN или артикулу) не дублируется, а увеличивает количество. */
     fun addItem(article: String, name: String, gtin: String): String {
-        val idx = items.indexOfFirst {
-            (gtin.isNotEmpty() && it.gtin == gtin) || (article.isNotEmpty() && it.article == article)
+        val ex = rows.firstOrNull {
+            (gtin.isNotEmpty() && it.barcode == gtin) || (article.isNotEmpty() && it.article == article)
         }
-        return if (idx >= 0) {
-            val old = items[idx]
-            commit(items.toMutableList().also { it[idx] = old.copy(qty = old.qty + 1) })
-            "Уже в списке, количество: ${old.qty + 1}"
+        return if (ex != null) {
+            val n = parseQ(ex.fact.ifBlank { "1" }) + 1
+            ex.fact = fmtQ(n)
+            "Уже в списке, количество: ${fmtQ(n)}"
         } else {
-            commit(listOf(ProblemItem(System.currentTimeMillis(), article, name, gtin, 1)) + items)
+            val r = ItemRow(name, "")
+            r.article = article
+            r.barcode = gtin
+            r.fact = "1"
+            rows.add(r)
             "Добавлено: " + name.ifEmpty { article }
         }
     }
@@ -158,20 +152,17 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                         searchErr = e.message
                     }
                 }
-                when {
-                    found.isNotEmpty() -> {
-                        candidates = found
-                        note = if (found.size == 1) "Найден товар. Нажмите на него, чтобы добавить в список."
-                        else "Найдено: ${found.size}. Нажмите на нужный товар, чтобы добавить в список."
-                    }
-                    else -> {
-                        manual = true
-                        mGtin = if (isCode) c else ""
-                        mArticle = if (!isCode) c else ""
-                        mName = ""
-                        note = "На сайте товар не найден. Введите название вручную." +
-                            (if (!isCode && searchErr != null) "\n$searchErr" else "")
-                    }
+                if (found.isNotEmpty()) {
+                    candidates = found
+                    note = if (found.size == 1) "Найден товар. Нажмите на него, чтобы добавить в список."
+                    else "Найдено: ${found.size}. Нажмите на нужный товар, чтобы добавить в список."
+                } else {
+                    manual = true
+                    mGtin = if (isCode) c else ""
+                    mArticle = if (!isCode) c else ""
+                    mName = ""
+                    note = "На сайте товар не найден. Введите название вручную." +
+                        (if (!isCode && searchErr != null) "\n$searchErr" else "")
                 }
             } catch (e: CgError) {
                 note = e.message ?: "Ошибка"
@@ -179,6 +170,42 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 note = e.message ?: "Ошибка"
             } finally {
                 busy = false
+            }
+        }
+    }
+
+    /** «Далее»: список → PDF на немецком (с QR на фото) → меню «Поделиться» телефона. */
+    fun makePdfAndShare() {
+        if (pdfBusy || rows.isEmpty()) return
+        pdfBusy = true
+        scope.launch {
+            try {
+                val now = Date()
+                val number = "PW" + SimpleDateFormat("yyMMddHHmm", Locale.GERMANY).format(now)
+                val snapshot = rows.toList()
+                val qr = PhotoQr.html(ctx, number, snapshot.map { it.photo }, force = true)
+                val pdf = HtmlPdf.render(ctx, buildProblemHtml(snapshot, now, qr))
+                if (pdf == null) {
+                    Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
+                } else {
+                    val name = "Problemware_" + SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.GERMANY).format(now) + ".pdf"
+                    val f = withContext(Dispatchers.IO) {
+                        val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
+                        File(dir, name).also { it.writeBytes(pdf) }
+                    }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/pdf"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Problemware Wareneingang " + SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ctx.startActivity(Intent.createChooser(send, "Отправить отчёт").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "Ошибка: " + (e.message ?: ""), Toast.LENGTH_LONG).show()
+            } finally {
+                pdfBusy = false
             }
         }
     }
@@ -200,8 +227,9 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
         if (adding) adding = false else onBack()
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        if (!adding) {
+    if (!adding) {
+        // ---------- главное окно: «Добавить» и список под ней ----------
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             TextButton(onClick = onBack) { Text("‹ Назад") }
             Text("Проблемные товары", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(10.dp))
@@ -210,162 +238,186 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
             ) { Text("Добавить", style = MaterialTheme.typography.titleMedium) }
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = { makePdfAndShare() },
-                enabled = items.isNotEmpty() && !pdfBusy,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            ) { Text(if (pdfBusy) "Создаю PDF…" else "Далее", style = MaterialTheme.typography.titleMedium) }
-            Spacer(Modifier.height(8.dp))
-        } else {
-            TextButton(onClick = { adding = false }) { Text("‹ К списку") }
-            Text("Поисковик", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(6.dp))
-            SearchBar(
-                query = query,
-                onChange = { query = it },
-                onScan = { scanning = true },
-                placeholder = "Штрихкод или артикул"
-            )
-            Spacer(Modifier.height(8.dp))
-            FilledTonalButton(
-                onClick = { focus.clearFocus(); lookup(query) },
-                enabled = query.isNotBlank() && !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(if (busy) "Ищу на сайте…" else "Найти") }
-            if (note.isNotBlank()) {
-                Text(
-                    note,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+                if (rows.isEmpty()) {
+                    Text(
+                        "Список пуст. Нажмите «Добавить» и отсканируйте штрихкод товара.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("В списке: ${rows.size}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { clearOpen = true }) { Text("Очистить") }
+                    }
+                    rows.forEach { r ->
+                        Column(Modifier.fillMaxWidth().clickable { adding = true }.padding(vertical = 8.dp)) {
+                            Text(r.name.ifEmpty { "(без названия)" }, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(rowInfo(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(rowExtra(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider()
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
-            Spacer(Modifier.height(6.dp))
+        }
+        if (clearOpen) {
+            AlertDialog(
+                onDismissRequest = { clearOpen = false },
+                title = { Text("Очистить список?") },
+                text = { Text("Все строки будут удалены из списка.") },
+                confirmButton = { Button(onClick = { rows.clear(); clearOpen = false }) { Text("Очистить") } },
+                dismissButton = { TextButton(onClick = { clearOpen = false }) { Text("Отмена") } }
+            )
+        }
+        return
+    }
+
+    // ---------- окно добавления: сверху поисковик, посередине список со свайпом, внизу «Далее» ----------
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        TextButton(onClick = { adding = false }) { Text("‹ К списку") }
+        SearchBar(
+            query = query,
+            onChange = { query = it },
+            onScan = { scanning = true },
+            placeholder = "Поисковик: штрихкод или артикул"
+        )
+        Spacer(Modifier.height(6.dp))
+        FilledTonalButton(
+            onClick = { focus.clearFocus(); lookup(query) },
+            enabled = query.isNotBlank() && !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) { Text(if (busy) "Ищу на сайте…" else "Найти") }
+        if (note.isNotBlank()) {
+            Text(
+                note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp)
+            )
         }
 
-        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            if (adding) {
-                candidates.forEach { a ->
-                    Column(
-                        Modifier.fillMaxWidth().clickable {
-                            note = addItem(a.number, a.name, a.gtin)
-                            candidates = emptyList()
-                            query = ""
-                        }.padding(vertical = 8.dp)
-                    ) {
-                        Text(a.name.ifEmpty { "(без названия)" }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOf(
-                                a.number.takeIf { it.isNotEmpty() }?.let { "арт. $it" } ?: "",
-                                a.gtin.takeIf { it.isNotEmpty() }?.let { "GTIN $it" } ?: ""
-                            ).filter { it.isNotEmpty() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    HorizontalDivider()
-                }
-                if (manual) {
-                    OutlinedTextField(
-                        value = mName, onValueChange = { mName = it },
-                        label = { Text("Название товара") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = mArticle, onValueChange = { mArticle = it },
-                        label = { Text("Артикул") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    OutlinedTextField(
-                        value = mGtin, onValueChange = { mGtin = it },
-                        label = { Text("Штрихкод (GTIN)") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            note = addItem(mArticle.trim(), mName.trim(), mGtin.trim())
-                            manual = false
-                            query = ""
-                            mName = ""; mArticle = ""; mGtin = ""
-                        },
-                        enabled = mName.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("Добавить в список") }
-                    Spacer(Modifier.height(12.dp))
-                }
-            }
-
-            if (items.isEmpty()) {
-                Text(
-                    "Список пуст. Нажмите «Добавить» и отсканируйте штрихкод товара.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                Text(
-                    "В списке: ${items.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(vertical = 6.dp)
-                )
-                items.forEach { it ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                it.name.ifEmpty { "(без названия)" },
-                                fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis
-                            )
+        // окно подсказок: результат поиска попадает в список только после нажатия
+        if (candidates.isNotEmpty() || manual) {
+            Spacer(Modifier.height(6.dp))
+            Card(
+                Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+            ) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    candidates.forEach { a ->
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                                note = addItem(a.number, a.name, a.gtin)
+                                candidates = emptyList()
+                                query = ""
+                            }.padding(vertical = 8.dp)
+                        ) {
+                            Text(a.name.ifEmpty { "(без названия)" }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 listOf(
-                                    it.article.takeIf { a -> a.isNotEmpty() }?.let { a -> "арт. $a" } ?: "арт. не указан",
-                                    it.gtin.takeIf { g -> g.isNotEmpty() }?.let { g -> "GTIN $g" } ?: "GTIN не указан"
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    a.number.takeIf { it.isNotEmpty() }?.let { "арт. $it" } ?: "",
+                                    a.gtin.takeIf { it.isNotEmpty() }?.let { "GTIN $it" } ?: ""
+                                ).filter { it.isNotEmpty() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
-                        if (it.qty > 1) Text("×${it.qty}", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp))
-                        IconButton(onClick = { commit(items.filter { x -> x.id != it.id }) }) {
-                            Icon(Icons.Default.Close, contentDescription = "Удалить")
-                        }
+                        HorizontalDivider()
                     }
-                    HorizontalDivider()
+                    if (manual) {
+                        OutlinedTextField(
+                            value = mName, onValueChange = { mName = it },
+                            label = { Text("Название товара") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = mArticle, onValueChange = { mArticle = it },
+                            label = { Text("Артикул") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = mGtin, onValueChange = { mGtin = it },
+                            label = { Text("Штрихкод (GTIN)") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                note = addItem(mArticle.trim(), mName.trim(), mGtin.trim())
+                                manual = false
+                                query = ""
+                                mName = ""; mArticle = ""; mGtin = ""
+                            },
+                            enabled = mName.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Добавить в список") }
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
             }
         }
+
+        Spacer(Modifier.height(6.dp))
+        // список со свайпом: «Срок», «Фото», «Удалить»; количество — нажатием на строку (как в инвентаризации)
+        CountWheelList(
+            rows = rows,
+            editable = true,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            emptyText = "Список пуст. Найдите товар в поисковике.",
+            showSearch = false,
+            bware = true,
+            plain = true,
+            extraLabel = "",
+            catalogSync = false,
+            photoButton = true,
+            rowPhoto = true,
+            rowDefect = false
+        )
+
+        Spacer(Modifier.height(8.dp))
+        Button(
+            onClick = { makePdfAndShare() },
+            enabled = rows.isNotEmpty() && !pdfBusy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        ) { Text(if (pdfBusy) "Создаю PDF…" else "Далее", style = MaterialTheme.typography.titleMedium) }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
-
 private fun htmlEsc(s: String): String = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-/** Отчёт на немецком: шапка (дата) и таблица проблемных товаров. */
-private fun buildProblemHtml(items: List<ProblemItem>, now: Date): String {
+/** Отчёт на немецком: шапка (дата) и таблица проблемных товаров; qr — блок QR на фото (пусто, если фото нет). */
+private fun buildProblemHtml(items: List<ItemRow>, now: Date, qr: String): String {
     val date = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(now)
     val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(now)
     val rows = StringBuilder()
-    items.reversed().forEachIndexed { i, it ->
-        rows.append("<tr><td class=\"c\">${i + 1}</td><td>${htmlEsc(it.article)}</td><td>${htmlEsc(it.name)}</td>")
-            .append("<td>${htmlEsc(it.gtin)}</td><td class=\"c\">${it.qty}</td></tr>")
+    items.forEachIndexed { i, r ->
+        rows.append("<tr><td class=\"c\">${i + 1}</td><td>${htmlEsc(r.article)}</td><td>${htmlEsc(r.name)}</td>")
+            .append("<td>${htmlEsc(r.barcode)}</td><td class=\"c\">${htmlEsc(r.fact.ifBlank { "1" })}</td>")
+            .append("<td class=\"c\">${htmlEsc(r.expiry)}</td><td class=\"c\">${if (r.photo.isNotBlank()) "Ja" else ""}</td></tr>")
     }
+    val qrBlock = if (qr.isNotBlank()) "<div style=\"margin-top:16px\">$qr</div>" else ""
     return """<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">
 <style>
-body{font-family:Arial,Helvetica,sans-serif;font-size:11pt;color:#111}
+body{font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#111}
 h1{font-size:18pt;margin:0 0 4px}
 .meta{margin:0 0 14px;color:#444}
 table{width:100%;border-collapse:collapse}
-th,td{border:1px solid #888;padding:6px 8px;text-align:left;vertical-align:top}
+th,td{border:1px solid #888;padding:5px 6px;text-align:left;vertical-align:top}
 th{background:#e8e8e8}
 .c{text-align:center;white-space:nowrap}
 </style></head><body>
 <h1>Problemware im Wareneingang</h1>
 <p class="meta">Datum: $date, $time Uhr &nbsp;|&nbsp; Positionen: ${items.size}</p>
 <table>
-<tr><th class="c">Nr.</th><th>Artikel-Nr.</th><th>Bezeichnung</th><th>GTIN</th><th class="c">Menge</th></tr>
+<tr><th class="c">Nr.</th><th>Artikel-Nr.</th><th>Bezeichnung</th><th>GTIN</th><th class="c">Menge</th><th class="c">MHD</th><th class="c">Foto</th></tr>
 $rows
 </table>
+$qrBlock
 </body></html>"""
 }
