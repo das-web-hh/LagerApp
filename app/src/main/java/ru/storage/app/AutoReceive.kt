@@ -169,6 +169,9 @@ class ItemRow(
     val reasons = mutableStateListOf<String>()
     var note by mutableStateOf("")
 
+    /** «Проблемные товары»: новый штрих-код, который прислал отправитель (старый, системный, остаётся в barcode). */
+    var newBarcode by mutableStateOf("")
+
     /** Поля карточки (производитель, вес, тип), разобранные ИИ; только для товаров, которых нет в каталоге. */
     var parts by mutableStateOf<ProductParts?>(null)
 

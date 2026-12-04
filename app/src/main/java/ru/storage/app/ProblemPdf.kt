@@ -50,6 +50,7 @@ object ProblemPdf {
         }
 
     private val line = Paint().apply { color = INK; strokeWidth = 1.5f }
+    private val line2 = Paint().apply { color = Color.rgb(120, 120, 120); strokeWidth = 0.9f }
     private val thin = Paint().apply { color = Color.rgb(190, 190, 190); strokeWidth = 0.6f }
 
     private class Pg(val doc: PdfDocument) {
@@ -182,14 +183,28 @@ object ProblemPdf {
             val wrapped = cells.mapIndexed { k, s -> wrap(s, tp10, colW[k] - 6f) }
             val lines = wrapped.maxOf { it.size }
             val rowH = lines * 12.5f + 8f
-            if (pg.y + rowH > BOTTOM) newPage(pg, true)
+            // причины под товаром (на немецком); у проблемы со штрихкодом — старый и новый код
+            val rp = paint(9.5f, true, Color.rgb(150, 20, 40))
+            val rw = W - 2 * M - colW[0] - 6f
+            val rLines = ArrayList<String>()
+            for (reason in ProblemReasons.sorted(r.reasons.toList())) {
+                rLines.addAll(wrap("Grund: " + ProblemReasons.german(reason), rp, rw))
+                if (reason == ProblemReasons.BARCODE && r.newBarcode.isNotBlank()) {
+                    rLines.addAll(wrap("Barcode im System: ${r.barcode.ifBlank { "–" }}, neuer Barcode (Absender): ${r.newBarcode}", rp, rw))
+                }
+            }
+            val reasonH = if (rLines.isEmpty()) 0f else rLines.size * 12f + 4f
+            if (pg.y + rowH + reasonH > BOTTOM) newPage(pg, true)
             var x = M
             for (k in cells.indices) {
                 wrapped[k].forEachIndexed { li, s -> pg.c.drawText(s, x + 2f, pg.y + 13f + li * 12.5f, tp10) }
                 x += colW[k]
             }
             pg.y += rowH
-            pg.c.drawLine(M, pg.y, W - M, pg.y, thin)
+            rLines.forEachIndexed { li, s -> pg.c.drawText(s, M + colW[0] + 2f, pg.y + 10f + li * 12f, rp) }
+            pg.y += reasonH
+            // горизонтальная линия после причины: дальше начинается следующий товар
+            pg.c.drawLine(M, pg.y, W - M, pg.y, if (rLines.isEmpty()) thin else line2)
         }
         // итого
         if (pg.y + 30f > BOTTOM) newPage(pg, true)

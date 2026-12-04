@@ -40,6 +40,27 @@ import java.util.Locale
  * Список хранится на телефоне.
  */
 
+/** Причины проблемы (по-русски для экрана; для документа переводятся на немецкий). Первая в списке — «не могу внести в систему». */
+object ProblemReasons {
+    const val CANT_ENTER = "Не могу внести товар в систему WMS COGLAS"
+    const val DAMAGED = "Привезли испорченный товар"
+    const val MORE = "Привезли товар в большем количестве"
+    const val WRONG = "Привезли не тот товар"
+    const val BARCODE = "Проблема со штрихкодом (новый штрихкод)"
+    val all = listOf(CANT_ENTER, DAMAGED, MORE, WRONG, BARCODE)
+
+    fun german(r: String): String = when (r) {
+        CANT_ENTER -> "Die Ware kann nicht im WMS COGLAS erfasst werden"
+        DAMAGED -> "Beschädigte Ware geliefert"
+        MORE -> "Ware in größerer Menge geliefert (Mehrmenge)"
+        WRONG -> "Falsche Ware geliefert"
+        BARCODE -> "Barcode-Problem: Der Absender hat die Ware mit einem neuen Barcode geliefert"
+        else -> r
+    }
+
+    fun sorted(list: List<String>): List<String> = list.sortedBy { all.indexOf(it).let { i -> if (i < 0) 99 else i } }
+}
+
 private object ProblemStore {
     private const val FILE = "problem_goods"
     private const val KEY = "items"
@@ -54,6 +75,9 @@ private object ProblemStore {
                 r.fact = o.optString("qty").ifBlank { "1" }
                 r.expiry = o.optString("expiry")
                 r.photo = o.optString("photo")
+                r.newBarcode = o.optString("newcode")
+                val ra = o.optJSONArray("reasons")
+                if (ra != null) for (k in 0 until ra.length()) r.reasons.add(ra.getString(k))
             }
         }
     } catch (e: Exception) {
@@ -75,6 +99,7 @@ private object ProblemStore {
             arr.put(
                 JSONObject().put("name", it.name).put("article", it.article).put("gtin", it.barcode)
                     .put("qty", it.fact).put("expiry", it.expiry).put("photo", it.photo)
+                    .put("newcode", it.newBarcode).put("reasons", JSONArray(it.reasons.toList()))
             )
         }
         c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
@@ -96,6 +121,14 @@ private fun rowExtra(r: ItemRow): String {
     return parts.joinToString(" · ")
 }
 
+private fun rowReasons(r: ItemRow): String {
+    val parts = ArrayList<String>()
+    ProblemReasons.sorted(r.reasons.toList()).forEach {
+        parts.add(it + if (it == ProblemReasons.BARCODE && r.newBarcode.isNotBlank()) ": новый ${r.newBarcode}" else "")
+    }
+    return parts.joinToString("\n")
+}
+
 @Composable
 fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -104,7 +137,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
 
     val rows = remember { ProblemStore.load(ctx).toMutableStateList() }
     LaunchedEffect(Unit) {
-        snapshotFlow { rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo) } }
+        snapshotFlow { rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.newBarcode, it.reasons.joinToString("|")) } }
             .collect { ProblemStore.save(ctx, rows.toList()) }
     }
 
@@ -119,6 +152,8 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     var mArticle by remember { mutableStateOf("") }
     var mGtin by remember { mutableStateOf("") }
     var pdfBusy by remember { mutableStateOf(false) }
+    var reasonRow by remember { mutableStateOf<ItemRow?>(null) }       // окно «Причина» для этой строки
+    var scanTarget by remember { mutableStateOf<ItemRow?>(null) }       // сканируем новый штрихкод для этой строки
     var clearOpen by remember { mutableStateOf(false) }
     val hdr0 = remember { ProblemStore.loadHeader(ctx) }
     var sender by remember { mutableStateOf(hdr0.first) }
@@ -258,10 +293,26 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
             prefs = prefs,
             onResult = { code ->
                 scanning = false
-                query = code
-                lookup(code)
+                val t = scanTarget
+                scanTarget = null
+                if (t != null) {
+                    // новый штрихкод от отправителя: старый (системный) остаётся в строке, новый уходит в документ
+                    if (code.trim() == t.barcode.trim()) {
+                        note = "Этот штрихкод уже записан у товара. Причина «штрихкод» не добавлена."
+                    } else {
+                        t.newBarcode = code.trim()
+                        if (ProblemReasons.BARCODE !in t.reasons) {
+                            val l = ProblemReasons.sorted(t.reasons.toList() + ProblemReasons.BARCODE)
+                            t.reasons.clear(); t.reasons.addAll(l)
+                        }
+                        note = "Новый штрихкод записан: ${t.newBarcode}"
+                    }
+                } else {
+                    query = code
+                    lookup(code)
+                }
             },
-            onClose = { scanning = false }
+            onClose = { scanning = false; scanTarget = null }
         )
         return
     }
@@ -291,6 +342,49 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 }) { Text("Сохранить") }
             },
             dismissButton = { TextButton(onClick = { headerOpen = false }) { Text("Отмена") } }
+        )
+    }
+
+    reasonRow?.let { r ->
+        AlertDialog(
+            onDismissRequest = { reasonRow = null },
+            title = { Text("Причина") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(r.name.ifBlank { "—" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    ProblemReasons.all.forEach { reason ->
+                        val on = reason in r.reasons
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                                if (on) {
+                                    r.reasons.remove(reason)
+                                    if (reason == ProblemReasons.BARCODE) r.newBarcode = ""
+                                } else if (reason == ProblemReasons.BARCODE) {
+                                    // следующее окно: сканирование нового штрихкода; причина добавится после скана
+                                    reasonRow = null
+                                    scanTarget = r
+                                    scanning = true
+                                } else {
+                                    val l = ProblemReasons.sorted(r.reasons.toList() + reason)
+                                    r.reasons.clear(); r.reasons.addAll(l)
+                                }
+                            }.padding(vertical = 4.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = on, onCheckedChange = null)
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(reason, style = MaterialTheme.typography.bodyMedium)
+                                if (on && reason == ProblemReasons.BARCODE && r.newBarcode.isNotBlank()) {
+                                    Text("новый: ${r.newBarcode}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button(onClick = { reasonRow = null }) { Text("Готово") } }
         )
     }
 
@@ -324,6 +418,8 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                             Text(r.name.ifEmpty { "(без названия)" }, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             Text(rowInfo(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(rowExtra(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val rr = rowReasons(r)
+                            if (rr.isNotEmpty()) Text(rr, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error)
                         }
                         HorizontalDivider()
                     }
@@ -452,7 +548,9 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
             catalogSync = false,
             photoButton = true,
             rowPhoto = true,
-            rowDefect = false
+            rowDefect = true,
+            onDetails = { r -> reasonRow = r },
+            showReasons = true
         )
 
         Spacer(Modifier.height(8.dp))

@@ -445,7 +445,9 @@ fun CountWheelList(
     /** true — «Инвентаризация»: у строки без срока годности под названием красная надпись «срок: не указан» */
     expiryHint: Boolean = false,
     /** «Прием товаров» (Coglas): план стоит рядом с количеством без слова «план», без значка штрихкода, в подстроке — «артикул - код - срок» */
-    recvStyle: Boolean = false
+    recvStyle: Boolean = false,
+    /** «Проблемные товары»: кнопка свайпа называется «Причина», выбранные причины стоят строкой под товаром */
+    showReasons: Boolean = false
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val scanBurst = remember { longArrayOf(0L, 0L) } // [время последнего символа, символов подряд «быстро»]
@@ -700,7 +702,8 @@ fun CountWheelList(
                             onPickQty = if ((nameMode && !bware) || photoButton) ({ qtyRow = row }) else null,
                             onPhoto = if ((nameMode && !bware) || (photoButton && rowPhoto)) ({ photoRow = row; takePhoto() }) else null,
                             defectButton = rowDefect,
-                            expiryHint = expiryHint
+                            expiryHint = expiryHint,
+                            showReasons = showReasons
                         )
                       }
                     }
@@ -809,7 +812,8 @@ fun CountWheelList(
                                     onPickQty = if ((nameMode && !bware) || photoButton) ({ qtyRow = row }) else null,
                                     onPhoto = if ((nameMode && !bware) || (photoButton && rowPhoto)) ({ photoRow = row; takePhoto() }) else null,
                                     defectButton = rowDefect,
-                                    expiryHint = expiryHint
+                                    expiryHint = expiryHint,
+                                    showReasons = showReasons
                                 )
                             }
                         }
@@ -946,7 +950,8 @@ private fun WheelRow(
     /** false — в свайпе нет кнопки «Брак» */
     defectButton: Boolean = true,
     expiryHint: Boolean = false,
-    recvStyle: Boolean = false
+    recvStyle: Boolean = false,
+    showReasons: Boolean = false
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
@@ -1039,7 +1044,7 @@ private fun WheelRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        if (hasDetails) (if (row.reasons.isEmpty()) "Причины" else "Причины\n${row.reasons.size}")
+                        if (hasDetails) (if (showReasons) (if (row.reasons.isEmpty()) "Причина" else "Причина\n✓") else if (row.reasons.isEmpty()) "Причины" else "Причины\n${row.reasons.size}")
                         else if (defD > 0) "Брак\n${fmtQ(defD)}" else "Брак",
                         textAlign = TextAlign.Center,
                         fontSize = 13.sp,
@@ -1201,12 +1206,21 @@ private fun WheelRow(
                     fontWeight = FontWeight.Medium
                 )
                 if (bware) {
-                    val tail = if (!hasDetails) "" else if (row.reasons.isEmpty()) "" else " · причин ${row.reasons.size}"
+                    val tail = if (!hasDetails || showReasons) "" else if (row.reasons.isEmpty()) "" else " · причин ${row.reasons.size}"
                     Text(
                         (if (row.expiry.isBlank()) "срок: не указан" else "срок: ${row.expiry}") + tail,
                         fontSize = 12.sp,
                         maxLines = 1,
                         color = if (row.expiry.isBlank()) scheme.error else scheme.onSurfaceVariant
+                    )
+                    // «Проблемные товары»: причина — строкой под товаром
+                    if (showReasons && row.reasons.isNotEmpty()) Text(
+                        row.reasons.joinToString("; "),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.error
                     )
                 } else {
                     // номер артикула (из каталога или введённый вручную) стоит вместо надписи «нет в плане»
