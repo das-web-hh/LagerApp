@@ -33,8 +33,10 @@ import java.util.Locale
 /*
  * «Проблемные товары»: товары, которые приёмщик не может внести в систему (не заказаны, испорчены, лишнее количество, просрочены).
  *
- * Главное окно: сверху «Добавить», под ней список созданных строк.
- * Окно добавления: сверху «Поисковик» (штрихкод или артикул, сканер внутри), в середине список со свайпом как в инвентаризации
+ * Главное окно: сверху «Добавить», под ней список сессий. Каждое нажатие «Добавить» открывает НОВУЮ пустую сессию;
+ * после выхода из окна непустая сессия автоматически остаётся в списке под кнопкой (хранится на телефоне).
+ * В PDF порядок такой: сам документ → скан документа (накладная) → фото товаров.
+ * Окно сессии: сверху «Поисковик» (штрихкод или артикул, сканер внутри), в середине список со свайпом как в инвентаризации
  * (срок годности, количество, фото), внизу «Далее» — PDF на немецком с QR-кодом на фото и меню «Поделиться».
  * Найденный на сайте товар сначала показывается в подсказках и попадает в список только после нажатия.
  * Список хранится на телефоне.
@@ -61,48 +63,102 @@ object ProblemReasons {
     fun sorted(list: List<String>): List<String> = list.sortedBy { all.indexOf(it).let { i -> if (i < 0) 99 else i } }
 }
 
+/** Одна сессия «Проблемных товаров»: свои товары, отправитель, номер заказа и скан документа. Создаётся кнопкой «Добавить». */
+class PSession(val id: String, val created: Long) {
+    var sender by mutableStateOf("")
+    var order by mutableStateOf("")
+    /** Имя файла скана документа (PDF) в filesDir/problem_scans; "" — скана нет. */
+    var scan by mutableStateOf("")
+    val rows = mutableStateListOf<ItemRow>()
+
+    fun isEmpty() = rows.isEmpty() && scan.isBlank() && sender.isBlank() && order.isBlank()
+}
+
 private object ProblemStore {
     private const val FILE = "problem_goods"
-    private const val KEY = "items"
+    private const val KEY_SESSIONS = "sessions"
 
-    fun load(c: Context): List<ItemRow> = try {
-        val arr = JSONArray(c.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, "[]") ?: "[]")
-        (0 until arr.length()).map {
-            val o = arr.getJSONObject(it)
-            ItemRow(o.optString("name"), "").also { r ->
-                r.article = o.optString("article")
-                r.barcode = o.optString("gtin")
-                r.fact = o.optString("qty").ifBlank { "1" }
-                r.expiry = o.optString("expiry")
-                r.photo = o.optString("photo")
-                r.newBarcode = o.optString("newcode")
-                val ra = o.optJSONArray("reasons")
-                if (ra != null) for (k in 0 until ra.length()) r.reasons.add(ra.getString(k))
+    private fun dir(c: Context) = File(c.filesDir, "problem_scans").apply { mkdirs() }
+
+    fun scanFile(c: Context, name: String): File? =
+        if (name.isBlank()) null else File(dir(c), name).takeIf { it.exists() && it.length() > 0 }
+
+    fun deleteScan(c: Context, name: String) {
+        if (name.isNotBlank()) try { File(dir(c), name).delete() } catch (e: Exception) { }
+    }
+
+    /** Скан (PDF) → копия в память приложения (предварительно выравнивается). Вызывать не в главном потоке. Возвращает имя файла. */
+    fun saveScan(c: Context, sessionId: String, uri: android.net.Uri): String? = try {
+        val src = try { ScanFix.fix(c, uri) } catch (e: Exception) { uri }
+        val name = "scan_${sessionId}_${System.nanoTime()}.pdf"
+        val input = c.contentResolver.openInputStream(src)
+        if (input == null) null else {
+            input.use { i -> File(dir(c), name).outputStream().use { o -> i.copyTo(o) } }
+            name
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun rowFrom(o: JSONObject): ItemRow =
+        ItemRow(o.optString("name"), "").also { r ->
+            r.article = o.optString("article")
+            r.barcode = o.optString("gtin")
+            r.fact = o.optString("qty").ifBlank { "1" }
+            r.expiry = o.optString("expiry")
+            r.photo = o.optString("photo")
+            r.newBarcode = o.optString("newcode")
+            val ra = o.optJSONArray("reasons")
+            if (ra != null) for (k in 0 until ra.length()) r.reasons.add(ra.getString(k))
+        }
+
+    private fun rowTo(it: ItemRow): JSONObject =
+        JSONObject().put("name", it.name).put("article", it.article).put("gtin", it.barcode)
+            .put("qty", it.fact).put("expiry", it.expiry).put("photo", it.photo)
+            .put("newcode", it.newBarcode).put("reasons", JSONArray(it.reasons.toList()))
+
+    private fun rowsFrom(arr: JSONArray?): List<ItemRow> =
+        if (arr == null) emptyList() else (0 until arr.length()).map { rowFrom(arr.getJSONObject(it)) }
+
+    fun load(c: Context): List<PSession> = try {
+        val sp = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val raw = sp.getString(KEY_SESSIONS, null)
+        if (raw != null) {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map {
+                val o = arr.getJSONObject(it)
+                PSession(o.optString("id").ifBlank { System.nanoTime().toString() }, o.optLong("created", System.currentTimeMillis())).also { s ->
+                    s.sender = o.optString("sender")
+                    s.order = o.optString("order")
+                    s.scan = o.optString("scan")
+                    s.rows.addAll(rowsFrom(o.optJSONArray("items")))
+                }
             }
+        } else {
+            // старая версия: один общий список → он становится первой сессией
+            val old = rowsFrom(JSONArray(sp.getString("items", "[]") ?: "[]"))
+            if (old.isEmpty()) emptyList() else listOf(
+                PSession(System.currentTimeMillis().toString(), System.currentTimeMillis()).also { s ->
+                    s.sender = sp.getString("sender", "") ?: ""
+                    s.order = sp.getString("order", "") ?: ""
+                    s.rows.addAll(old)
+                }
+            )
         }
     } catch (e: Exception) {
         emptyList()
     }
 
-    fun loadHeader(c: Context): Pair<String, String> {
-        val sp = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        return (sp.getString("sender", "") ?: "") to (sp.getString("order", "") ?: "")
-    }
-
-    fun saveHeader(c: Context, sender: String, order: String) {
-        c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString("sender", sender).putString("order", order).apply()
-    }
-
-    fun save(c: Context, list: List<ItemRow>) {
+    /** Пустые сессии (открыли «Добавить» и ничего не сделали) не сохраняются. */
+    fun save(c: Context, list: List<PSession>) {
         val arr = JSONArray()
-        list.forEach {
+        list.filter { !it.isEmpty() }.forEach { s ->
             arr.put(
-                JSONObject().put("name", it.name).put("article", it.article).put("gtin", it.barcode)
-                    .put("qty", it.fact).put("expiry", it.expiry).put("photo", it.photo)
-                    .put("newcode", it.newBarcode).put("reasons", JSONArray(it.reasons.toList()))
+                JSONObject().put("id", s.id).put("created", s.created).put("sender", s.sender).put("order", s.order)
+                    .put("scan", s.scan).put("items", JSONArray(s.rows.map { rowTo(it) }))
             )
         }
-        c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+        c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_SESSIONS, arr.toString()).apply()
     }
 }
 
@@ -132,8 +188,6 @@ private fun rowReasons(r: ItemRow): String {
 @Composable
 fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
 
     // пока окно открыто, страница сайта (через неё идёт поиск) не должна «засыпать»
     DisposableEffect(Unit) {
@@ -141,15 +195,123 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
         onDispose { CoglasWeb.release() }
     }
 
-    val rows = remember { ProblemStore.load(ctx).toMutableStateList() }
+    val sessions = remember { ProblemStore.load(ctx).toMutableStateList() }
     LaunchedEffect(Unit) {
-        snapshotFlow { rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.newBarcode, it.reasons.joinToString("|")) } }
-            .collect { ProblemStore.save(ctx, rows.toList()) }
+        snapshotFlow {
+            sessions.map { s ->
+                listOf(
+                    s.id, s.sender, s.order, s.scan,
+                    s.rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.newBarcode, it.reasons.joinToString("|")) }
+                )
+            }
+        }.collect { ProblemStore.save(ctx, sessions.toList()) }
     }
 
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var scanning by remember { mutableStateOf(false) }
+    var curId by rememberSaveable { mutableStateOf("") }       // открытая сессия ("" — главное окно)
+    var deleteTarget by remember { mutableStateOf<PSession?>(null) }
+    val cur = sessions.firstOrNull { it.id == curId }
+
+    /** Выход из окна сессии: пустая сессия не остаётся в списке, непустая уже сохранена и видна под кнопкой «Добавить». */
+    fun closeSession() {
+        val c = sessions.firstOrNull { it.id == curId }
+        curId = ""
+        if (c != null && c.isEmpty()) sessions.remove(c)
+    }
+
+    if (cur != null) {
+        ProblemSessionScreen(prefs, cur, onClose = { closeSession() })
+        return
+    }
+
+    BackHandler { onBack() }
+
+    // ---------- главное окно: «Добавить» и под ней список сессий ----------
+    val fmt = remember { SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        TextButton(onClick = onBack) { Text("‹ Назад") }
+        Text("Проблемные товары", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(10.dp))
+        Button(
+            onClick = {
+                // каждое нажатие — новая пустая сессия
+                val now = System.currentTimeMillis()
+                val s = PSession(now.toString(), now)
+                sessions.add(s)
+                curId = s.id
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        ) { Text("Добавить", style = MaterialTheme.typography.titleMedium) }
+        Spacer(Modifier.height(8.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            if (sessions.isEmpty()) {
+                Text(
+                    "Список пуст. Нажмите «Добавить», чтобы начать новую сессию.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                sessions.forEachIndexed { idx, s ->
+                    val head = listOf(
+                        if (s.sender.isNotBlank()) s.sender else "",
+                        if (s.order.isNotBlank()) s.order else ""
+                    ).filter { it.isNotEmpty() }.joinToString(" · ")
+                    val photos = s.rows.count { it.photo.isNotBlank() }
+                    Row(
+                        Modifier.fillMaxWidth().clickable { curId = s.id }.padding(vertical = 8.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Сессия ${idx + 1} · ${fmt.format(Date(s.created))}", fontWeight = FontWeight.Medium)
+                            if (head.isNotEmpty()) Text(head, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "товаров: ${s.rows.size}" + (if (photos > 0) " · фото: $photos" else "") + (if (s.scan.isNotBlank()) " · скан документа ✓" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val names = s.rows.take(3).joinToString(", ") { it.name.ifEmpty { it.article } }
+                            if (names.isNotEmpty()) Text(
+                                names + if (s.rows.size > 3) "…" else "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(onClick = { deleteTarget = s }) { Text("Удалить") }
+                    }
+                    HorizontalDivider()
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+    deleteTarget?.let { t ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Удалить сессию?") },
+            text = { Text("Сессия и все её товары будут удалены.") },
+            confirmButton = {
+                Button(onClick = {
+                    ProblemStore.deleteScan(ctx, t.scan)
+                    sessions.remove(t)
+                    deleteTarget = null
+                }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Отмена") } }
+        )
+    }
+}
+
+/** Окно одной сессии: сверху поисковик, посередине список со свайпом, внизу «Далее». */
+@Composable
+private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val rows = session.rows
+
     var query by rememberSaveable { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var candidates by remember { mutableStateOf<List<CgArticle>>(emptyList()) }
@@ -160,27 +322,31 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     var pdfBusy by remember { mutableStateOf(false) }
     var reasonRow by remember { mutableStateOf<ItemRow?>(null) }       // окно «Причина» для этой строки
     var scanTarget by remember { mutableStateOf<ItemRow?>(null) }       // сканируем новый штрихкод для этой строки
-    var clearOpen by remember { mutableStateOf(false) }
-    val hdr0 = remember { ProblemStore.loadHeader(ctx) }
-    var sender by remember { mutableStateOf(hdr0.first) }
-    var order by remember { mutableStateOf(hdr0.second) }
     var docBusy by remember { mutableStateOf(false) }
     var docNote by remember { mutableStateOf("") }
     var headerOpen by remember { mutableStateOf(false) }
 
-    /** Скан документа → сразу на ИИ: подставляются отправитель и номер нашего заказа EB. */
+    /** Скан документа: сохраняется в сессии (уйдёт в PDF после отчёта, перед фото) и сразу на ИИ — подставляются отправитель и номер заказа EB. */
     val startDocScan = rememberDocScannerFor { uri ->
         docBusy = true
         docNote = ""
         scope.launch {
             try {
-                val r = recognizeDocHeader(ctx, uri)
-                if (r.sender.isNotEmpty()) sender = r.sender
-                if (r.order.isNotEmpty()) order = r.order
-                ProblemStore.saveHeader(ctx, sender, order)
-                docNote = if (r.sender.isEmpty() && r.order.isEmpty())
+                val name = withContext(Dispatchers.IO) { ProblemStore.saveScan(ctx, session.id, uri) }
+                var src = uri
+                if (name != null) {
+                    val old = session.scan
+                    session.scan = name
+                    if (old != name) ProblemStore.deleteScan(ctx, old)
+                    ProblemStore.scanFile(ctx, name)?.let { src = android.net.Uri.fromFile(it) }
+                }
+                val r = recognizeDocHeader(ctx, src)
+                if (r.sender.isNotEmpty()) session.sender = r.sender
+                if (r.order.isNotEmpty()) session.order = r.order
+                val saved = if (name != null) " Скан будет приложен к PDF." else " Скан не удалось сохранить."
+                docNote = (if (r.sender.isEmpty() && r.order.isEmpty())
                     "Документ не распознан" + (if (r.error.isNotEmpty()) " (" + r.error + ")" else "") + ". Данные можно ввести вручную, нажав на строку."
-                else "Документ распознан."
+                else "Документ распознан.") + saved
             } catch (e: Exception) {
                 docNote = "Ошибка распознавания: " + (e.message ?: e.javaClass.simpleName)
             } finally {
@@ -267,7 +433,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                     if (r.photo.isBlank()) null else Media.load(ctx, r.photo)?.let { f -> r to f }
                 } else emptyList()
                 val pdf = withContext(Dispatchers.Default) {
-                    ProblemPdf.build(snapshot, receiver, now, sender, order, qrUrl, number, photos)
+                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, ProblemStore.scanFile(ctx, session.scan))
                 }
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
@@ -323,13 +489,11 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
         return
     }
 
-    BackHandler {
-        if (adding) adding = false else onBack()
-    }
+    BackHandler { onClose() }
 
     if (headerOpen) {
-        var eS by remember { mutableStateOf(sender) }
-        var eO by remember { mutableStateOf(order) }
+        var eS by remember { mutableStateOf(session.sender) }
+        var eO by remember { mutableStateOf(session.order) }
         AlertDialog(
             onDismissRequest = { headerOpen = false },
             title = { Text("Данные документа") },
@@ -342,8 +506,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
             },
             confirmButton = {
                 Button(onClick = {
-                    sender = eS.trim(); order = eO.trim().uppercase()
-                    ProblemStore.saveHeader(ctx, sender, order)
+                    session.sender = eS.trim(); session.order = eO.trim().uppercase()
                     headerOpen = false
                 }) { Text("Сохранить") }
             },
@@ -394,67 +557,16 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
         )
     }
 
-    if (!adding) {
-        // ---------- главное окно: «Добавить» и список под ней ----------
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            TextButton(onClick = onBack) { Text("‹ Назад") }
-            Text("Проблемные товары", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = { adding = true; note = ""; manual = false; candidates = emptyList() },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            ) { Text("Добавить", style = MaterialTheme.typography.titleMedium) }
-            ProblemHeaderLine(sender, order, docNote) { headerOpen = true }
-            Spacer(Modifier.height(8.dp))
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                if (rows.isEmpty()) {
-                    Text(
-                        "Список пуст. Нажмите «Добавить» и отсканируйте штрихкод товара.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("В списке: ${rows.size}", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { clearOpen = true }) { Text("Очистить") }
-                    }
-                    rows.forEach { r ->
-                        Column(Modifier.fillMaxWidth().clickable { adding = true }.padding(vertical = 8.dp)) {
-                            Text(r.name.ifEmpty { "(без названия)" }, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            Text(rowInfo(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(rowExtra(r), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            val rr = rowReasons(r)
-                            if (rr.isNotEmpty()) Text(rr, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error)
-                        }
-                        HorizontalDivider()
-                    }
-                    Spacer(Modifier.height(16.dp))
-                }
-            }
-        }
-        if (clearOpen) {
-            AlertDialog(
-                onDismissRequest = { clearOpen = false },
-                title = { Text("Очистить список?") },
-                text = { Text("Все строки будут удалены из списка.") },
-                confirmButton = { Button(onClick = { rows.clear(); sender = ""; order = ""; docNote = ""; ProblemStore.saveHeader(ctx, "", ""); clearOpen = false }) { Text("Очистить") } },
-                dismissButton = { TextButton(onClick = { clearOpen = false }) { Text("Отмена") } }
-            )
-        }
-        return
-    }
-
-    // ---------- окно добавления: сверху поисковик, посередине список со свайпом, внизу «Далее» ----------
+    // ---------- окно сессии: сверху поисковик, посередине список со свайпом, внизу «Далее» ----------
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick = { adding = false }) { Text("‹ К списку") }
+            TextButton(onClick = onClose) { Text("‹ К списку") }
             Spacer(Modifier.weight(1f))
             FilledTonalButton(onClick = { startDocScan() }, enabled = !docBusy) {
-                Text(if (docBusy) "Распознаю…" else "Скан документа")
+                Text(if (docBusy) "Распознаю…" else if (session.scan.isNotBlank()) "Скан документа ✓" else "Скан документа")
             }
         }
-        ProblemHeaderLine(sender, order, docNote) { headerOpen = true }
+        ProblemHeaderLine(session.sender, session.order, docNote) { headerOpen = true }
         Spacer(Modifier.height(4.dp))
         SearchBar(
             query = query,

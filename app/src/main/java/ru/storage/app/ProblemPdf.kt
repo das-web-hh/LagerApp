@@ -12,6 +12,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -138,7 +140,8 @@ object ProblemPdf {
     fun build(
         items: List<ItemRow>, receiver: String, now: Date,
         sender: String, order: String, qrUrl: String?, number: String,
-        photos: List<Pair<ItemRow, File>> = emptyList()
+        photos: List<Pair<ItemRow, File>> = emptyList(),
+        scan: File? = null
     ): ByteArray {
         val doc = PdfDocument()
         val pg = Pg(doc)
@@ -236,8 +239,12 @@ object ProblemPdf {
 
         pg.finish()
 
-        // фото: каждое цветное фото — отдельный лист в конце документа и занимает больше 80% листа
         var pageNo = pg.num
+
+        // порядок документа: 1) сам документ (отчёт) → 2) отсканированный документ (накладная) → 3) фото
+        if (scan != null) pageNo = appendScan(doc, pageNo, scan)
+
+        // фото: каждое цветное фото — отдельный лист в самом конце документа и занимает больше 80% листа
         photos.forEachIndexed { i, (row, file) ->
             val bmp = loadBitmap(file) ?: return@forEachIndexed
             try {
@@ -255,6 +262,44 @@ object ProblemPdf {
         doc.writeTo(out)
         doc.close()
         return out.toByteArray()
+    }
+
+    /** Листы отсканированного документа (PDF) — каждый лист страницей PDF-отчёта. Возвращает номер последней страницы. */
+    private fun appendScan(doc: PdfDocument, startNo: Int, file: File): Int {
+        var no = startNo
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        try {
+            pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            val n = renderer.pageCount
+            for (i in 0 until n) {
+                val page = renderer.openPage(i)
+                var bmp: Bitmap? = null
+                try {
+                    val scale = 1800f / maxOf(page.width, page.height)
+                    val w = (page.width * scale).toInt().coerceAtLeast(1)
+                    val h = (page.height * scale).toInt().coerceAtLeast(1)
+                    bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                } finally {
+                    page.close()
+                }
+                try {
+                    no++
+                    photoPage(doc, no, bmp!!, "Gescanntes Dokument  ·  Seite ${i + 1} von $n")
+                } finally {
+                    bmp?.recycle()
+                }
+            }
+        } catch (e: Throwable) {
+            // скан не читается — отчёт всё равно создаётся
+        } finally {
+            try { renderer?.close() } catch (e: Exception) { }
+            try { pfd?.close() } catch (e: Exception) { }
+        }
+        return no
     }
 
     /** Фото по размеру: длинная сторона не больше maxSide (PDF не раздувается), поворот по EXIF учтён. */
