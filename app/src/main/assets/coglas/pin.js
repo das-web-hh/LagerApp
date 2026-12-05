@@ -14,7 +14,13 @@
     var s = document.createElement('style');
     s.id = '__cgPinCss';
     s.textContent = '[data-cgpin]{position:fixed!important;top:0!important;left:0!important;right:0!important;margin:0!important;' +
-      'z-index:2147483000!important;transform-origin:0 0!important;transition:none!important;}';
+      'z-index:2147483000!important;transform-origin:0 0!important;transition:none!important;}' +
+      // Выпадающее меню гамбургера: у сайта оно position:fixed, а шапка закреплена через transform — для fixed-потомка шапка
+      // становится «экраном», и меню сжималось до высоты шапки (видна половина первой строки). Такое меню (метка data-cgfix)
+      // раскрывается под шапкой на всю видимую высоту экрана; остальные окна шапки не затрагиваются.
+      '[data-cgpin] [data-cgfix]{position:absolute!important;top:100%!important;bottom:auto!important;right:0!important;left:auto!important;' +
+      'width:var(--cgW,100%)!important;max-width:none!important;height:var(--cgVH,80vh)!important;max-height:none!important;' +
+      'overflow:auto!important;transform:none!important;-webkit-overflow-scrolling:touch;}';
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -39,7 +45,10 @@
 
   function release(){
     if (!bar) return;
-    try { bar.removeAttribute('data-cgpin'); bar.style.removeProperty('transform'); } catch (x) {}
+    try {
+      bar.removeAttribute('data-cgpin'); bar.style.removeProperty('transform');
+      [].slice.call(bar.querySelectorAll('[data-cgfix]')).forEach(function(e){ e.removeAttribute('data-cgfix'); });
+    } catch (x) {}
   }
 
   function place(){
@@ -58,6 +67,16 @@
     var ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
     var k = vw / lw;
     bar.style.setProperty('transform', 'translate(' + ox + 'px,' + oy + 'px) scale(' + k + ')', 'important');
+    // размеры для раскрытого меню (в пикселях страницы: шапка масштабируется на k)
+    var vh = vv ? vv.height : window.innerHeight;
+    bar.style.setProperty('--cgW', lw + 'px');
+    bar.style.setProperty('--cgVH', Math.max(120, Math.round(vh / (k || 1) - bar.offsetHeight)) + 'px');
+    try {
+      [].slice.call(bar.querySelectorAll('.profile,.dropdown-menu')).forEach(function(e){
+        if (e.hasAttribute('data-cgfix')) return;
+        if (getComputedStyle(e).position === 'fixed') e.setAttribute('data-cgfix', '1');
+      });
+    } catch (x) {}
   }
 
   var raf = 0;
@@ -69,6 +88,10 @@
       window.visualViewport.addEventListener('scroll', sched);
       window.visualViewport.addEventListener('resize', sched);
     }
+  } catch (x) {}
+  // меню открывается по нажатию: проверяем сразу и чуть позже, когда сайт уже дорисовал его
+  try {
+    document.addEventListener('click', function(){ setTimeout(sched, 30); setTimeout(sched, 350); }, true);
   } catch (x) {}
   // сайт одностраничный: шапка может пересоздаться — раз в секунду проверяем
   setInterval(function(){ try { place(); } catch (x) {} }, 1000);
