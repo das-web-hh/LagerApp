@@ -70,8 +70,10 @@ class PSession(val id: String, val created: Long) {
     /** Имя файла скана документа (PDF) в filesDir/problem_scans; "" — скана нет. */
     var scan by mutableStateOf("")
     val rows = mutableStateListOf<ItemRow>()
+    /** Фото документа (кнопка «Фото»): имена файлов в Media; в PDF идут после списка, перед распознанной накладной. */
+    val docPhotos = mutableStateListOf<String>()
 
-    fun isEmpty() = rows.isEmpty() && scan.isBlank() && sender.isBlank() && order.isBlank()
+    fun isEmpty() = rows.isEmpty() && scan.isBlank() && sender.isBlank() && order.isBlank() && docPhotos.isEmpty()
 }
 
 private object ProblemStore {
@@ -131,6 +133,7 @@ private object ProblemStore {
                     s.sender = o.optString("sender")
                     s.order = o.optString("order")
                     s.scan = o.optString("scan")
+                    o.optJSONArray("docPhotos")?.let { a -> for (k in 0 until a.length()) s.docPhotos.add(a.getString(k)) }
                     s.rows.addAll(rowsFrom(o.optJSONArray("items")))
                 }
             }
@@ -155,7 +158,8 @@ private object ProblemStore {
         list.filter { !it.isEmpty() }.forEach { s ->
             arr.put(
                 JSONObject().put("id", s.id).put("created", s.created).put("sender", s.sender).put("order", s.order)
-                    .put("scan", s.scan).put("items", JSONArray(s.rows.map { rowTo(it) }))
+                    .put("scan", s.scan).put("docPhotos", JSONArray(s.docPhotos.toList()))
+                    .put("items", JSONArray(s.rows.map { rowTo(it) }))
             )
         }
         c.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY_SESSIONS, arr.toString()).apply()
@@ -200,7 +204,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
         snapshotFlow {
             sessions.map { s ->
                 listOf(
-                    s.id, s.sender, s.order, s.scan,
+                    s.id, s.sender, s.order, s.scan, s.docPhotos.joinToString("|"),
                     s.rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.newBarcode, it.reasons.joinToString("|")) }
                 )
             }
@@ -265,7 +269,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                             Text("Сессия ${idx + 1} · ${fmt.format(Date(s.created))}", fontWeight = FontWeight.Medium)
                             if (head.isNotEmpty()) Text(head, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
-                                "товаров: ${s.rows.size}" + (if (photos > 0) " · фото: $photos" else "") + (if (s.scan.isNotBlank()) " · скан документа ✓" else ""),
+                                "товаров: ${s.rows.size}" + (if (photos > 0) " · фото: $photos" else "") + (if (s.scan.isNotBlank()) " · скан документа ✓" else "") + (if (s.docPhotos.isNotEmpty()) " · фото документа: ${s.docPhotos.size}" else ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -293,6 +297,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
             confirmButton = {
                 Button(onClick = {
                     ProblemStore.deleteScan(ctx, t.scan)
+                    t.docPhotos.forEach { n -> try { Media.file(ctx, n).delete() } catch (e: Exception) { } }
                     sessions.remove(t)
                     deleteTarget = null
                 }) { Text("Удалить") }
@@ -325,6 +330,9 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
     var docBusy by remember { mutableStateOf(false) }
     var docNote by remember { mutableStateOf("") }
     var headerOpen by remember { mutableStateOf(false) }
+    var docPhotosOpen by remember { mutableStateOf(false) }
+    // «Фото»: снимок документа; в PDF — после списка, перед распознанной накладной
+    val takeDocPhoto = rememberPhotoCapture("PD") { n -> session.docPhotos.add(n) }
 
     /** Скан документа: сохраняется в сессии (уйдёт в PDF после отчёта, перед фото) и сразу на ИИ — подставляются отправитель и номер заказа EB. */
     val startDocScan = rememberDocScannerFor { uri ->
@@ -432,8 +440,9 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                 val photos = if (ProblemDocCfg.photosOn(ctx)) snapshot.mapNotNull { r ->
                     if (r.photo.isBlank()) null else Media.load(ctx, r.photo)?.let { f -> r to f }
                 } else emptyList()
+                val docPhotoFiles = session.docPhotos.toList().mapNotNull { n -> Media.load(ctx, n) }
                 val pdf = withContext(Dispatchers.Default) {
-                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, ProblemStore.scanFile(ctx, session.scan))
+                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, ProblemStore.scanFile(ctx, session.scan), docPhotoFiles)
                 }
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
@@ -560,11 +569,40 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
     // ---------- окно сессии: сверху поисковик, посередине список со свайпом, внизу «Далее» ----------
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            TextButton(onClick = onClose) { Text("‹ К списку") }
+            TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹ Список") }
             Spacer(Modifier.weight(1f))
-            FilledTonalButton(onClick = { startDocScan() }, enabled = !docBusy) {
+            FilledTonalButton(
+                onClick = { startDocScan() }, enabled = !docBusy,
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) {
                 Text(if (docBusy) "Распознаю…" else if (session.scan.isNotBlank()) "Скан документа ✓" else "Скан документа")
             }
+            Spacer(Modifier.width(6.dp))
+            FilledTonalButton(
+                onClick = { takeDocPhoto() },
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) {
+                Text(if (session.docPhotos.isEmpty()) "Фото" else "Фото (${session.docPhotos.size})")
+            }
+        }
+        if (session.docPhotos.isNotEmpty()) {
+            TextButton(onClick = { docPhotosOpen = true }, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("Фото документа: ${session.docPhotos.size} — управление", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (docPhotosOpen) {
+            AlertDialog(
+                onDismissRequest = { docPhotosOpen = false },
+                title = { Text("Фото документа: ${session.docPhotos.size}") },
+                text = { Text("Они идут в PDF после списка товаров, перед распознанной накладной. Нажмите «Фото», чтобы добавить ещё.") },
+                confirmButton = { TextButton(onClick = { docPhotosOpen = false }) { Text("Закрыть") } },
+                dismissButton = {
+                    TextButton(onClick = {
+                        if (session.docPhotos.isNotEmpty()) session.docPhotos.removeAt(session.docPhotos.lastIndex)
+                        if (session.docPhotos.isEmpty()) docPhotosOpen = false
+                    }) { Text("Удалить последнее") }
+                }
+            )
         }
         ProblemHeaderLine(session.sender, session.order, docNote) { headerOpen = true }
         Spacer(Modifier.height(4.dp))

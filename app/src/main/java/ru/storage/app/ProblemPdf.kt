@@ -141,7 +141,8 @@ object ProblemPdf {
         items: List<ItemRow>, receiver: String, now: Date,
         sender: String, order: String, qrUrl: String?, number: String,
         photos: List<Pair<ItemRow, File>> = emptyList(),
-        scan: File? = null
+        scan: File? = null,
+        docPhotos: List<File> = emptyList()
     ): ByteArray {
         val doc = PdfDocument()
         val pg = Pg(doc)
@@ -241,7 +242,16 @@ object ProblemPdf {
 
         var pageNo = pg.num
 
-        // порядок документа: 1) сам документ (отчёт) → 2) отсканированный документ (накладная) → 3) фото
+        // порядок документа: 1) сам документ (отчёт) → 2) фото документа (снятые кнопкой «Фото») → 3) отсканированный документ (накладная) → 4) фото товаров
+        docPhotos.forEachIndexed { i, file ->
+            val bmp = loadBitmap(file) ?: return@forEachIndexed
+            try {
+                pageNo++
+                photoPage(doc, pageNo, bmp, "Foto Dokument  ·  ${i + 1} von ${docPhotos.size}")
+            } finally {
+                bmp.recycle()
+            }
+        }
         if (scan != null) pageNo = appendScan(doc, pageNo, scan)
 
         // фото: каждое цветное фото — отдельный лист в самом конце документа и занимает больше 80% листа
