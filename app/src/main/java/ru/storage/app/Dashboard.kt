@@ -550,6 +550,24 @@ private fun Dashboard(
         Spacer(Modifier.height(12.dp))
 
         PeriodWidget(all, now)
+        SectionTitle("Последние операции")
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            if (recent.isEmpty()) {
+                Text("Пока нет операций", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Column {
+                    recent.forEachIndexed { i, r ->
+                        RecentRow(r) { onOpenReceipt(r.id) }
+                        if (i < recent.size - 1) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+            }
+        }
         val openJobs = AutoReceiveHolder.jobs.filter { !it.saved }
         if (openJobs.isNotEmpty()) {
             SectionTitle("В работе: ${openJobs.size}")
@@ -647,25 +665,6 @@ private fun Dashboard(
                         topSenders.forEach { s ->
                             TopRow(s.first, "приёмок: ${s.second}")
                         }
-                    }
-                }
-            }
-        }
-
-        SectionTitle("Последние операции")
-        Card(
-            Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-        ) {
-            if (recent.isEmpty()) {
-                Text("Пока нет операций", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Column {
-                    recent.forEachIndexed { i, r ->
-                        RecentRow(r) { onOpenReceipt(r.id) }
-                        if (i < recent.size - 1) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                     }
                 }
             }

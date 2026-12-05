@@ -24,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -357,7 +358,7 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
     /** Открыть вкладку из любого места: свёрнутая партия закрывается (остаётся в работе), вкладка открывается с начала. */
     fun go(i: Int) {
         Incoming.openPath = null
-        if (i == 1) { TabNav.job = null; TabNav.jobAction = null }
+        if (i == 1) { TabNav.job = null; TabNav.jobAction = null; TabNav.oldJob = null }
         if (i == 2) { TabNav.other = null; TabNav.work = null }
         resets[i] = resets[i] + 1
         selected = i
@@ -452,9 +453,16 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
     // Когда открыто мини-приложение (приём по наименованию, автоприём и т. д.) или любой вложенный экран — меню скрыто;
     // назад ведёт системная кнопка «Назад».
     val hideBar = Incoming.openPath != null || !TabRoot.flags[selected]
-    Scaffold(
-        bottomBar = {
-            if (!hideBar) NavigationBar {
+    // Горизонтальный экран: нижние кнопки спрятаны внизу и не мешают; свайп вверх от нижнего края показывает их на 3 секунды
+    val landscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var navShown by remember { mutableStateOf(false) }
+    var navTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(navShown, navTick) {
+        if (navShown) { delay(3000); navShown = false }
+    }
+    val navBar: @Composable () -> Unit = {
+        NavigationBar {
                 order.forEach { i ->
                     val tab = tabs[i]
                     NavigationBarItem(
@@ -476,7 +484,11 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                         label = { Text(tab.title) }
                     )
                 }
-            }
+        }
+    }
+    Scaffold(
+        bottomBar = {
+            if (!hideBar && !landscape) navBar()
         }
     ) { padding ->
         Box(
@@ -545,6 +557,40 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                                 .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
+                }
+            }
+            if (landscape && !hideBar) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = navShown,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    enter = androidx.compose.animation.slideInVertically(tween(300)) { it } + fadeIn(tween(300)),
+                    exit = androidx.compose.animation.slideOutVertically(tween(300)) { it } + fadeOut(tween(300))
+                ) {
+                    // нажатие на кнопки продлевает показ ещё на 3 секунды
+                    Box(Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                navTick++
+                            }
+                        }
+                    }) { navBar() }
+                }
+                if (!navShown) {
+                    // узкая полоса у нижнего края: свайп снизу вверх показывает нижние кнопки
+                    var acc by remember { mutableFloatStateOf(0f) }
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { acc = 0f },
+                                    onVerticalDrag = { _, dy ->
+                                        acc += dy
+                                        if (acc < -30f) { acc = 0f; navShown = true }
+                                    }
+                                )
+                            }
+                    )
                 }
             }
         }

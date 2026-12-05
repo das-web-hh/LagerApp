@@ -60,6 +60,8 @@ object TabNav {
     /** Новая вкладка «Работа»: открытый раздел (Приём, Сборка…) и открытое в нём действие. */
     var job by mutableStateOf<String?>(null)
     var jobAction by mutableStateOf<String?>(null)
+    /** Окна приёма, открытые из вкладки «Работа» (Ручной, По наименованию, Автоприём, Инвентарь B-Ware): отдельно от «Прочее». */
+    var oldJob by mutableStateOf<String?>(null)
 }
 
 /** Делегат для локальной переменной экрана, которая на самом деле лежит в TabNav. */
@@ -121,13 +123,9 @@ fun OtherScreen(prefs: Prefs, receiver: String = "") {
             Spacer(Modifier.height(16.dp))
             TileGrid(
                 listOf(
-                    TileSpec("Ручной", Icons.Default.Edit) { oldMode = "Ручной" },
-                    TileSpec("По наименованию", Icons.Default.Search, nameCount) { oldMode = "По наименованию" },
-                    TileSpec("Автоприём", Icons.Default.Refresh, autoCount) { oldMode = "Автоприём" },
                     TileSpec("Приём B-Ware", Icons.Default.Add) { oldMode = "Приём B-Ware" },
                     *(if (Session.isAdmin) arrayOf(TileSpec("COGLAS App", Icons.Default.Menu) { oldMode = "CoglasApp" }) else emptyArray<TileSpec>()),
                     TileSpec("Инвентаризация", Icons.Default.Done) { oldMode = "Инвентаризация" },
-                    TileSpec("Инвентарь B-Ware", Icons.Default.Warning) { oldMode = "Инвентарь B-Ware" },
                     TileSpec("Отправка", Icons.AutoMirrored.Filled.Send) { oldMode = "Отправка" },
                     TileSpec("Выгрузка", Icons.Default.ShoppingCart) { oldMode = "Выгрузка" },
                     TileSpec("Партии", Icons.Default.Add) { section = "Партии" },
@@ -247,9 +245,10 @@ private fun ProfileRow(label: String, value: String) {
 }
 
 @Composable
-fun ReceiveScreen(prefs: Prefs, receiver: String) {
-    // Вызывается из «Прочее», только когда выбрано одно из бывших окон «Работы»; корень (плитки, партии) рисует OtherScreen.
-    var mode by NavVar({ TabNav.work }, { TabNav.work = it })
+fun ReceiveScreen(prefs: Prefs, receiver: String, fromWork: Boolean = false) {
+    // Вызывается из «Прочее» (или из вкладки «Работа», fromWork), когда выбрано одно из бывших окон «Работы»; корень рисует вызывающий экран.
+    val navStore = if (fromWork) NavVar({ TabNav.oldJob }, { TabNav.oldJob = it }) else NavVar({ TabNav.work }, { TabNav.work = it })
+    var mode by navStore
     val current = mode
     val ctx = LocalContext.current
     var pickMode by remember { mutableStateOf("auto") }

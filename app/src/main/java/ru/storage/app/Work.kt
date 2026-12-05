@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -153,6 +154,8 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
     var live by NavVar({ TabNav.jobAction }, { TabNav.jobAction = it })
     // нижнее меню видно только на корне вкладки
     SideEffect { TabRoot.set(1, section == null && live == null) }
+    val nameCount = AutoReceiveHolder.jobs.count { it.nameMode && !it.saved }
+    val autoCount = AutoReceiveHolder.jobs.count { !it.nameMode && !it.saved }
 
     SlidePages(WorkPage(section, live), ::workDepth) { p ->
         val l = p.live
@@ -165,6 +168,11 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                 l == "coglas" -> CoglasScreen(prefs) { live = null }
                 l == "wl_orders" -> CoglasScreen(prefs, "orders") { live = null }
                 l == "wl_notes" -> CoglasScreen(prefs, "notes") { live = null }
+                l == "old" -> {
+                    // бывшие окна «Прочее»: По наименованию, Автоприём, Инвентарь B-Ware (своё хранилище навигации)
+                    if (TabNav.oldJob == null) { SideEffect { live = null }; Box(Modifier.fillMaxSize()) }
+                    else ReceiveScreen(prefs, receiver, fromWork = true)
+                }
                 l == "problem_goods" -> ProblemGoodsScreen(prefs) { live = null }
                 l == "assembly" -> AssemblyScreen(prefs, receiver) { live = null }
                 l == "send" -> SendHubScreen { live = null }
@@ -196,7 +204,11 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                         TileSpec("COGLAS", Icons.Default.Place) { CoglasWeb.pendingMenu = null; live = "coglas" },
                         TileSpec("Заказы", Icons.Default.ShoppingCart) { live = "wl_orders" },
                         TileSpec("Накладные", Icons.Default.Done) { live = "wl_notes" },
-                        TileSpec("Проблемные товары", Icons.Default.Warning) { live = "problem_goods" }
+                        TileSpec("Проблемные товары", Icons.Default.Warning) { live = "problem_goods" },
+                        TileSpec("Ручной", Icons.Default.Edit) { live = "manual" },
+                        TileSpec("По наименованию", Icons.Default.Search, nameCount) { TabNav.oldJob = "По наименованию"; live = "old" },
+                        TileSpec("Автоприём", Icons.Default.Refresh, autoCount) { TabNav.oldJob = "Автоприём"; live = "old" },
+                        TileSpec("Инвентарь B-Ware", Icons.Default.Warning) { TabNav.oldJob = "Инвентарь B-Ware"; live = "old" }
                     )
                 )
             }

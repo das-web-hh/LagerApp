@@ -120,6 +120,13 @@ class CgBridge {
         main.post { CoglasWeb.onPosted(text) }
     }
 
+    /** Сайт не обработал код (таймаут, нет поля, нет галочки): код снова может уйти на сайт при следующем скане. */
+    @JavascriptInterface
+    fun scanRetry(code: String) {
+        if (quiet) return
+        main.post { ScanSession.unmarkSent(code) }
+    }
+
     /** Итог поиска кода в окне «Заказ» (режим GTIN): found = false — сайт не нашёл товар. */
     @JavascriptInterface
     fun scanVerdict(code: String, found: Boolean) {
@@ -596,7 +603,7 @@ object CoglasWeb {
                     if (r == "busy") { kotlinx.coroutines.delay(700); n++ }
                 }
                 if (r != "started") { finishSearch(id, false, "", "Сайт не готов к поиску"); return@launch }
-                kotlinx.coroutines.delay(30000)
+                kotlinx.coroutines.delay(35000)
                 if (searchCbs.containsKey(id)) finishSearch(id, false, "", "Сайт не ответил")
             } catch (e: Exception) {
                 finishSearch(id, false, "", "Ошибка поиска")
@@ -802,8 +809,8 @@ object CoglasWeb {
         zoomSaved = CoglasTr.zoom(app, desktop)
         // bar.js (увеличенная шапка, полоса окон, кнопка сканера в шапке) не подключается: шапка сайта не переделывается.
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
-        // Кнопка «Скан» — запасная кнопка приложения (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
+        // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
+        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "scanbtn.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),
@@ -1383,7 +1390,7 @@ object CoglasWeb {
             w.onResume()
             w.resumeTimers()
             val id = nextId++
-            val r = withTimeoutOrNull(15000L) {
+            val r = withTimeoutOrNull(30000L) {
                 suspendCancellableCoroutine<Pair<Int, String>> { cont ->
                     pending[id] = { st, txt -> if (cont.isActive) cont.resume(st to txt) }
                     cont.invokeOnCancellation { pending.remove(id) }
@@ -1808,7 +1815,7 @@ data class CgScan(val entities: List<CgCard>, val contents: List<CgCard>, val co
 object CoglasData {
 
     private fun apiError(status: Int, text: String): CgError = when (status) {
-        -2 -> CgError("Нет ответа за 15 секунд. Проверьте интернет.")
+        -2 -> CgError("Нет ответа за 30 секунд. Проверьте интернет.")
         -1 -> CgError("Сайт Coglas ещё не готов. Откройте вкладку «Сайт», войдите и подождите несколько секунд.", true)
         0 -> CgError("Ошибка сети.")
         401, 403 -> CgError("Нет доступа ($status). Откройте вкладку «Сайт» и войдите в Coglas.", true)

@@ -525,7 +525,7 @@
       fire(el, ['pointerdown', 'mousedown']);
       try { el.focus(); } catch (x) {}
       fire(el, ['pointerup', 'mouseup', 'click']);
-      await sleep(200);
+      await sleep(100);
     }
     // кнопка «очистить» (ластик) в строке поля: появляется, только когда в поле что-то написано
     function clearBtn(el){
@@ -667,6 +667,10 @@
       return { v: 'ok', article: ci.article, name: ci.name, gtin: ci.gtin, done: ci.done, selected: selectedCount() };
     }
 
+    // сайт код не обработал (таймаут, нет поля, нет галочки): приложение забывает, что код «уже отправлен», и следующий скан снова идёт на сайт
+    function retryCode(code){
+      try { if (curId == null && window.WmsBridge.scanRetry) window.WmsBridge.scanRetry(String(code).replace(/^@A:/, '')); } catch (x) {}
+    }
     async function run(code, art){
       window.__wmsAllowFocus = false;
       // «@A:артикул» — у товара нет штрихкода: ищем его по артикулу в общей строке поиска окна
@@ -686,9 +690,9 @@
         var other = bySearch ? gtinInput() : searchInput();
         if (other && other.value) {
           var ocb = clearBtn(other);
-          if (ocb) { try { ocb.click(); } catch (x) { tap(ocb); } await sleep(250); }
+          if (ocb) { try { ocb.click(); } catch (x) { tap(ocb); } await sleep(150); }
           if (other.value) { setVal(other, ''); pressEnter(other); }
-          await sleep(400);
+          await sleep(250);
         }
       } catch (x) {}
       var inp = bySearch ? searchInput() : gtinInput();
@@ -703,17 +707,17 @@
       }
       // фильтра «Артикул GTIN» на странице нет (например, окно «Накладные»): работаем через строку поиска
       if (!inp) inp = searchInput();
-      if (!inp) { lastRes = { v: 'noinput' }; toast('Не нашёл ни фильтр «Артикул GTIN», ни строку поиска.'); return false; }
+      if (!inp) { lastRes = { v: 'noinput' }; retryCode(code); toast('Не нашёл ни фильтр «Артикул GTIN», ни строку поиска.'); return false; }
 
       // очистить прошлый код: нажимаем кнопку «очистить» рядом со строкой (она есть, только когда в поле что-то написано);
       // сайт покажет весь список (с отмеченными и неотмеченными)
       if (inp.value) {
         var before = total();
         var cb0 = clearBtn(inp);
-        if (cb0) { try { cb0.click(); } catch (x) { tap(cb0); } await sleep(250); }
+        if (cb0) { try { cb0.click(); } catch (x) { tap(cb0); } await sleep(120); }
         if (inp.value) { setVal(inp, ''); pressEnter(inp); }
-        await waitFor(function(){ var t = total(); return t !== null && t !== before; }, 2500, 100);
-        await sleep(300);
+        await waitFor(function(){ var t = total(); return t !== null && t !== before; }, 5000, 80);
+        await sleep(150);
         inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
       }
       var base = total();
@@ -728,19 +732,24 @@
       try { inp.blur(); } catch (x) {}
       window.__wmsAllowFocus = false;
       // сайт ищет сам. Галочку ставим только когда список СТАЛ из одной позиции и так стоит без изменений (не раньше, чем сайт нашёл товар)
+      // ждём ответ сайта до 30 секунд. Опрос лёгкий: на каждом шаге читается только счётчик «N из M»;
+      // галочки (тяжёлый разбор страницы) ищутся один раз, когда счётчик уже не меняется
       var t0 = Date.now(), last = '', since = Date.now();
-      while (Date.now() - t0 < 10000) {
-        await sleep(120);
+      while (Date.now() - t0 < 30000) {
+        await sleep(100);
         var n = total();
-        var cbs = rowChecks();
-        var sig = n + '|' + cbs.length;
+        var sig = String(n);
         if (sig !== last) { last = sig; since = Date.now(); continue; }
-        if (Date.now() - since < 900) continue;       // список ещё меняется
+        if (Date.now() - since < 600) continue;       // список ещё меняется
         if (n === null) continue;
         if (n === base && base !== 1) continue;        // список так и не отфильтровался
-        if (n === 1 && cbs.length >= 1) { cb = cbs[0]; verdict = 'one'; break; }
         if (n === 0) { verdict = 'zero'; break; }
         if (n > 1) { verdict = 'many'; break; }
+        if (n === 1) {
+          var cbs = rowChecks();
+          if (cbs.length >= 1) { cb = cbs[0]; verdict = 'one'; break; }
+          since = Date.now();                          // позиция ещё рисуется
+        }
       }
       }
       }
@@ -755,7 +764,7 @@
         if (curId == null) { try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {} toast('По коду ' + code + ' найдено позиций: ' + total() + '. Галочка не поставлена.'); }
         return false;
       }
-      if (!cb) { lastRes = { v: 'timeout' }; toast('Сайт не успел найти товар по коду ' + code + '. Галочка не поставлена.'); return false; }
+      if (!cb) { lastRes = { v: 'timeout' }; retryCode(code); toast('Сайт не успел найти товар по коду ' + code + ' за 30 секунд. Галочка не поставлена.'); return false; }
       try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
       if (!isChecked(cb)) {
         var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
@@ -774,7 +783,7 @@
           try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {}
         }
       }
-      else { lastRes = { v: 'nocheck' }; toast('Не удалось поставить галочку у найденного товара (код ' + code + ').'); }
+      else { lastRes = { v: 'nocheck' }; retryCode(code); toast('Не удалось поставить галочку у найденного товара (код ' + code + ').'); }
       return true;
     }
 
@@ -820,8 +829,8 @@
           }
           // ждём ответ сайта на поиск; берём последний, когда новых ответов больше нет
           var t0 = Date.now(), got = null;
-          while (Date.now() - t0 < 14000) {
-            await sleep(150);
+          while (Date.now() - t0 < 30000) {
+            await sleep(100);
             var c = window.__cgCap && window.__cgCap.res;
             if (c && Date.now() - c.t > 600) { got = c; break; }
           }
@@ -843,7 +852,7 @@
           if (c && typeof c === 'object') { cid = c.id; ca = c.art || ''; c = c.code; }
           curId = cid;
           lastRes = { v: 'error', msg: 'нет итога' };
-          try { await run(c, ca); } catch (e) { lastRes = { v: 'error', msg: String(e) }; toast('Ошибка сканера GTIN: ' + e); }
+          try { await run(c, ca); } catch (e) { lastRes = { v: 'error', msg: String(e) }; retryCode(c); toast('Ошибка сканера GTIN: ' + e); }
           if (cid != null) report(cid);
           curId = null;
         }

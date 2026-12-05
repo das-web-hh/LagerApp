@@ -496,7 +496,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
 
             if (tab == 1 && CoglasWeb.fabs && CoglasWeb.loadError.isEmpty()) {
                 // плавающие кнопки «Назад» и «Скан» приложения: включаются в настройках, перетаскиваются пальцем куда угодно
-                FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() })
+                // в портрете «Скан» стоит в шапке сайта (жёлто-оранжевая кнопка), плавающей остаётся только «Назад»
+                FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
             }
 
             if (tab == 1 && !landscape && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty() && !CoglasWeb.siteBar) {
@@ -1437,7 +1438,7 @@ private fun SettingsTab(goSite: () -> Unit) {
 
 /** Плавающие кнопки «Назад» и «Скан»: положение хранится в долях экрана, перетаскиваются пальцем. */
 @Composable
-private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit) {
+private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Boolean = true) {
     val ctx = LocalContext.current
     val sp = remember { ctx.applicationContext.getSharedPreferences("coglas_tr", Context.MODE_PRIVATE) }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1446,7 +1447,7 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit) {
         DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
-        DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
+        if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
     }
 }
 
