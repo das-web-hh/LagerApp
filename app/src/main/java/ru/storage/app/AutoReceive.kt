@@ -924,27 +924,22 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
     }
 
     /**
-     * Подсказка из каталога: у строк без штрих-кода берём код товара — по id или точному названию, а если такого нет, то у
-     * «того же» товара: совпали вес/объём упаковки, вид упаковки и название (производитель не важен). Не в главном потоке.
+     * Приём по имени, шаг 1: у строк без штрих-кода берём код товара из каталога — только по id карточки или по точному названию.
+     * Код «по похожему» товару здесь не подставляется: если точного совпадения нет, строка остаётся как есть
+     * (дальше её ищет fillBarcodesFromSite). Не в главном потоке.
      */
     fun fillBarcodesFromCatalog() {
         val db = ProductDb.get(app)
-        var catalog: List<Pair<Product, ProductMatch.Sig>>? = null
         for (r in items.toList()) {
             if (r.barcode.isNotBlank() || r.name.isBlank()) continue
             val p = (if (r.productId.isNotEmpty()) db.getProduct(r.productId) else null) ?: db.findByName(r.name.trim())
-            if (p != null) {
-                if (p.barcode.isNotBlank()) { r.barcode = p.barcode; r.barcodeSoft = false }
-                continue // карточка этого товара есть: чужой код ей не подставляем
-            }
-            val cat = catalog ?: db.allProducts().filter { it.barcode.isNotBlank() }
-                .map { it to ProductMatch.sigOfProduct(it) }.also { catalog = it }
-            val m = ProductMatch.best(ProductMatch.sigOf(r.name, r.parts), cat) ?: continue
-            r.barcode = m.barcode
-            r.barcodeSoft = true // подставлен по похожему названию
-            if (r.productId.isEmpty()) r.productId = m.id // сохранится на ту же карточку, а не заведёт дубль
+            if (p != null && p.barcode.isNotBlank()) { r.barcode = p.barcode; r.barcodeSoft = false }
         }
-        // одинаковые строки одной накладной (например, 30 + ещё 30) получают общий код
+        fillTwins()
+    }
+
+    /** Одинаковые строки одной накладной (например, 30 + ещё 30) получают общий код. Придуманных кодов нет: берётся только уже найденный. */
+    private fun fillTwins() {
         for (r in items.toList()) {
             if (r.barcode.isNotBlank()) continue
             twinsOf(r).firstOrNull { it.barcode.isNotBlank() }?.let { t ->
@@ -952,6 +947,72 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
                 r.barcodeSoft = t.barcodeSoft || !t.name.trim().equals(r.name.trim(), true)
             }
         }
+    }
+
+    /** Итог последней сверки с сайтом COGLAS (показывается над списком); "" — сверка не нужна или ещё не шла. */
+    var siteNote by mutableStateOf("")
+    private var siteExact = 0
+    private var siteSimilar = 0
+    private var siteOffline = false
+
+    /** Итог после всех трёх источников (накладная → сайт → база). */
+    fun refreshSiteNote() {
+        val left = items.count { it.barcode.isBlank() && it.name.isNotBlank() }
+        siteNote = when {
+            siteOffline -> "Сайт COGLAS недоступен — коды с сайта не проверены" + (if (left > 0) " · без штрихкода: $left" else "")
+            siteExact + siteSimilar == 0 && left == 0 -> ""
+            else -> buildString {
+                append("Штрихкоды с сайта: ").append(siteExact + siteSimilar)
+                if (siteSimilar > 0) append(" (по похожему названию: ").append(siteSimilar).append(")")
+                if (left > 0) append(" · без штрихкода: ").append(left)
+            }
+        }
+    }
+
+    /**
+     * Приём по имени, шаг 2: строкам, у которых нет кода ни в накладной, ни в каталоге, код ищется на сайте COGLAS
+     * (Система → Артикул): по артикулу, затем по названию. Точное совпадение — обычный код; единственный «похожий» товар
+     * (тот же вес/упаковка/название) — код «по похожему» (barcodeSoft). Несколько разных кодов — не угадываем.
+     * Нет на сайте — строка остаётся без кода: новый код не придумывается, строка попадёт в расхождения.
+     */
+    suspend fun fillBarcodesFromSite() {
+        val todo = items.toList().filter { it.barcode.isBlank() && it.name.isNotBlank() }
+        if (todo.isEmpty()) return
+        val index = try {
+            withContext(Dispatchers.IO) { CoglasData.articleIndex() }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            siteOffline = true
+            return
+        }
+        siteOffline = false
+        val withCode = index.filter { it.gtin.isNotBlank() }
+        if (withCode.isEmpty()) return
+        var exact = 0
+        var similar = 0
+        withContext(Dispatchers.Default) {
+            fun key(n: String) = n.lowercase().filter { it.isLetterOrDigit() }
+            val byArt = withCode.filter { it.number.isNotBlank() }.groupBy { SiteSearch.norm(it.number) }
+            val byName = withCode.groupBy { key(it.name) }
+            val sigs by lazy { withCode.map { it to ProductMatch.sigOf(it.name, null) } }
+            for (r in todo) {
+                if (r.barcode.isNotBlank()) continue
+                var codes = r.article.trim().takeIf { it.isNotEmpty() }
+                    ?.let { byArt[SiteSearch.norm(it)] }?.map { it.gtin }?.distinct().orEmpty()
+                if (codes.isEmpty()) codes = byName[key(r.name)]?.map { it.gtin }?.distinct().orEmpty()
+                if (codes.size == 1) {
+                    r.barcode = codes[0]; r.barcodeSoft = false; exact++
+                    continue
+                }
+                if (codes.size > 1) continue
+                val sig = ProductMatch.sigOf(r.name, r.parts)
+                val sim = sigs.filter { ProductMatch.same(sig, it.second) }.map { it.first.gtin }.distinct()
+                if (sim.size == 1) { r.barcode = sim[0]; r.barcodeSoft = true; similar++ }
+            }
+        }
+        siteExact += exact
+        siteSimilar += similar
+        fillTwins()
     }
 
     /** Другие строки этой же накладной с тем же товаром (тот же вес, упаковка и название, возможно с мелкими отличиями). */
@@ -1089,7 +1150,8 @@ suspend fun saveJob(
         // товар, который за этот день уже принимали с тем же количеством и по которому выбрали «Отказать»
         if (job.dupDecision[InvoiceCheck.norm(name)] == false) continue
         var pid = withContext(Dispatchers.IO) { r.productId.ifEmpty { db.findByName(name)?.id ?: "" } }
-        val bcRaw = r.barcode.trim()
+        // неточный код («по похожему» названию) в базу не пишем: он мог бы привязаться к чужому товару
+        val bcRaw = if (r.barcodeSoft) "" else r.barcode.trim()
         if (pid.isEmpty() && bcRaw.isNotEmpty() && (nameMode || r.extra)) {
             // товара нет в каталоге, но у строки есть штрих-код: заводим карточку (имя и код), строка остаётся в списке
             val local = r.parts ?: ProductParse.parseLocal(listOf(name)).firstOrNull()
@@ -1330,7 +1392,12 @@ private fun ColumnScope.NameModeMain(
 
     // штрих-коды подтягиваются из каталога по названию: после распознавания, из файла, после возврата из фона
     LaunchedEffect(job.items.size, job.running) {
-        if (!job.running) withContext(Dispatchers.IO) { job.fillBarcodesFromCatalog() }
+        if (!job.running) {
+            // приоритет кода: накладная (уже в строке) → сайт COGLAS → база
+            job.fillBarcodesFromSite()
+            withContext(Dispatchers.IO) { job.fillBarcodesFromCatalog() }
+            job.refreshSiteNote()
+        }
     }
 
     fun setSearch(t: String) { searchText = t; searchTick++ }
@@ -1515,6 +1582,10 @@ private fun ColumnScope.NameModeMain(
     if (job.saved) {
         Text(job.attachedNote.ifBlank { "Приём сохранён" }, color = MaterialTheme.colorScheme.primary,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+    }
+    if (job.siteNote.isNotBlank() && !job.running) {
+        Text(job.siteNote, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall, maxLines = 2, modifier = Modifier.padding(top = 2.dp))
     }
     Spacer(Modifier.height(8.dp))
     CountWheelList(

@@ -3,6 +3,7 @@ package ru.storage.app
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebView
@@ -23,7 +24,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /** Печать через системную службу печати Android (можно выбрать принтер или «Сохранить как PDF»). */
@@ -142,6 +147,9 @@ private fun statusOf(l: Line): Status = when {
     else -> Status(0, 0.0)
 }
 
+/** Штрихкода нет ни в накладной, ни в каталоге, ни на сайте COGLAS: строка остаётся как есть (код не придумывается) и идёт в расхождения. */
+private fun noCode(l: Line): Boolean = l.name.isNotBlank() && l.barcode.isBlank()
+
 private fun art(l: Line) = ArticleLookup.subHtml(l.article, l.barcode, l.weight)
 
 private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
@@ -153,7 +161,8 @@ private fun buildReport(ctx: Context, job: AutoJob, f: IncomingFile, receiver: S
     val excess = ls.filter { statusOf(it).kind == 2 }
     val extra = ls.filter { statusOf(it).kind == 3 }
     val defects = ls.filter { it.defect > 0 }
-    if (!full && short.isEmpty() && excess.isEmpty() && extra.isEmpty() && defects.isEmpty()) return null
+    val noCodes = ls.filter { noCode(it) }
+    if (!full && short.isEmpty() && excess.isEmpty() && extra.isEmpty() && defects.isEmpty() && noCodes.isEmpty()) return null
 
     val now = System.currentTimeMillis()
     val (truck, trailer) = job.vehicle()
@@ -193,7 +202,7 @@ private fun buildReport(ctx: Context, job: AutoJob, f: IncomingFile, receiver: S
             sb.append("<td class='n'>${fmtNum(l.fact)}</td><td class='n'>${fmtNum(l.defect)}</td>")
             sb.append("<td class='n'>${fmtNum(l.fact - l.defect)}</td>")
             sb.append("<td class='n'>${if (diff > 0) "+" else ""}${fmtNum(diff)}</td>")
-            sb.append("<td class='$cls'>$text${if (l.defect > 0) ", " + tr("th_defect") else ""}</td></tr>")
+            sb.append("<td class='$cls'>$text${if (l.defect > 0) ", " + tr("th_defect") else ""}${if (noCode(l)) ", " + tr("th_nocode_note") else ""}</td></tr>")
         }
         sb.append("<tr class='tot'><th></th><th>${trb("total")}</th><th class='n'>${fmtNum(tp)}</th><th class='n'>${fmtNum(tf)}</th>")
         sb.append("<th class='n'>${fmtNum(td)}</th><th class='n'>${fmtNum(tf - td)}</th><th></th><th></th></tr>")
@@ -227,6 +236,13 @@ private fun buildReport(ctx: Context, job: AutoJob, f: IncomingFile, receiver: S
             }
             sb.append("</table>")
         }
+    }
+    if (noCodes.isNotEmpty()) {
+        sb.append("<h2>${tr("h_nocode")}</h2><table class='dt'><tr><th>${trb("th_no")}</th><th>${trb("th_item")}</th><th>${trb("th_fact")}</th></tr>")
+        noCodes.forEachIndexed { i, l ->
+            sb.append("<tr><td>${i + 1}</td><td>${esc(l.name)}${art(l)}</td><td class='n'>${fmtNum(l.fact)}</td></tr>")
+        }
+        sb.append("</table>")
     }
     return DocLayout.page(top, sb.toString(), (if (qrHtml.isNotBlank()) "<div>$qrHtml</div>" else "<div></div>") + DocLayout.signBlock(receiver, now), after = itemPhotosHtml(ctx, job))
 }
@@ -278,6 +294,33 @@ private fun itemPhotosHtml(ctx: Context, job: AutoJob): String {
     return sb.toString()
 }
 
+/** Акт расхождений (в том числе «штрихкод не найден») → PDF → системное меню «Поделиться». */
+private suspend fun shareDiffReport(ctx: Context, job: AutoJob, f: IncomingFile, receiver: String, name: String) {
+    val qr = PhotoQr.html(ctx, qrNumberOf(job), photosOf(job))
+    val html = buildReport(ctx, job, f, receiver, false, qr)
+    if (html == null) {
+        Toast.makeText(ctx, "Расхождений нет", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val pdf = HtmlPdf.render(ctx, html)
+    if (pdf == null) {
+        Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
+        return
+    }
+    val file = withContext(Dispatchers.IO) {
+        val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
+        File(dir, name.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf").also { it.writeBytes(pdf) }
+    }
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, name)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    ctx.startActivity(Intent.createChooser(send, "Поделиться").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
 /** Сверка товаров одной партии: печать (мини-окно), сохранение и список «совпало / не совпало». */
 @Composable
 fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: () -> Unit, onClose: () -> Unit) {
@@ -289,7 +332,7 @@ fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: (
     var error by remember { mutableStateOf("") }
     var dupList by remember { mutableStateOf<List<SameDay>>(emptyList()) }
     val ls = lines(job)
-    val withDiff = ls.count { statusOf(it).kind != 0 || it.defect > 0 }
+    val withDiff = ls.count { statusOf(it).kind != 0 || it.defect > 0 || noCode(it) }
     val jobName = "Приёмка_" + f.name.substringBeforeLast('.')
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
@@ -316,6 +359,16 @@ fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: (
                 Text(if (job.saved) "Сохранено ✓" else if (job.saving) "Сохранение…" else "Сохранить")
             }
         }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    try { shareDiffReport(ctx, job, f, receiver, jobName + "_расхождения") }
+                    catch (e: Exception) { Toast.makeText(ctx, "Ошибка: " + (e.message ?: ""), Toast.LENGTH_LONG).show() }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Поделиться расхождениями") }
         if (error.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(error, color = MaterialTheme.colorScheme.error)
@@ -445,7 +498,7 @@ fun ReceiveTotalScreen(onBack: () -> Unit) {
     jobs.forEach { j ->
         val ls = lines(j)
         positions += ls.size
-        diffs += ls.count { statusOf(it).kind != 0 || it.defect > 0 }
+        diffs += ls.count { statusOf(it).kind != 0 || it.defect > 0 || noCode(it) }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Итог приёма", style = MaterialTheme.typography.headlineSmall)

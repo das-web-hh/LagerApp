@@ -32,6 +32,8 @@ import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -2147,6 +2149,84 @@ object CoglasData {
             }
         }
         throw CgError("Поиск по артикулу на сайте не сработал (" + (last?.message ?: "нет ответа") + "). Штрихкод ищется как обычно.")
+    }
+
+    // ---------------- Список артикулов сайта целиком (приём по имени) ----------------
+
+    private var articleCache: List<CgArticle> = emptyList()
+    private var articleCacheAt = 0L
+    private val articleMutex = Mutex()
+
+    /** GTIN записи списка артикулов: поле GTIN, а если оно называется иначе — любое поле gtin/ean/barcode с 8–14 цифрами. */
+    private fun gtinOf(o: JSONObject): String {
+        val direct = o.str("GTIN").trim()
+        if (direct.isNotEmpty()) return direct
+        val ks = o.keys()
+        while (ks.hasNext()) {
+            val k = ks.next()
+            val kl = k.lowercase()
+            if (kl.contains("gtin") || kl.contains("ean") || kl.contains("barcode")) {
+                val v = o.opt(k)
+                if (v is String) {
+                    val d = v.trim()
+                    if (d.length in 8..14 && d.all { it.isDigit() }) return d
+                }
+            }
+        }
+        return ""
+    }
+
+    /**
+     * Артикулы сайта (Система → Артикул): номер, название, GTIN. Читаются страницами по 100 один раз и 15 минут лежат в памяти,
+     * чтобы сверить все строки партии без сотен запросов. Читаются не больше 4000 записей.
+     * Бросает CgError, если сайт не готов (needSite) или поиск не сработал.
+     */
+    suspend fun articleIndex(): List<CgArticle> = articleMutex.withLock {
+        val now = System.currentTimeMillis()
+        if (articleCache.isNotEmpty() && now - articleCacheAt < 15 * 60_000L) return@withLock articleCache
+        val keys = articleKeyOk?.let { listOf(it) } ?: articleSearchKeys
+        var last: CgError? = null
+        for (key in keys) {
+            try {
+                val out = ArrayList<CgArticle>()
+                var skip = 0
+                var total = Int.MAX_VALUE
+                while (skip < total && skip < 4000) {
+                    val sr = JSONObject()
+                        .put("SortConfigurationKey", JSONObject.NULL)
+                        .put("PropertyFilters", org.json.JSONArray())
+                        .put("InvertSorting", false)
+                        .put("CancelSearchRequestIfAbortedByClient", true)
+                        .put("Skip", skip)
+                        .put("Top", 100)
+                    val body = JSONObject().put("SearchRequest", sr).put("IncludeDeactivated", false).toString()
+                    val txt = call(key, body, retry = true)
+                    var got = 0
+                    parsing {
+                        val pr = JSONObject(txt).optJSONObject("PageResult")
+                        total = pr?.optInt("Total") ?: 0
+                        val items = pr?.optJSONArray("Items")
+                        if (items != null) for (i in 0 until items.length()) {
+                            val o = items.getJSONObject(i)
+                            got++
+                            out.add(CgArticle(o.str("Number"), o.str("Name"), gtinOf(o)))
+                        }
+                    }
+                    articleKeyOk = key
+                    if (got <= 0) break
+                    skip += got
+                }
+                if (out.isNotEmpty()) {
+                    articleCache = out
+                    articleCacheAt = System.currentTimeMillis()
+                }
+                return@withLock out
+            } catch (e: CgError) {
+                if (e.needSite) throw e
+                last = e
+            }
+        }
+        throw CgError("Список артикулов на сайте не прочитался (" + (last?.message ?: "нет ответа") + ")")
     }
 
     // ---------------- Infoscan ----------------

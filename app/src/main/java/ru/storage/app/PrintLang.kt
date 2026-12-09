@@ -130,6 +130,8 @@ private val T: Map<String, Array<String>> = mapOf(
     "th_surplus" to arrayOf("Zu viel", "Лишних", "Surplus"),
     "h_extra" to arrayOf("Artikel, die nicht im Plan stehen", "Товары, которых нет в плане", "Items that are not in the plan"),
     "th_arrived" to arrayOf("Geliefert", "Привезли", "Delivered"),
+    "h_nocode" to arrayOf("Artikel ohne Barcode (weder in der Datenbank noch auf der Webseite gefunden)", "Товары без штрихкода (нет ни в базе, ни на сайте)", "Items without barcode (found neither in the database nor on the website)"),
+    "th_nocode_note" to arrayOf("Barcode nicht gefunden", "Штрихкод не найден", "Barcode not found"),
     "h_defects" to arrayOf("Beschädigte Ware", "Бракованный товар", "Damaged goods"),
     "th_recv_total" to arrayOf("Insgesamt angenommen", "Принято всего", "Total received"),
     "bw_title" to arrayOf("Annahmeprotokoll B-Ware (beschädigte Ware)", "Акт приёма B-Ware (повреждённый товар)", "B-Ware receipt report (damaged goods)"),
