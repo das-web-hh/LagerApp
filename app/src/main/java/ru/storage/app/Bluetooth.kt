@@ -219,6 +219,11 @@ fun BluetoothScreen(onBack: () -> Unit) {
     val devices = remember(permTick, refresh) { BtScan.paired(ctx) }
     val saved = remember(refresh, BtScan.state) { BtScan.savedSpp(ctx) }
 
+    var setup by remember { mutableStateOf(false) }
+    if (setup) {
+        ScannerSetupScreen { setup = false }
+        return
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("← Назад") }
@@ -235,6 +240,8 @@ fun BluetoothScreen(onBack: () -> Unit) {
                 Toast.makeText(ctx, "Не удалось открыть настройки", Toast.LENGTH_SHORT).show()
             }
         }) { Text("Настройки Bluetooth телефона") }
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = { setup = true }) { Text("Настройка сканера Terra") }
         if (!enabled) {
             Text("Bluetooth на телефоне выключен", color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
