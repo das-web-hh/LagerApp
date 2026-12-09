@@ -2157,6 +2157,9 @@ object CoglasData {
     private var articleCacheAt = 0L
     private val articleMutex = Mutex()
 
+    /** Забыть прочитанный список артикулов: следующий запрос прочитает его с сайта заново (повторная попытка поиска штрихкодов). */
+    fun invalidateArticles() { articleCacheAt = 0L }
+
     /** GTIN записи списка артикулов: поле GTIN, а если оно называется иначе — любое поле gtin/ean/barcode с 8–14 цифрами. */
     private fun gtinOf(o: JSONObject): String {
         val direct = o.str("GTIN").trim()

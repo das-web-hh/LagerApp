@@ -957,19 +957,114 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
     private var siteExact = 0
     private var siteSimilar = 0
     private var siteOffline = false
+    /** Штрихкоды, найденные кнопкой «На сайт» (System → Артикул → GTIN). */
+    private var siteByHand = 0
 
     /** Итог после всех трёх источников (накладная → сайт → база). */
     fun refreshSiteNote() {
         val left = items.count { it.barcode.isBlank() && it.name.isNotBlank() }
+        val got = siteExact + siteSimilar + siteByHand
         siteNote = when {
-            siteOffline -> "Сайт COGLAS недоступен — коды с сайта не проверены" + (if (left > 0) " · без штрихкода: $left" else "")
-            siteExact + siteSimilar == 0 && left == 0 -> ""
+            siteOffline && siteByHand == 0 -> "Сайт COGLAS недоступен — коды с сайта не проверены" + (if (left > 0) " · без штрихкода: $left" else "")
+            got == 0 && left == 0 -> ""
             else -> buildString {
-                append("Штрихкоды с сайта: ").append(siteExact + siteSimilar)
+                append("Штрихкоды с сайта: ").append(got)
                 if (siteSimilar > 0) append(" (по похожему названию: ").append(siteSimilar).append(")")
                 if (left > 0) append(" · без штрихкода: ").append(left)
             }
         }
+    }
+
+    // ---------- поиск штрихкодов на сайте: сам (3 попытки) и вручную по кнопке «На сайт» ----------
+
+    /** Идёт автоматический поиск штрихкодов: на экране крутится индикатор. */
+    var barcodeBusy by mutableStateOf(false)
+        private set
+    /** Подпись у индикатора: «Ищу штрихкоды… попытка 2 из 3». */
+    var barcodeStatus by mutableStateOf("")
+        private set
+    /** Сколько строк ещё без штрихкода у индикатора («осталось N»). */
+    var barcodeLeft by mutableIntStateOf(0)
+        private set
+    /** Три автоматические попытки закончились, а у части строк штрихкода нет: рядом с «Далее» появляется кнопка «На сайт». */
+    var siteGaveUp by mutableStateOf(false)
+        private set
+
+    /** Строки, которые уже прошли три автоматические попытки: при добавлении новой строки они заново не ищутся. */
+    private val autoTried = HashSet<ItemRow>()
+
+    fun missingBarcodes(): List<ItemRow> = items.toList().filter { it.barcode.isBlank() && it.name.isNotBlank() }
+
+    /**
+     * Сразу после распознавания: штрихкоды берутся из каталога и с сайта (по запросам к сайту, как раньше).
+     * Если у части строк кода нет, поиск повторяется ещё два раза (список артикулов читается с сайта заново).
+     * Не нашлось и после третьей попытки — siteGaveUp = true, рядом с «Далее» появляется кнопка «На сайт».
+     */
+    suspend fun autoFindBarcodes() {
+        if (barcodeBusy) return
+        val fresh = missingBarcodes().filter { it !in autoTried }
+        if (fresh.isEmpty()) {
+            // новых строк без кода нет: только каталог (как раньше), без ожидания и без индикатора
+            withContext(Dispatchers.IO) { fillBarcodesFromCatalog() }
+            refreshSiteNote()
+            return
+        }
+        barcodeBusy = true
+        try {
+            for (attempt in 1..3) {
+                barcodeLeft = missingBarcodes().size
+                barcodeStatus = "Ищу штрихкоды на сайте… попытка $attempt из 3"
+                if (attempt > 1) CoglasData.invalidateArticles()
+                fillBarcodesFromSite()
+                withContext(Dispatchers.IO) { fillBarcodesFromCatalog() }
+                barcodeLeft = missingBarcodes().size
+                if (barcodeLeft == 0) break
+                if (attempt < 3) delay(1500L * attempt)
+            }
+            autoTried.addAll(fresh)
+        } finally {
+            barcodeBusy = false
+            barcodeStatus = ""
+        }
+        siteGaveUp = missingBarcodes().isNotEmpty()
+        refreshSiteNote()
+    }
+
+    /**
+     * Кнопка «На сайт»: сайт открывается поверх экрана и сам проходит System → Артикул → поиск по названию → строка → GTIN.
+     * Найденный GTIN сразу попадает в строку (и во все такие же строки накладной). Нет на сайте — строка остаётся без кода.
+     */
+    fun startSiteLookup(ctx: Context) {
+        val todo = missingBarcodes()
+        if (todo.isEmpty()) { siteGaveUp = false; return }
+        fun key(n: String) = n.lowercase().filter { it.isLetterOrDigit() }
+        val groups = LinkedHashMap<String, MutableList<ItemRow>>()
+        todo.forEach { groups.getOrPut(key(it.name)) { mutableListOf() }.add(it) }
+        val lists = groups.values.toList()
+        val reqs = lists.mapIndexed { i, rs -> CoglasArtGtin.Req(i, rs[0].name.trim(), rs[0].article.trim()) }
+        CoglasArtGtin.start(
+            ctx, this, reqs,
+            onHit = { h ->
+                lists.getOrNull(h.id)?.forEach { r ->
+                    if (r.barcode.isBlank()) { r.barcode = h.gtin; r.barcodeSoft = !h.exact }
+                }
+                siteByHand++
+                fillTwins()
+                refreshSiteNote()
+            },
+            onFinish = { rep ->
+                siteGaveUp = missingBarcodes().isNotEmpty()
+                refreshSiteNote()
+                try {
+                    Toast.makeText(
+                        ctx.applicationContext,
+                        if (rep.missed.isEmpty()) "Штрихкоды найдены: ${rep.found} из ${rep.total}"
+                        else "Найдено ${rep.found} из ${rep.total}. Нет на сайте: " + rep.missed.joinToString(", ") { it.first }.take(160),
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (e: Exception) { }
+            }
+        )
     }
 
     /**
@@ -1354,7 +1449,7 @@ private fun DocInfo(job: AutoJob) {
 
 /** Мигающая строка: показывает, что идёт распознавание. */
 @Composable
-private fun BlinkText(text: String) {
+private fun BlinkText(text: String, modifier: Modifier = Modifier.fillMaxWidth()) {
     val tr = rememberInfiniteTransition(label = "blink")
     val a by tr.animateFloat(
         initialValue = 0.2f, targetValue = 1f,
@@ -1363,7 +1458,7 @@ private fun BlinkText(text: String) {
     Text(
         text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
         maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = a }.padding(top = 2.dp)
+        modifier = modifier.graphicsLayer { alpha = a }.padding(top = 2.dp)
     )
 }
 
@@ -1394,12 +1489,11 @@ private fun ColumnScope.NameModeMain(
     var conflict by remember { mutableStateOf<Triple<ItemRow, String, String>?>(null) } // строка, код, кому принадлежит сейчас
 
     // штрих-коды подтягиваются из каталога по названию: после распознавания, из файла, после возврата из фона
+    // сразу после распознавания: до трёх автоматических попыток найти код на сайте, пока идёт поиск — индикатор вверху
     LaunchedEffect(job.items.size, job.running) {
         if (!job.running) {
             // приоритет кода: накладная (уже в строке) → сайт COGLAS → база
-            job.fillBarcodesFromSite()
-            withContext(Dispatchers.IO) { job.fillBarcodesFromCatalog() }
-            job.refreshSiteNote()
+            job.autoFindBarcodes()
         }
     }
 
@@ -1563,11 +1657,31 @@ private fun ColumnScope.NameModeMain(
             )
         }
         Spacer(Modifier.width(8.dp))
+        // три автопопытки не нашли штрихкод у части строк: кнопка «На сайт» (System → Артикул → GTIN), рядом с «Далее»
+        val noCode = job.items.count { it.barcode.isBlank() && it.name.isNotBlank() }
+        if (job.siteGaveUp && noCode > 0 && !job.barcodeBusy && !job.running && !job.failedState) {
+            OutlinedButton(
+                onClick = { job.startSiteLookup(ctx) },
+                enabled = editable,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            ) { Text("На сайт · $noCode", maxLines = 1, softWrap = false) }
+            Spacer(Modifier.width(6.dp))
+        }
         if (job.failedState) {
             Button(onClick = { retryDlg = true }) { Text("Повторить") }
         } else {
             Button(onClick = onNext, enabled = editable && job.pages.isNotEmpty()) { Text("Далее") }
         }
+    }
+
+    // анимация: идёт поиск штрихкодов на сайте (автоматически, 3 попытки)
+    if (job.barcodeBusy) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            BlinkText(job.barcodeStatus + " · без штрихкода: " + job.barcodeLeft, Modifier.weight(1f))
+        }
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
     }
 
     if (job.running) {
@@ -1662,6 +1776,22 @@ private fun ColumnScope.NameModeMain(
             },
             dismissButton = { TextButton(onClick = { conflict = null }) { Text("Отмена") } }
         )
+    }
+
+    // «На сайт»: сайт Coglas открывается поверх экрана, скрипт сам идёт System → Артикул → поиск → GTIN
+    if (CoglasArtGtin.visible && CoglasArtGtin.owner === job) {
+        Dialog(
+            onDismissRequest = { CoglasArtGtin.close() },
+            properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize()) {
+                    // любой режим, кроме "site", — без нижней панели и без смены вкладки главного экрана; открывается вкладка «Сайт»
+                    CoglasScreen(remember { Prefs(ctx) }, "gtin") { CoglasArtGtin.close() }
+                    CoglasArtGtinBanner(Modifier.align(Alignment.BottomCenter))
+                }
+            }
+        }
     }
 
     if (editDoc) EditDocDialog(job, onDismiss = { editDoc = false })
