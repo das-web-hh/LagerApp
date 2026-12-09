@@ -256,7 +256,9 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             } else {
-                sessions.forEachIndexed { idx, s ->
+                // новые сессии сверху, старые уходят вниз; номер — по порядку создания
+                val ordered = sessions.sortedByDescending { it.created }
+                ordered.forEachIndexed { idx, s ->
                     val head = listOf(
                         if (s.sender.isNotBlank()) s.sender else "",
                         if (s.order.isNotBlank()) s.order else ""
@@ -267,7 +269,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Сессия ${idx + 1} · ${fmt.format(Date(s.created))}", fontWeight = FontWeight.Medium)
+                            Text("Сессия ${ordered.size - idx} · ${fmt.format(Date(s.created))}", fontWeight = FontWeight.Medium)
                             if (head.isNotEmpty()) Text(head, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "товаров: ${s.rows.size}" + (if (photos > 0) " · фото: $photos" else "") + (if (s.scan.isNotBlank()) " · скан документа ✓" else "") + (if (s.docPhotos.isNotEmpty()) " · фото документа: ${s.docPhotos.size}" else ""),

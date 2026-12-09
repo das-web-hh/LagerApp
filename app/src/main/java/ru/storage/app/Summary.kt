@@ -25,7 +25,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -294,30 +297,49 @@ private fun itemPhotosHtml(ctx: Context, job: AutoJob): String {
     return sb.toString()
 }
 
-/** Акт расхождений (в том числе «штрихкод не найден») → PDF → системное меню «Поделиться». */
+/** Отправка не привязана к экрану: если выйти назад, пока готовится PDF, она всё равно дойдёт до меню «Поделиться». */
+private val shareScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+/** Текст расхождений — запасной вариант, если PDF не получился. */
+private fun diffText(job: AutoJob, f: IncomingFile): String {
+    val ls = lines(job)
+    val sb = StringBuilder()
+    sb.append("Расхождения · ").append(batchTitle(job, f)).append('\n')
+    ls.filter { statusOf(it).kind == 1 }.forEach { sb.append("Недостача: ${it.name} — план ${fmtNum(it.plan)}, факт ${fmtNum(it.fact)}\n") }
+    ls.filter { statusOf(it).kind == 2 }.forEach { sb.append("Излишек: ${it.name} — план ${fmtNum(it.plan)}, факт ${fmtNum(it.fact)}\n") }
+    ls.filter { statusOf(it).kind == 3 }.forEach { sb.append("Нет в плане: ${it.name} — ${fmtNum(it.fact)}\n") }
+    ls.filter { it.defect > 0 }.forEach { sb.append("Брак: ${it.name} — ${fmtNum(it.defect)} из ${fmtNum(it.fact)}\n") }
+    ls.filter { noCode(it) }.forEach { sb.append("Штрихкод не найден: ${it.name}\n") }
+    return sb.toString().trim()
+}
+
+/**
+ * Акт расхождений (в том числе «штрихкод не найден») → PDF → системное меню «Поделиться».
+ * QR с фото не создаётся (он ждёт загрузки на Диск и тормозит отправку). Не получился PDF за 40 секунд — уходит текст.
+ */
 private suspend fun shareDiffReport(ctx: Context, job: AutoJob, f: IncomingFile, receiver: String, name: String) {
-    val qr = PhotoQr.html(ctx, qrNumberOf(job), photosOf(job))
-    val html = buildReport(ctx, job, f, receiver, false, qr)
+    val html = buildReport(ctx, job, f, receiver, false, "")
     if (html == null) {
         Toast.makeText(ctx, "Расхождений нет", Toast.LENGTH_SHORT).show()
         return
     }
-    val pdf = HtmlPdf.render(ctx, html)
-    if (pdf == null) {
-        Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
-        return
+    val pdf = withTimeoutOrNull(40_000L) { HtmlPdf.render(ctx, html) }
+    val send = Intent(Intent.ACTION_SEND)
+    if (pdf != null) {
+        val file = withContext(Dispatchers.IO) {
+            val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
+            File(dir, name.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf").also { it.writeBytes(pdf) }
+        }
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
+        send.type = "application/pdf"
+        send.putExtra(Intent.EXTRA_STREAM, uri)
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    } else {
+        Toast.makeText(ctx, "PDF не получился — отправляю текстом", Toast.LENGTH_SHORT).show()
+        send.type = "text/plain"
+        send.putExtra(Intent.EXTRA_TEXT, diffText(job, f))
     }
-    val file = withContext(Dispatchers.IO) {
-        val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
-        File(dir, name.replace(Regex("[\\\\/:*?\"<>|]"), "_") + ".pdf").also { it.writeBytes(pdf) }
-    }
-    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "application/pdf"
-        putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, name)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
+    send.putExtra(Intent.EXTRA_SUBJECT, name)
     ctx.startActivity(Intent.createChooser(send, "Поделиться").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
@@ -360,15 +382,21 @@ fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: (
             }
         }
         Spacer(Modifier.height(8.dp))
+        var sharing by remember { mutableStateOf(false) }
         OutlinedButton(
+            enabled = !sharing,
             onClick = {
-                scope.launch {
+                sharing = true
+                Toast.makeText(ctx, "Готовлю отправку…", Toast.LENGTH_SHORT).show()
+                shareScope.launch {
                     try { shareDiffReport(ctx, job, f, receiver, jobName + "_расхождения") }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { Toast.makeText(ctx, "Ошибка: " + (e.message ?: ""), Toast.LENGTH_LONG).show() }
+                    finally { sharing = false }
                 }
             },
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Поделиться расхождениями") }
+        ) { Text(if (sharing) "Готовлю…" else "Поделиться расхождениями") }
         if (error.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(error, color = MaterialTheme.colorScheme.error)
