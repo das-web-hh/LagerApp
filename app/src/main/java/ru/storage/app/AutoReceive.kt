@@ -2049,4 +2049,223 @@ fun AutoReceiveScreen(f: IncomingFile, receiver: String, mode: String, onClose: 
             if (d.receipt.sender.isNotBlank()) Text("Отправитель: ${d.receipt.sender}")
             if (d.receipt.orderNo.isNotBlank()) Text("Номер заказа: ${d.receipt.orderNo}")
             Text("Товаров: ${d.receipt.items.size}")
-            Spacer
+            Spacer(Modifier.height(16.dp))
+            if (!d.hard) {
+                // совпали только дата и время — это могут быть разные документы, даём выбрать
+                Button(onClick = { forced = true; job.startOnce() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Обработать всё равно")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            OutlinedButton(onClick = { AutoReceiveHolder.remove(job); onClose() }, modifier = Modifier.fillMaxWidth()) { Text("Закрыть") }
+            return@Column
+        }
+
+        if (job.blocked.isNotBlank() && !job.running) {
+            Text("Накладная не принята", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            Spacer(Modifier.height(8.dp))
+            Text(job.blocked)
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = { AutoReceiveHolder.remove(job); onClose() }, modifier = Modifier.fillMaxWidth()) { Text("Закрыть") }
+            return@Column
+        }
+
+        if (nameMode) {
+            NameModeMain(
+                job = job,
+                error = error,
+                addTick = addTick,
+                onNext = {
+                    val e = checkFacts(job)
+                    if (e != null) error = e else {
+                        error = ""
+                        job.step = 1
+                    }
+                },
+                onRetry = { job.start(true) },
+                onAdd = { addPrefill = null; showAdd = true },
+                onAddPrefilled = { n, pid, code -> addPrefill = Triple(n, pid, code); showAdd = true }
+            )
+            return@Column
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (job.running) {
+                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(job.message, style = MaterialTheme.typography.titleSmall)
+        }
+        Spacer(Modifier.height(8.dp))
+        job.pages.forEachIndexed { i, p ->
+            Text(
+                "Лист ${i + 1} из ${job.pages.size} — ${p.status}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (p.status.startsWith("ошибка")) MaterialTheme.colorScheme.error
+                else MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        DocInfo(job)
+
+        Spacer(Modifier.height(16.dp))
+        Text("Товары: ${job.items.size}", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "По отметкам ручкой: ✓ — пришло, ✕ — не пришло (сохранится с количеством 0), ✎ — другое количество, дописанное ручкой. " +
+                "Количество здесь не меняется: оно берётся с проверенной накладной.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        job.items.toList().forEach { row ->
+            key(row) { AutoRowView(row) }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        when {
+            job.saved -> {
+                Text(
+                    if (job.attachedNote.isNotBlank()) job.attachedNote
+                    else "Приём сохранён автоматически: история, Firebase и локальная база. Накладная отправляется на Google Диск." +
+                        if (job.newProductCount > 0) " Новых товаров в каталоге: ${job.newProductCount}." else "",
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            job.saving -> {
+                Text("Сохранение…", color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(8.dp))
+            }
+            job.autoState == "error" -> {
+                Text(job.autoError, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { scope.launch { job.autoFinish() } }
+                ) { Text("Повторить сохранение") }
+                Spacer(Modifier.height(8.dp))
+            }
+            !job.running && job.pages.isNotEmpty() && !job.hasFailed && job.items.isEmpty() -> {
+                Text("Товары на накладной не найдены.", color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { job.openInNameMode() }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Открыть в «Приём по имени»")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
+        if (!job.running && !job.saved && job.hasFailed) {
+            Button(onClick = { retryDlg = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Повторить нераспознанные листы")
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        // Любую несохранённую партию можно довести до конца прямо отсюда (в том числе партии, вернувшиеся из черновика после обновления)
+        if (!job.running && !job.saving && !job.saved) {
+            if (job.items.isNotEmpty() && !job.hasFailed) {
+                if (job.autoState != "error") {
+                    Button(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { scope.launch { job.autoFinish() } }
+                    ) { Text("Сохранить") }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (Session.isAdmin) {
+                    OutlinedButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            scope.launch {
+                                val err = job.adminAccept()
+                                Toast.makeText(ctx, err ?: "Принято", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    ) { Text("Сохранить как есть (по накладной)") }
+                    Spacer(Modifier.height(8.dp))
+                }
+                OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { job.openInNameMode() }) {
+                    Text("Открыть в «Приём по имени»")
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            TextButton(modifier = Modifier.fillMaxWidth(), onClick = { delJobDlg = true }) {
+                Text("Удалить партию", color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        OutlinedButton(onClick = finish, modifier = Modifier.fillMaxWidth()) {
+            Text(if (job.saved) "Закрыть" else "Свернуть (партия останется в работе)")
+        }
+    }
+
+    if (retryDlg) {
+        RetryKeyDialog(onDismiss = { retryDlg = false }, onRetry = { retryDlg = false; job.start(true) })
+    }
+    if (delJobDlg) {
+        AlertDialog(
+            onDismissRequest = { delJobDlg = false },
+            title = { Text("Удалить партию?") },
+            text = { Text("Партия не сохранена: распознанные товары и введённые количества будут потеряны.") },
+            confirmButton = {
+                Button(onClick = { delJobDlg = false; AutoReceiveHolder.remove(job); onClose() }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { delJobDlg = false }) { Text("Отмена") } }
+        )
+    }
+
+    if (!nameMode && job.autoState == "samedup") {
+        SameDayDialog(
+            list = job.sameDay,
+            onConfirm = { m ->
+                m.forEach { (k, v) -> job.dupDecision[k] = v }
+                job.autoState = ""
+                scope.launch { job.autoFinish() }
+            },
+            onDismiss = onClose
+        )
+    }
+
+    if (!nameMode && job.autoState == "unmarked") {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Накладная без отметок") },
+            text = {
+                Text(
+                    "На этой накладной отмечены не все позиции (есть и отмеченные, и без галочки/крестика), " +
+                        "поэтому автоприём её не сохранил. Откройте её в «Приём по имени» и посчитайте вручную" +
+                        if (Session.isAdmin) " или сохраните как есть: количество возьмётся с накладной, без пересчёта." else "."
+                )
+            },
+            confirmButton = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(modifier = Modifier.fillMaxWidth(), onClick = { job.openInNameMode() }) { Text("Открыть в «Приём по имени»") }
+                    if (Session.isAdmin) {
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { scope.launch { job.adminAccept() } }
+                        ) { Text("Сохранить как есть (по накладной)") }
+                    }
+                    TextButton(modifier = Modifier.fillMaxWidth(), onClick = onClose) { Text("Закрыть") }
+                }
+            }
+        )
+    }
+
+    if (showAdd) {
+        val pf = addPrefill
+        AddItemDialog(
+            initialName = pf?.first ?: "",
+            initialPid = pf?.second ?: "",
+            barcode = pf?.third ?: "",
+            onDismiss = { showAdd = false; addPrefill = null },
+            onAdd = { name, pid, photo, art ->
+                job.items.add(ItemRow(name, "0", extra = true, productId = pid).also {
+                    it.barcode = pf?.third ?: ""; it.photo = photo
+                    if (art.isNotBlank()) it.article = art
+                })
+                addTick++
+                showAdd = false
+                addPrefill = null
+            }
+        )
+    }
+}
