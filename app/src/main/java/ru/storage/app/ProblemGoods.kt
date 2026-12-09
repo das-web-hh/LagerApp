@@ -109,6 +109,7 @@ private object ProblemStore {
             r.fact = o.optString("qty").ifBlank { "1" }
             r.expiry = o.optString("expiry")
             r.photo = o.optString("photo")
+            r.docPhoto = o.optString("docphoto")
             r.newBarcode = o.optString("newcode")
             val ra = o.optJSONArray("reasons")
             if (ra != null) for (k in 0 until ra.length()) r.reasons.add(ra.getString(k))
@@ -116,7 +117,7 @@ private object ProblemStore {
 
     private fun rowTo(it: ItemRow): JSONObject =
         JSONObject().put("name", it.name).put("article", it.article).put("gtin", it.barcode)
-            .put("qty", it.fact).put("expiry", it.expiry).put("photo", it.photo)
+            .put("qty", it.fact).put("expiry", it.expiry).put("photo", it.photo).put("docphoto", it.docPhoto)
             .put("newcode", it.newBarcode).put("reasons", JSONArray(it.reasons.toList()))
 
     private fun rowsFrom(arr: JSONArray?): List<ItemRow> =
@@ -205,7 +206,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
             sessions.map { s ->
                 listOf(
                     s.id, s.sender, s.order, s.scan, s.docPhotos.joinToString("|"),
-                    s.rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.newBarcode, it.reasons.joinToString("|")) }
+                    s.rows.map { listOf(it.name, it.article, it.barcode, it.fact, it.expiry, it.photo, it.docPhoto, it.newBarcode, it.reasons.joinToString("|")) }
                 )
             }
         }.collect { ProblemStore.save(ctx, sessions.toList()) }
@@ -298,6 +299,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 Button(onClick = {
                     ProblemStore.deleteScan(ctx, t.scan)
                     t.docPhotos.forEach { n -> try { Media.file(ctx, n).delete() } catch (e: Exception) { } }
+                    t.rows.forEach { r -> if (r.docPhoto.isNotBlank()) try { Media.file(ctx, r.docPhoto).delete() } catch (e: Exception) { } }
                     sessions.remove(t)
                     deleteTarget = null
                 }) { Text("Удалить") }
@@ -441,8 +443,12 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                     if (r.photo.isBlank()) null else Media.load(ctx, r.photo)?.let { f -> r to f }
                 } else emptyList()
                 val docPhotoFiles = session.docPhotos.toList().mapNotNull { n -> Media.load(ctx, n) }
+                // снимки накладной с красной отметкой строки: по одному листу на товар
+                val markedDocs = snapshot.mapNotNull { r ->
+                    if (r.docPhoto.isBlank()) null else Media.load(ctx, r.docPhoto)?.let { f -> r to f }
+                }
                 val pdf = withContext(Dispatchers.Default) {
-                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, ProblemStore.scanFile(ctx, session.scan), docPhotoFiles)
+                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, ProblemStore.scanFile(ctx, session.scan), docPhotoFiles, markedDocs)
                 }
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
@@ -705,6 +711,7 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
             photoButton = true,
             rowPhoto = true,
             rowDefect = true,
+            rowDocPhoto = true,
             onDetails = { r -> reasonRow = r },
             showReasons = true
         )

@@ -142,7 +142,9 @@ object ProblemPdf {
         sender: String, order: String, qrUrl: String?, number: String,
         photos: List<Pair<ItemRow, File>> = emptyList(),
         scan: File? = null,
-        docPhotos: List<File> = emptyList()
+        docPhotos: List<File> = emptyList(),
+        /** снимки накладной с красной отметкой строки товара: по листу на товар, сразу после «Фото документа» */
+        markedDocs: List<Pair<ItemRow, File>> = emptyList()
     ): ByteArray {
         val doc = PdfDocument()
         val pg = Pg(doc)
@@ -248,6 +250,18 @@ object ProblemPdf {
             try {
                 pageNo++
                 photoPage(doc, pageNo, bmp, "Foto Dokument  ·  ${i + 1} von ${docPhotos.size}")
+            } finally {
+                bmp.recycle()
+            }
+        }
+        markedDocs.forEachIndexed { i, (row, file) ->
+            val bmp = loadBitmap(file, 2000) ?: return@forEachIndexed
+            try {
+                pageNo++
+                val cap = "Foto Dokument (markiert)  ·  ${i + 1} von ${markedDocs.size}  ·  " +
+                    listOf(row.article.trim().takeIf { it.isNotEmpty() }?.let { "Artikel-Nr. $it" } ?: "", row.name.trim())
+                        .filter { it.isNotEmpty() }.joinToString("  ·  ")
+                photoPage(doc, pageNo, bmp, cap)
             } finally {
                 bmp.recycle()
             }

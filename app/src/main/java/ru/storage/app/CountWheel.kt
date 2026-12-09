@@ -436,6 +436,8 @@ fun CountWheelList(
     rowPhoto: Boolean = true,
     /** false — в свайпе строки нет кнопки «Брак» */
     rowDefect: Boolean = true,
+    /** «Проблемные товары»: кнопка «Фото док.» — снимок накладной, строка товара на нём отмечается красным */
+    rowDocPhoto: Boolean = false,
     /** «Приём по имени»: товар из каталога (Firebase), выбранный в подсказках под товарами списка */
     onPickProduct: ((Product) -> Unit)? = null,
     /** «Приём по имени»: «+» при набранном названии добавляет товар «как написано»; пусто — вызывается onAdd */
@@ -472,6 +474,24 @@ fun CountWheelList(
             if (r.photo.isNotBlank()) Media.discard(photoCtx, photoDb, listOf(r.photo)) // старое фото заменяется
             r.photo = n
             Media.uploadPending(photoCtx, photoDb)
+        }
+    }
+    var docPhotoRow by remember { mutableStateOf<ItemRow?>(null) } // «Фото док.»: строка, которую отмечаем на бумаге
+    val docScope = rememberCoroutineScope()
+    val takeDocPhoto = rememberPhotoCapture("PD") { n ->
+        val r = docPhotoRow
+        docPhotoRow = null
+        if (r == null) {
+            Media.discard(photoCtx, photoDb, listOf(n))
+        } else {
+            Toast.makeText(photoCtx, "Ищу строку на бумаге…", Toast.LENGTH_SHORT).show()
+            docScope.launch {
+                val res = DocMark.apply(photoCtx, n, r)
+                if (r.docPhoto.isNotBlank() && r.docPhoto != n) Media.discard(photoCtx, photoDb, listOf(r.docPhoto)) // старый снимок заменяется
+                r.docPhoto = n
+                Media.uploadPending(photoCtx, photoDb)
+                Toast.makeText(photoCtx, res.message, Toast.LENGTH_LONG).show()
+            }
         }
     }
     var blinkRow by remember { mutableStateOf<ItemRow?>(null) }
@@ -701,6 +721,7 @@ fun CountWheelList(
                             onEan = onScanBind?.let { cb -> { cb(row) } },
                             onPickQty = if ((nameMode && !bware) || photoButton) ({ qtyRow = row }) else null,
                             onPhoto = if ((nameMode && !bware) || (photoButton && rowPhoto)) ({ photoRow = row; takePhoto() }) else null,
+                            onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
                             defectButton = rowDefect,
                             expiryHint = expiryHint,
                             showReasons = showReasons
@@ -811,6 +832,7 @@ fun CountWheelList(
                                     onEan = onScanBind?.let { cb -> { cb(row) } },
                                     onPickQty = if ((nameMode && !bware) || photoButton) ({ qtyRow = row }) else null,
                                     onPhoto = if ((nameMode && !bware) || (photoButton && rowPhoto)) ({ photoRow = row; takePhoto() }) else null,
+                            onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
                                     defectButton = rowDefect,
                                     expiryHint = expiryHint,
                                     showReasons = showReasons
@@ -947,6 +969,8 @@ private fun WheelRow(
     onPickQty: (() -> Unit)? = null,
     /** «Приём по имени»: кнопка «Фото» — снимок товара, печатается в документе и уходит на Google Диск */
     onPhoto: (() -> Unit)? = null,
+    /** «Проблемные товары»: кнопка «Фото док.» — снимок накладной с красной отметкой строки */
+    onDocPhoto: (() -> Unit)? = null,
     /** false — в свайпе нет кнопки «Брак» */
     defectButton: Boolean = true,
     expiryHint: Boolean = false,
@@ -955,7 +979,7 @@ private fun WheelRow(
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val btnCount = 1 + (if (defectButton) 1 else 0) + (if (onEan != null) 1 else 0) + (if (onPickQty != null) 1 else 0) + (if (onPhoto != null) 1 else 0)
+    val btnCount = 1 + (if (defectButton) 1 else 0) + (if (onEan != null) 1 else 0) + (if (onPickQty != null) 1 else 0) + (if (onPhoto != null) 1 else 0) + (if (onDocPhoto != null) 1 else 0)
     val btnW = if (btnCount >= 5) 62.dp else 76.dp
     val maxPx = with(density) { (btnW * btnCount).toPx() }
     val rightPx = with(density) { 96.dp.toPx() }
@@ -1107,6 +1131,25 @@ private fun WheelRow(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = scheme.onSecondaryContainer
+                    )
+                }
+            }
+            if (onDocPhoto != null) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .background(scheme.tertiaryContainer)
+                        .clickable(enabled = canEdit) {
+                            scope.launch { anim.animateTo(0f) }
+                            onDocPhoto()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (row.docPhoto.isBlank()) "Фото\nдок." else "Фото\nдок. ✓",
+                        textAlign = TextAlign.Center,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onTertiaryContainer
                     )
                 }
             }
