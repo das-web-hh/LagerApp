@@ -175,6 +175,10 @@ class ItemRow(
     /** «Проблемные товары»: снимок накладной (имя файла в Media) с красной отметкой строки этого товара; идёт в PDF отдельным листом. */
     var docPhoto by mutableStateOf("")
 
+    /** «Приём вручную»: плановое количество по накладной (Lieferschein) и по заказу на сайте. "" — плана нет, "—" — этого товара в плане нет. */
+    var planDoc by mutableStateOf("")
+    var planSite by mutableStateOf("")
+
     /** Поля карточки (производитель, вес, тип), разобранные ИИ; только для товаров, которых нет в каталоге. */
     var parts by mutableStateOf<ProductParts?>(null)
 

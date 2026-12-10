@@ -446,6 +446,8 @@ fun CountWheelList(
     catalogSync: Boolean = true,
     /** true — «Инвентаризация»: у строки без срока годности под названием красная надпись «срок: не указан» */
     expiryHint: Boolean = false,
+    /** «Приём вручную»: рядом с фактом — плановые количества (накладная и сайт); возвращает посчитанное по всему товару для цвета */
+    planFactOf: ((ItemRow) -> Double)? = null,
     /** «Прием товаров» (Coglas): план стоит рядом с количеством без слова «план», без значка штрихкода, в подстроке — «артикул - код - срок» */
     recvStyle: Boolean = false,
     /** «Проблемные товары»: кнопка свайпа называется «Причина», выбранные причины стоят строкой под товаром */
@@ -726,6 +728,7 @@ fun CountWheelList(
                             onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
                             defectButton = rowDefect,
                             expiryHint = expiryHint,
+                                    planFactOf = planFactOf,
                             showReasons = showReasons,
                             onSplit = onSplit?.let { cb -> { cb(row) } }
                         )
@@ -838,6 +841,7 @@ fun CountWheelList(
                             onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
                                     defectButton = rowDefect,
                                     expiryHint = expiryHint,
+                                    planFactOf = planFactOf,
                                     showReasons = showReasons,
                                     tint = rowTint?.invoke(row),
                                     onSplit = onSplit?.let { cb -> { cb(row) } }
@@ -979,6 +983,8 @@ private fun WheelRow(
     /** false — в свайпе нет кнопки «Брак» */
     defectButton: Boolean = true,
     expiryHint: Boolean = false,
+    /** «Приём вручную»: рядом с фактом — плановые количества (накладная и сайт); возвращает посчитанное по всему товару для цвета */
+    planFactOf: ((ItemRow) -> Double)? = null,
     recvStyle: Boolean = false,
     showReasons: Boolean = false,
     onSplit: (() -> Unit)? = null
@@ -1332,8 +1338,20 @@ private fun WheelRow(
                     )
                 }
             }
-            // план — рядом с фактическим количеством
-            if ((bigText || planBeside) && !bware && !row.extra) {
+            // «Приём вручную»: две плановые цифры (накладная и сайт); цвет — сравнение с посчитанным
+            if (planFactOf != null && (row.planDoc.isNotEmpty() || row.planSite.isNotEmpty())) {
+                val factAll = planFactOf(row)
+                Column(Modifier.padding(end = 6.dp), horizontalAlignment = Alignment.End) {
+                    if (row.planDoc.isNotEmpty()) Text(
+                        "Накл " + row.planDoc, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, fontWeight = FontWeight.Bold,
+                        color = ManualPlan.colorFor(row.planDoc, factAll)
+                    )
+                    if (row.planSite.isNotEmpty()) Text(
+                        "Сайт " + row.planSite, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, fontWeight = FontWeight.Bold,
+                        color = ManualPlan.colorFor(row.planSite, factAll)
+                    )
+                }
+            } else if (planFactOf == null && (bigText || planBeside) && !bware && !row.extra) {
                 Text(
                     fmtQ(planD),
                     fontSize = 13.sp, maxLines = 1, color = scheme.onSurfaceVariant,

@@ -32,6 +32,18 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
     var linkedUnload by mutableStateOf<String?>(null)
     @Volatile var removed = false
 
+    /** Плановые количества: накладная (из «Фото документа») и заказ с сайта. В списке видны только у отсканированных товаров. */
+    val docPlan = mutableStateListOf<PlanLine>()
+    val sitePlan = mutableStateListOf<PlanLine>()
+    /** Номер заказа, по которому загружен план сайта; поставщик из заказа. */
+    var siteOrder by mutableStateOf("")
+    var supplierHint by mutableStateOf("")
+    var docBusy by mutableStateOf(false)
+    var docInfo by mutableStateOf("")
+    var siteBusy by mutableStateOf(false)
+    var siteInfo by mutableStateOf("")
+    var siteCands by mutableStateOf<List<CgOrder>>(emptyList())
+
     val counter = ManualCounter(ctx.applicationContext, rows, ManualHolder.scope)
 
     /** Заголовок в списке сеансов: отправитель, заказ или просто «Приём». */
@@ -54,7 +66,9 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
         return JSONObject()
             .put("id", id).put("t", createdAt).put("sender", sender).put("order", order).put("stamp", stamp)
             .put("at", metaAt ?: JSONObject.NULL).put("unload", linkedUnload ?: JSONObject.NULL)
-            .put("rows", arr).toString()
+            .put("rows", arr)
+            .put("dpl", ManualPlan.toJson(docPlan.toList())).put("spl", ManualPlan.toJson(sitePlan.toList()))
+            .put("sord", siteOrder).toString()
     }
 
     fun loadRows(o: JSONObject) {
@@ -73,6 +87,12 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
             rows.add(r)
         }
         counter.restoreFlags()
+        docPlan.addAll(ManualPlan.fromJson(o.optJSONArray("dpl")))
+        sitePlan.addAll(ManualPlan.fromJson(o.optJSONArray("spl")))
+        siteOrder = o.optString("sord")
+        if (docPlan.isNotEmpty()) docInfo = "Накладная: ${docPlan.size} поз."
+        if (sitePlan.isNotEmpty()) siteInfo = "Заказ $siteOrder: ${sitePlan.size} поз."
+        refreshPlans()
     }
 }
 

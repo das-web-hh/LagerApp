@@ -124,6 +124,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     var focusTarget by remember { mutableStateOf<ItemRow?>(null) }
     var showDialog by remember { mutableStateOf(false) }
     var showRecon by remember { mutableStateOf(false) }
+    var showCheck by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     // данные шапки из вставки (отправитель / заказ / время)
     var metaSender by session::sender
@@ -145,6 +146,10 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
 
     // подсчёт сканером: код → строка или +1; название с сайта подтягивается в фоне
     val counter = session.counter
+    // «Фото документа»: скан накладной → ИИ → плановые количества (скрыты до скана товара)
+    val startDoc = rememberDocScannerFor { uri -> session.recognizeDoc(ctx, uri) }
+    // плановые количества (накладная / сайт) подставляются в строки при скане, при появлении названия и при загрузке плана
+    LaunchedEffect(rows.size, session.docPlan.size, session.sitePlan.size, counter.searching.size) { session.refreshPlans() }
     // пока окно открыто, страница сайта (через неё идут запросы по штрих-коду) не должна «засыпать» или отсутствовать
     DisposableEffect(Unit) {
         CoglasWeb.ensure(ctx)
@@ -268,7 +273,10 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     }
 
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    BackHandler(enabled = showCheck) { showCheck = false }
+    if (showCheck) {
+        ManualCheckScreen(session, onBack = { showCheck = false }, onRecon = { showRecon = true }, onSave = { showDialog = true })
+    } else Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.focusProperties { canFocus = false }) { Text("‹ Список") }
             Text(session.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
@@ -282,7 +290,9 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
                 modifier = Modifier.height(34.dp)
             ) { Text("Вставить", style = MaterialTheme.typography.labelMedium) }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        ManualPlanBar(session, startDoc)
+        Spacer(Modifier.height(8.dp))
         SearchBar(
             query = query,
             onChange = { v ->
@@ -379,6 +389,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             jumpTo = counter.jumpTo, jumpTick = counter.jumpTick,
             rowTint = { counter.tintFor(it) },
             expiryHint = true,
+            planFactOf = { r -> counter.productRows(r).sumOf { parseQ(it.fact) } },
             onSplit = { r -> counter.splitRow = r }
         )
         if (rows.isNotEmpty()) {
@@ -395,12 +406,9 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             else if (rows.any { d(it.fact) == 0.0 && it.extra }) {
                 Text("Товары без количества в приём не попадут", style = MaterialTheme.typography.bodySmall)
             }
-            OutlinedButton(onClick = { showRecon = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Сверить с заказом")
-            }
-            Spacer(Modifier.height(6.dp))
-            Button(onClick = { showDialog = true }, enabled = err.isEmpty(), modifier = Modifier.fillMaxWidth()) {
-                Text("Сохранить приём")
+            // «Далее»: полный список таблицей (накладная / сайт / посчитано), оттуда — сверка с сайтом и сохранение приёма
+            Button(onClick = { showCheck = true }, enabled = err.isEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text("Далее")
             }
         }
     }
