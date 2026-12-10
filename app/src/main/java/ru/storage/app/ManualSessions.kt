@@ -79,6 +79,10 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
 /** Все сеансы «Приём вручную». Новые — сверху. */
 object ManualHolder {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Запросы к сайту из всех сеансов идут по одному: быстрые сканы не забивают канал. */
+    val siteLock = kotlinx.coroutines.sync.Mutex()
+    /** До этого момента сайт считается недоступным (после полной неудачи): новые запросы не ждут таймаутов. */
+    @Volatile var siteDownUntil = 0L
     val sessions = mutableStateListOf<ManualSession>()
     /** Открытый сеанс; null — показан список. Не сбрасывается, пока приложение живо: вернулись на вкладку — то же окно. */
     var openId by mutableStateOf<String?>(null)

@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Похоже ли на штрих-код то, что «напечатал» сканер в поле поиска. */
@@ -61,6 +62,8 @@ class ManualCounter(
     val unknown = mutableStateListOf<ItemRow>()
     /** Сайт не ответил (нет сети / не выполнен вход). */
     val offline = mutableStateListOf<ItemRow>()
+    /** Последняя причина, по которой сайт не ответил (показывается под счётчиком). */
+    var lastError by mutableStateOf("")
     /** Строка, для которой открыто окно «Другой срок». */
     var splitRow by mutableStateOf<ItemRow?>(null)
     var splitPicking by mutableStateOf(false)
@@ -156,15 +159,34 @@ class ManualCounter(
         if (p != null) {
             name = p.name; article = p.shownArticle.ifBlank { p.article }; pid = p.id
         } else {
-            try {
-                val a = withContext(Dispatchers.IO) { CoglasData.articleByBarcode(code) }
-                if (a != null) {
-                    name = a.name; article = a.number
-                    withContext(Dispatchers.IO) { try { db.findByName(a.name) } catch (e: Exception) { null } }?.let { pid = it.id }
-                } else state = 1
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                state = 2
+            // запросы к сайту идут по одному (очередь), при обрыве связи — несколько попыток: будим страницу сайта, потом перезагружаем её
+            state = 2
+            ManualHolder.siteLock.withLock {
+                // связь только что не получилась у предыдущего кода: не ждём заново, строка проверится сама (автоповтор)
+                if (System.currentTimeMillis() < ManualHolder.siteDownUntil) return@withLock
+                for (attempt in 0..2) {
+                    try {
+                        val a = withContext(Dispatchers.IO) { CoglasData.articleByBarcode(code) }
+                        if (a != null) {
+                            name = a.name; article = a.number
+                            withContext(Dispatchers.IO) { try { db.findByName(a.name) } catch (e: Exception) { null } }?.let { pid = it.id }
+                            state = 0
+                        } else state = 1
+                        lastError = ""
+                        ManualHolder.siteDownUntil = 0L
+                        break
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        lastError = e.message ?: "Ошибка связи с сайтом"
+                        if (attempt == 2) { ManualHolder.siteDownUntil = System.currentTimeMillis() + 15_000L; break }
+                        CoglasWeb.wake()
+                        if (attempt == 1 && (e as? CgError)?.needSite == true) {
+                            CoglasWeb.ensure(ctx)
+                            if (CoglasWeb.reloadIfStuck()) delay(6000)
+                        }
+                        delay(1200L * (attempt + 1))
+                    }
+                }
             }
         }
         val targets = rows.filter { it in searching && sameBarcode(it.barcode, code) }
@@ -217,9 +239,9 @@ class ManualCounter(
         jump(ex)
     }
 
-    /** «Проверить снова»: код мог появиться в системе (внесли в Alpha-план) или вернулась сеть. */
-    fun recheck() {
-        val todo = (unknown + offline).filter { it in rows }
+    /** «Проверить снова»: код мог появиться в системе (внесли в Alpha-план) или вернулась сеть. onlyOffline — только «сайт не ответил». */
+    fun recheck(onlyOffline: Boolean = false) {
+        val todo = (if (onlyOffline) offline.toList() else unknown + offline).filter { it in rows }
         if (todo.isEmpty()) return
         val codes = todo.map { it.barcode.trim() }.filter { it.isNotEmpty() }.distinct()
         for (r in todo) {

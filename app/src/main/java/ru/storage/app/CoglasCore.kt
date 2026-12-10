@@ -1149,6 +1149,23 @@ object CoglasWeb {
     }
 
     fun reload() { web?.reload() }
+
+    /** Страница сайта создана (запросы к API идут через неё). */
+    fun alive(): Boolean = web != null
+
+    /** Создать страницу сайта в фоне, если её ещё нет: сессия входа общая, запросы работают и без открытого окна Coglas. Главный поток. */
+    fun ensure(ctx: Context) { if (web == null) view(ctx) }
+
+    private var lastSoftReload = 0L
+
+    /** Страница «застряла» (нет связи с её скриптом): перезагрузить, но не чаще раза в минуту. true — перезагрузка запущена. */
+    fun reloadIfStuck(): Boolean {
+        val now = System.currentTimeMillis()
+        if (web == null || now - lastSoftReload < 60_000L) return false
+        lastSoftReload = now
+        main.post { web?.reload() }
+        return true
+    }
     fun home() { web?.loadUrl(START_URL) }
 
     /** Автоматика: уйти на главную страницу сайта (в той же вкладке, где работает автоматика) — закрывает любую открытую форму. */

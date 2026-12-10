@@ -144,6 +144,27 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
 
     // подсчёт сканером: код → строка или +1; название с сайта подтягивается в фоне
     val counter = session.counter
+    // пока окно открыто, страница сайта (через неё идут запросы по штрих-коду) не должна «засыпать» или отсутствовать
+    DisposableEffect(Unit) {
+        CoglasWeb.ensure(ctx)
+        ctx.pgActivity()?.let { CoglasWeb.hold(it) }
+        onDispose { CoglasWeb.release() }
+    }
+    // раз в минуту будим страницу; пока есть строки «сайт не ответил» — сами проверяем их каждые 12 секунд
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            CoglasWeb.wake()
+        }
+    }
+    LaunchedEffect(counter.offline.size) {
+        while (counter.offline.isNotEmpty()) {
+            delay(12_000)
+            CoglasWeb.wake()
+            counter.recheck(onlyOffline = true)
+            delay(20_000)
+        }
+    }
     // внешний Bluetooth-сканер: коды идут прямо в подсчёт (пока открыто это окно)
     DisposableEffect(Unit) {
         val h: (String) -> Unit = { c -> counter.onScan(c) }
@@ -327,9 +348,12 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
                     },
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(onClick = { counter.recheck() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+                OutlinedButton(onClick = { CoglasWeb.wake(); counter.recheck() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
                     Text("Проверить снова")
                 }
+            }
+            if (counter.offline.isNotEmpty() && counter.lastError.isNotBlank()) {
+                Text(counter.lastError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, maxLines = 2)
             }
             Spacer(Modifier.height(4.dp))
         }
