@@ -274,17 +274,22 @@ fun ReconcileDialog(rows: List<ItemRow>, initialEb: String, onDismiss: () -> Uni
                             (if (!res.hasDoc) " · накладной нет, сверка только с заказом" else ""),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    // цвета темы берём здесь, в @Composable: внутри LazyColumn { } их читать нельзя
+                    val cErr = MaterialTheme.colorScheme.error
+                    val cExtra = MaterialTheme.colorScheme.tertiary
+                    val cOk = MaterialTheme.colorScheme.onSurface
+                    val cGray = MaterialTheme.colorScheme.onSurfaceVariant
                     LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 6.dp)) {
-                        section("Проверить", res.check, MaterialTheme.colorScheme.error)
-                        section("Нет в заказе", res.extra, MaterialTheme.colorScheme.tertiary)
+                        section("Проверить", res.check, cErr)
+                        section("Нет в заказе", res.extra, cExtra)
                         item {
                             TextButton(onClick = { showOk = !showOk }) { Text((if (showOk) "▾ " else "▸ ") + "Совпало (${res.ok.size})") }
                         }
-                        if (showOk) lines(res.ok, MaterialTheme.colorScheme.onSurface)
+                        if (showOk) lines(res.ok, cOk)
                         item {
                             TextButton(onClick = { showNot = !showNot }) { Text((if (showNot) "▾ " else "▸ ") + "Не приехало (${res.notArrived.size})") }
                         }
-                        if (showNot) lines(res.notArrived, MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (showNot) lines(res.notArrived, cGray)
                     }
                 }
             }
