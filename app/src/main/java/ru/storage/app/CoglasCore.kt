@@ -1893,12 +1893,15 @@ object CoglasData {
 
     // ---------------- Заказы ----------------
 
-    suspend fun orders(): CgOrdersPage {
+    suspend fun orders(): CgOrdersPage = ordersPage(0, 30)
+
+    /** Открытые заказы (в работе / созданные) страницей: skip — сколько пропустить, top — сколько взять. */
+    private suspend fun ordersPage(skip: Int, top: Int): CgOrdersPage {
         val body = "{\"SearchRequest\":{\"SortConfigurationKey\":\"GoodsInOrder.SortConfigurations.Status\"," +
             "\"PropertyFilters\":[{\"Operator\":\"In\",\"Values\":[\"GoodsInOrder.Status.GoodsInOrder.Process\"," +
             "\"GoodsInOrder.Status.GoodsInOrder.Created\"],\"Key\":\"GoodsInOrder.EnumFilters.GoodsInOrder.Calculated.Status\"," +
             "\"PropertyPath\":\"Calculated.Status.Key\",\"OrPropertyPaths\":null,\"NoDbFilter\":false}]," +
-            "\"InvertSorting\":false,\"CancelSearchRequestIfAbortedByClient\":true,\"Skip\":0,\"Top\":30}," +
+            "\"InvertSorting\":false,\"CancelSearchRequestIfAbortedByClient\":true,\"Skip\":" + skip + ",\"Top\":" + top + "}," +
             "\"IncludeDeactivated\":true}"
         val txt = call("GoodsInOrder.Forms.GoodsInOrderList.LayoutItems.GoodsInOrderList.Actions.Search", body)
         return parsing {
@@ -1922,6 +1925,31 @@ object CoglasData {
             }
             CgOrdersPage(list, total)
         }
+    }
+
+    /**
+     * Поиск открытого заказа по номеру (EB1234567, можно только цифры или их конец). Фильтра по номеру у сайта нет в приложении,
+     * поэтому открытые заказы читаются страницами по 100 (не больше 600) и отбираются здесь.
+     */
+    suspend fun findOrders(query: String): List<CgOrder> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return emptyList()
+        val digits = q.filter { it.isDigit() }
+        val out = ArrayList<CgOrder>()
+        var skip = 0
+        var total = Int.MAX_VALUE
+        while (skip < total && skip < 600) {
+            val pg = ordersPage(skip, 100)
+            total = pg.total
+            if (pg.items.isEmpty()) break
+            skip += pg.items.size
+            for (o in pg.items) {
+                val n = o.number.trim().lowercase()
+                val nd = n.filter { it.isDigit() }
+                if (n == q || n.contains(q) || (digits.length >= 4 && nd.endsWith(digits))) out.add(o)
+            }
+        }
+        return out
     }
 
     suspend fun order(id: Long, number: String): CgOrderDetail {

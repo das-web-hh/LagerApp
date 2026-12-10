@@ -65,6 +65,7 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     var addTick by remember { mutableIntStateOf(0) }
     var focusTarget by remember { mutableStateOf<ItemRow?>(null) }
     var showDialog by remember { mutableStateOf(false) }
+    var showRecon by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     // данные шапки из вставки (отправитель / заказ / время)
     var metaSender by remember { mutableStateOf("") }
@@ -311,6 +312,10 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
             else if (rows.any { d(it.fact) == 0.0 && it.extra }) {
                 Text("Товары без количества в приём не попадут", style = MaterialTheme.typography.bodySmall)
             }
+            OutlinedButton(onClick = { showRecon = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Сверить с заказом")
+            }
+            Spacer(Modifier.height(6.dp))
             Button(onClick = { showDialog = true }, enabled = err.isEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text("Сохранить приём")
             }
@@ -318,6 +323,15 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     }
 
     ManualCounterUi(counter, rows)
+
+    if (showRecon) {
+        ReconcileDialog(
+            rows = rows,
+            initialEb = metaOrder.ifBlank { linkedUnload?.let { UnloadStore.get(it)?.eb }.orEmpty() },
+            onDismiss = { showRecon = false },
+            onOrder = { n -> if (metaOrder.isBlank()) metaOrder = n }
+        )
+    }
 
     if (pickUnload) {
         UnloadPickDialog(
