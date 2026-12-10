@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 4) return;
-  window.__cgAutoVer = 4;
+  if (window.__cgAutoVer === 5) return;
+  window.__cgAutoVer = 5;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -286,11 +286,22 @@
       var p = norm(l[i].placeholder || l[i].getAttribute('aria-label') || '');
       if (/поиск|such/.test(p)) return l[i];
     }
-    return null;
+    // запасной вариант: единственное видимое поле type=search
+    var s = all('input[type=search]').filter(vis);
+    return s.length ? s[0] : null;
   }
+  // номер заказа в списке: элемент, где он стоит отдельно (в ссылке, ячейке, карточке; рядом могут быть значки и подписи)
   function orderLink(num){
-    var l = all('a,td,span,div,b').filter(vis).filter(function(e){ return same(txt(e), num) && e.children.length === 0; });
-    return l.length ? l[0] : null;
+    var n = norm(num);
+    var c = all('a,td,span,div,b,strong,li,p,button').filter(vis).filter(function(e){
+      var t = txt(e);
+      return t === n || (t.indexOf(n) >= 0 && t.length <= n.length + 30);
+    });
+    // самый глубокий: без вложенных кандидатов
+    var deep = c.filter(function(e){ return !c.some(function(o){ return o !== e && e.contains(o); }); });
+    deep.sort(function(a, b){ return (a.closest('a') ? 0 : 1) - (b.closest('a') ? 0 : 1); });
+    if (!deep.length) return null;
+    return (deep[0].closest && deep[0].closest('a')) || deep[0];
   }
   function stepOrder(job, st, k){
     if (k === 'order') {
@@ -321,7 +332,22 @@
         try { si.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
         return { status: 'acted', msg: 'Ищу заказ ' + job.order + '…' };
       }
-      if (st.s.searched && Date.now() - st.s.searched > 12000) return { status: 'error', msg: 'Заказ ' + job.order + ' не найден в списке.' };
+      // сайт отвечает не сразу: ждём до 20 с, затем один раз повторяем поиск только по цифрам (без «EB»), ещё до 15 с
+      var waited = Date.now() - (st.s.retried || st.s.searched || Date.now());
+      if (st.s.searched && !st.s.retried && waited > 20000 && si) {
+        st.s.retried = Date.now();
+        setValue(si, String(job.order).replace(/\D/g, '') || job.order);
+        try { si.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
+        try { si.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
+        return { status: 'acted', msg: 'Повторяю поиск по цифрам…' };
+      }
+      if (st.s.searched && (st.s.retried ? waited > 15000 : false)) {
+        return { status: 'error', msg: 'Заказ ' + job.order + ' не найден в списке. Номер на странице: ' + (bodyText().indexOf(norm(job.order)) >= 0 ? 'есть' : 'нет') +
+          '; поле поиска: ' + (si ? 'есть' : 'нет') + '. Откройте заказ на сайте сами — дальше приём продолжится.' };
+      }
+      if (st.s.searched && !si && Date.now() - st.s.searched > 20000) {
+        return { status: 'error', msg: 'Не нашёл поле поиска в списке заказов. Откройте заказ ' + job.order + ' на сайте сами — дальше приём продолжится.' };
+      }
       return { status: 'wait', msg: 'Жду результат поиска…' };
     }
     if (st.s.opened && Date.now() - st.s.opened < 10000) return { status: 'wait', msg: 'Жду страницу заказа…' };

@@ -110,17 +110,24 @@ object BtScan {
             }
             return true
         }
-        if (scannerKey.isEmpty() || keyOf(d) != scannerKey) return false
+        val learned = scannerKey.isNotEmpty() && keyOf(d) == scannerKey
+        // Сканер не «выучен» (Настройки → Bluetooth), но открыто окно подсчёта (handler): внешняя клавиатура-сканер считается сканером.
+        // Иначе его Enter нажимает кнопку под фокусом (например «‹ Список») и выбрасывает из окна подсчёта.
+        val viaHandler = !learned && scannerKey.isEmpty() && handler != null && !testing
+        if (!learned && !viaHandler) return false
+        val isEnter = e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || e.keyCode == KeyEvent.KEYCODE_TAB
+        if (viaHandler) {
+            // чужие клавиши (назад, громкость, стрелки) не трогаем; забираем только символы и Enter с набранным кодом
+            val printable = e.unicodeChar != 0 && !Character.isISOControl(e.unicodeChar)
+            if (!printable && !(isEnter && buf.isNotEmpty())) return false
+        }
         if (e.action == KeyEvent.ACTION_DOWN) {
-            when (e.keyCode) {
-                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_TAB -> {
-                    if (buf.isNotEmpty()) post(buf.toString())
-                    buf.setLength(0)
-                }
-                else -> {
-                    val ch = e.unicodeChar
-                    if (ch != 0 && !Character.isISOControl(ch)) buf.append(ch.toChar())
-                }
+            if (isEnter) {
+                if (buf.isNotEmpty()) post(buf.toString())
+                buf.setLength(0)
+            } else {
+                val ch = e.unicodeChar
+                if (ch != 0 && !Character.isISOControl(ch)) buf.append(ch.toChar())
             }
         }
         return true

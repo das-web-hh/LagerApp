@@ -143,6 +143,8 @@ object CoglasAuto {
         status = "Запускаю…"
         note("старт: заказ ${j.orderNumber}")
         job = scope.launch {
+            // всегда свежий скрипт: на странице мог остаться старый (версия проверяется внутри файла)
+            js(CoglasWeb.asset(app, "auto.js"))
             var st = "{\"phase\":\"order\",\"s\":{}}"
             var lastPhase = "order"
             var lastProgress = System.currentTimeMillis()
