@@ -102,7 +102,7 @@ private fun centerIndex(state: LazyListState): Int? {
 }
 
 @Composable
-fun ExpiryPickerDialog(initial: String, onPick: (String) -> Unit, onDismiss: () -> Unit, mark: String = "") {
+fun ExpiryPickerDialog(initial: String, onPick: (String) -> Unit, onDismiss: () -> Unit, mark: String = "", title: String = "Выберите дату") {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { Calendar.getInstance() }
@@ -157,7 +157,7 @@ fun ExpiryPickerDialog(initial: String, onPick: (String) -> Unit, onDismiss: () 
             tonalElevation = 6.dp
         ) {
             Column(Modifier.padding(vertical = 16.dp, horizontal = 12.dp)) {
-                Text("Выберите дату", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 4.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.padding(horizontal = 4.dp))
                 Spacer(Modifier.height(8.dp))
 
                 // годы — барабан слева направо

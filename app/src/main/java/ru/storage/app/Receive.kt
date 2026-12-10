@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -80,6 +81,26 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
         if (linkedUnload == null && metaOrder.isNotBlank()) {
             val eb = Ai.latinOrder(metaOrder)
             UnloadStore.items.firstOrNull { u -> u.allDocs().any { d -> d.eb.isNotBlank() && d.eb.equals(eb, true) } }?.let { linkedUnload = it.id }
+        }
+    }
+
+    // подсчёт сканером: код → строка или +1; название с сайта подтягивается в фоне
+    val counter = remember { ManualCounter(ctx, rows, scope) }
+    // внешний Bluetooth-сканер: коды идут прямо в подсчёт (пока открыто это окно)
+    DisposableEffect(Unit) {
+        val h: (String) -> Unit = { c -> counter.onScan(c) }
+        BtScan.handler = h
+        onDispose { if (BtScan.handler === h) BtScan.handler = null }
+    }
+    // сканер, который «печатает» в строку поиска: быстрые символы подряд = код
+    val typeBurst = remember { longArrayOf(0L, 0L) } // [время последнего символа, символов подряд «быстро»]
+    LaunchedEffect(query) {
+        if (typeBurst[1] >= 4L) {
+            delay(150)
+            val burst = typeBurst[1] >= 4L
+            typeBurst[1] = 0L
+            val code = query.trim()
+            if (burst && manualLooksLikeBarcode(code)) { query = ""; counter.onScan(code) }
         }
     }
 
@@ -162,7 +183,7 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     }
 
     if (scanning) {
-        ScannerScreen(prefs = prefs, onResult = { query = it; scanning = false }, onClose = { scanning = false })
+        ScannerScreen(prefs = prefs, onResult = { counter.onScan(it); scanning = false }, onClose = { scanning = false })
         return
     }
 
@@ -189,6 +210,12 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
                     query = ""
                     importAi(v)
                 } else {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val added = v.length - query.length
+                    if (added > 0) {
+                        typeBurst[1] = if (added >= 4 || now - typeBurst[0] < 40L) typeBurst[1] + added else added.toLong()
+                        typeBurst[0] = now
+                    } else typeBurst[1] = 0L
                     query = v
                 }
             },
@@ -232,9 +259,24 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(12.dp))
+        if (counter.unresolved > 0) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    buildString {
+                        if (counter.unknown.isNotEmpty()) append("Нет в системе: ${counter.unknown.size}")
+                        if (counter.offline.isNotEmpty()) { if (isNotEmpty()) append(" · "); append("Сайт не ответил: ${counter.offline.size}") }
+                    },
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = { counter.recheck() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) {
+                    Text("Проверить снова")
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
         if (rows.isNotEmpty()) {
             Text(
-                "Позиций: ${rows.size}. Тап по строке посередине — +1, по числу — барабан; другую строку — прокруткой или тапом; свайп вправо — срок годности, влево — брак и удаление.",
+                "Позиций: ${rows.size}. Сканер считает +1. Тап по строке посередине — +1, по числу — барабан; свайп вправо — срок годности, влево — брак, «Другой срок» и удаление.",
                 style = MaterialTheme.typography.bodySmall
             )
             Spacer(Modifier.height(4.dp))
@@ -245,11 +287,15 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
             editable = true,
             modifier = Modifier.weight(1f),
             addTick = addTick,
-            emptyText = "Список пуст: найдите товар или нажмите «Вставить»",
+            emptyText = "Список пуст: отсканируйте товар, найдите по названию или нажмите «Вставить»",
             showSearch = false,
             nameMode = true, // тот же барабан, что и в «Приём по имени» (распознавание, Excel, «Поделиться»)
             focusTarget = focusTarget,
-            extraLabel = ""
+            extraLabel = "",
+            jumpTo = counter.jumpTo, jumpTick = counter.jumpTick,
+            rowTint = { counter.tintFor(it) },
+            expiryHint = true,
+            onSplit = { r -> counter.splitRow = r }
         )
         if (rows.isNotEmpty()) {
             fun d(x: String) = normalizeQty(x).toDoubleOrNull() ?: 0.0
@@ -257,6 +303,7 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
             val badDefect = rows.firstOrNull { d(it.defect) > d(it.fact) }
             val err = when {
                 counted == 0 -> "Посчитайте хотя бы один товар"
+                counter.pendingNames > 0 -> "Идёт поиск названий на сайте: ${counter.pendingNames}…"
                 badDefect != null -> "Брак больше количества: ${badDefect.name.trim()}"
                 else -> ""
             }
@@ -269,6 +316,8 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
             }
         }
     }
+
+    ManualCounterUi(counter, rows)
 
     if (pickUnload) {
         UnloadPickDialog(

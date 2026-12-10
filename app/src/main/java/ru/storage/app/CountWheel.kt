@@ -449,7 +449,9 @@ fun CountWheelList(
     /** «Прием товаров» (Coglas): план стоит рядом с количеством без слова «план», без значка штрихкода, в подстроке — «артикул - код - срок» */
     recvStyle: Boolean = false,
     /** «Проблемные товары»: кнопка свайпа называется «Причина», выбранные причины стоят строкой под товаром */
-    showReasons: Boolean = false
+    showReasons: Boolean = false,
+    /** «Приём вручную»: кнопка свайпа «Другой срок» — отделить товары с другим сроком годности в новую строку */
+    onSplit: ((ItemRow) -> Unit)? = null
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val scanBurst = remember { longArrayOf(0L, 0L) } // [время последнего символа, символов подряд «быстро»]
@@ -724,7 +726,8 @@ fun CountWheelList(
                             onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
                             defectButton = rowDefect,
                             expiryHint = expiryHint,
-                            showReasons = showReasons
+                            showReasons = showReasons,
+                            onSplit = onSplit?.let { cb -> { cb(row) } }
                         )
                       }
                     }
@@ -835,7 +838,9 @@ fun CountWheelList(
                             onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
                                     defectButton = rowDefect,
                                     expiryHint = expiryHint,
-                                    showReasons = showReasons
+                                    showReasons = showReasons,
+                                    tint = rowTint?.invoke(row),
+                                    onSplit = onSplit?.let { cb -> { cb(row) } }
                                 )
                             }
                         }
@@ -975,11 +980,12 @@ private fun WheelRow(
     defectButton: Boolean = true,
     expiryHint: Boolean = false,
     recvStyle: Boolean = false,
-    showReasons: Boolean = false
+    showReasons: Boolean = false,
+    onSplit: (() -> Unit)? = null
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current
-    val btnCount = 1 + (if (defectButton) 1 else 0) + (if (onEan != null) 1 else 0) + (if (onPickQty != null) 1 else 0) + (if (onPhoto != null) 1 else 0) + (if (onDocPhoto != null) 1 else 0)
+    val btnCount = 1 + (if (onSplit != null) 1 else 0) + (if (defectButton) 1 else 0) + (if (onEan != null) 1 else 0) + (if (onPickQty != null) 1 else 0) + (if (onPhoto != null) 1 else 0) + (if (onDocPhoto != null) 1 else 0)
     val btnW = if (btnCount >= 5) 62.dp else 76.dp
     val maxPx = with(density) { (btnW * btnCount).toPx() }
     val rightPx = with(density) { 96.dp.toPx() }
@@ -1146,6 +1152,25 @@ private fun WheelRow(
                 ) {
                     Text(
                         if (row.docPhoto.isBlank()) "Фото\nдок." else "Фото\nдок. ✓",
+                        textAlign = TextAlign.Center,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onTertiaryContainer
+                    )
+                }
+            }
+            if (onSplit != null) {
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .background(scheme.tertiaryContainer)
+                        .clickable(enabled = canEdit) {
+                            scope.launch { anim.animateTo(0f) }
+                            onSplit()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Другой\nсрок",
                         textAlign = TextAlign.Center,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
