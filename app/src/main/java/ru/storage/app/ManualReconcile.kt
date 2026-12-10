@@ -80,6 +80,47 @@ object Recon {
     private fun zeroless(c: String) = c.trim().trimStart('0')
 
     /**
+     * Строки для автоприёма на сайте (CoglasAuto): только посчитанные и только те, что есть в заказе; артикул берётся из позиции заказа,
+     * чтобы скрипт нашёл её на сайте. Остальное (нет в заказе) возвращается списком названий. Вызывать не в главном потоке.
+     */
+    fun jobRows(ctx: Context, rows: List<ItemRow>, d: CgOrderDetail): Pair<List<ItemRow>, List<String>> {
+        val db = ProductDb.get(ctx)
+        val aggs = LinkedHashMap<String, Agg>()
+        for (p in d.positions) {
+            val key = when {
+                p.gtin.isNotBlank() -> "g:" + zeroless(p.gtin)
+                p.article.isNotBlank() -> "a:" + SiteSearch.norm(p.article)
+                else -> "n:" + nameKey(p.name.ifBlank { p.title })
+            }
+            aggs.getOrPut(key) { Agg(key, p.article, p.name.ifBlank { p.title }, p.gtin, p.unit) }
+        }
+        val byGtin = aggs.values.filter { it.gtin.isNotBlank() }
+        val byArt = aggs.values.filter { it.article.isNotBlank() }.groupBy { SiteSearch.norm(it.article) }
+        val byName = aggs.values.groupBy { nameKey(it.name) }
+        val out = ArrayList<ItemRow>()
+        val skipped = ArrayList<String>()
+        for (r in rows) {
+            if (parseQ(r.fact) <= 0.0) continue
+            val art = r.article.trim().ifEmpty {
+                try { ArticleLookup.info(db, r).article.trim() } catch (e: Exception) { "" }
+            }
+            var agg: Agg? = null
+            if (r.barcode.isNotBlank()) agg = byGtin.firstOrNull { sameBarcode(r.barcode, it.gtin) }
+            if (agg == null && art.isNotEmpty()) agg = byArt[SiteSearch.norm(art)]?.firstOrNull()
+            if (agg == null) agg = byName[nameKey(r.name)]?.firstOrNull()
+            if (agg == null) { skipped.add(r.name.trim()); continue }
+            val n = ItemRow(agg.name.ifBlank { r.name }, "")
+            n.barcode = r.barcode
+            n.article = agg.article
+            n.fact = r.fact
+            n.defect = r.defect
+            n.expiry = r.expiry
+            out.add(n)
+        }
+        return out to skipped
+    }
+
+    /**
      * Сопоставление строк приёма с позициями заказа: по штрих-коду, затем по артикулу, затем по названию.
      * Одинаковые позиции заказа (30 + ещё 30) складываются; строки одного товара с разными сроками годности тоже.
      * Вызывать не в главном потоке (артикулы берутся из каталога).
@@ -172,6 +213,8 @@ fun ReconcileDialog(rows: List<ItemRow>, initialEb: String, onDismiss: () -> Uni
     var result by remember { mutableStateOf<ReconResult?>(null) }
     var showOk by remember { mutableStateOf(false) }
     var showNot by remember { mutableStateOf(false) }
+    var curOrder by remember { mutableStateOf<CgOrder?>(null) }
+    var sendDlg by remember { mutableStateOf(false) }
 
     fun rebuild() {
         val d = detail ?: return
@@ -186,6 +229,7 @@ fun ReconcileDialog(rows: List<ItemRow>, initialEb: String, onDismiss: () -> Uni
             try {
                 val d = CoglasData.order(o.id, o.number)
                 detail = d
+                curOrder = o
                 supplier = o.supplier
                 result = withContext(Dispatchers.IO) { Recon.build(ctx, rows.toList(), d, o.supplier) }
                 onOrder(o.number)
@@ -269,6 +313,9 @@ fun ReconcileDialog(rows: List<ItemRow>, initialEb: String, onDismiss: () -> Uni
                         )
                         OutlinedButton(onClick = { rebuild() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text("Обновить") }
                     }
+                    Button(onClick = { sendDlg = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text("Принять на сайте")
+                    }
                     Text(
                         "Проверить: ${res.check.size} · Не в заказе: ${res.extra.size} · Совпало: ${res.ok.size} · Не приехало: ${res.notArrived.size}" +
                             (if (!res.hasDoc) " · накладной нет, сверка только с заказом" else ""),
@@ -291,6 +338,11 @@ fun ReconcileDialog(rows: List<ItemRow>, initialEb: String, onDismiss: () -> Uni
                         }
                         if (showNot) lines(res.notArrived, cGray)
                     }
+                }
+                val d0 = detail
+                val o0 = curOrder
+                if (sendDlg && d0 != null && o0 != null) {
+                    SendToSiteDialog(rows, d0, o0, onClose = { sendDlg = false }, onStarted = { sendDlg = false; onDismiss() })
                 }
             }
         }
@@ -318,4 +370,63 @@ private fun androidx.compose.foundation.lazy.LazyListScope.lines(list: List<Reco
         }
         HorizontalDivider()
     }
+}
+
+/**
+ * «Принять на сайте»: посчитанное уходит в готовую автоматику приёма (CoglasAuto, как «Прием товаров»): скрипт сам вносит
+ * количество и срок годности по артикулам заказа. На кнопке «Провести» он останавливается — её нажимаете вы на сайте.
+ */
+@Composable
+private fun SendToSiteDialog(rows: List<ItemRow>, d: CgOrderDetail, o: CgOrder, onClose: () -> Unit, onStarted: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var wb by remember { mutableStateOf("") }
+    var truck by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(ReceiveStore.today()) }
+    var info by remember { mutableStateOf("Считаю…") }
+    var err by remember { mutableStateOf("") }
+    var ready by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val (jr, skipped) = withContext(Dispatchers.IO) { Recon.jobRows(ctx, rows.toList(), d) }
+        val noExp = jr.count { it.expiry.isBlank() }
+        info = buildString {
+            append("На сайт уйдёт позиций: ${jr.size}")
+            if (noExp > 0) append("\nБез срока годности: $noExp")
+            if (skipped.isNotEmpty()) append("\nНет в заказе, не уйдёт (${skipped.size}): " + skipped.take(5).joinToString("; ") + (if (skipped.size > 5) "…" else ""))
+        }
+        ready = jr.isNotEmpty()
+        if (jr.isEmpty()) err = "Нет посчитанных позиций из этого заказа"
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Принять на сайте · " + o.number) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(info, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(wb, { wb = it }, label = { Text("Номер накладной") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(truck, { truck = it }, label = { Text("Номер грузовика") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(date, { date = it }, label = { Text("Дата приёма (дд.мм.гггг)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                Text("Откроется окно сайта, количество и сроки внесутся сами. Проверьте и нажмите «Провести» на сайте.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Button(enabled = ready, onClick = {
+                scope.launch {
+                    val (jr, _) = withContext(Dispatchers.IO) { Recon.jobRows(ctx, rows.toList(), d) }
+                    if (jr.isEmpty()) { err = "Нет посчитанных позиций из этого заказа"; return@launch }
+                    val j = RecvJob(o.id, o.number, o.supplier)
+                    j.waybill = wb.trim(); j.truck = truck.trim(); j.date = date.trim().ifBlank { ReceiveStore.today() }
+                    jr.forEach { j.rows.add(it) }
+                    CoglasAuto.start(ctx, j)
+                    if (CoglasAuto.running) {
+                        CoglasState.tab = 1
+                        TabNav.jobAction = "coglas"
+                        onStarted()
+                    } else err = "Не удалось запустить. Откройте окно Coglas и войдите на сайт."
+                }
+            }) { Text("Начать") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Отмена") } }
+    )
 }

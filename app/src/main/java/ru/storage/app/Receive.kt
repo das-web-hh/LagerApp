@@ -51,8 +51,65 @@ class EditItem(
 
 fun qtyValid(q: String): Boolean = (q.trim().replace(',', '.').toDoubleOrNull() ?: 0.0) > 0.0
 
+/**
+ * «Приём вручную»: список сеансов (новые сверху) и кнопка «Добавить». Сеанс открывается окном подсчёта.
+ * Сеансы хранятся в ManualHolder, поэтому выход на другие вкладки не сбрасывает работу: возвращаемся в то же окно.
+ */
 @Composable
 fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val open = ManualHolder.openId?.let { ManualHolder.get(it) }
+    if (open != null) {
+        ManualCountScreen(open, prefs, receiver, onBack = { ManualHolder.openId = null })
+        return
+    }
+    BackHandler(onBack = onBack)
+    var askDelete by remember { mutableStateOf<ManualSession?>(null) }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Приём вручную", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = { ManualHolder.openId = ManualHolder.create(ctx).id },
+            modifier = Modifier.fillMaxWidth().height(56.dp)
+        ) { Text("＋ Добавить", style = MaterialTheme.typography.titleMedium) }
+        Spacer(Modifier.height(12.dp))
+        if (ManualHolder.sessions.isEmpty()) {
+            Text("Сеансов нет. Нажмите «Добавить», чтобы начать подсчёт.", style = MaterialTheme.typography.bodyMedium)
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(ManualHolder.sessions.toList(), key = { it.id }) { s ->
+                Card(Modifier.fillMaxWidth().clickable { ManualHolder.openId = s.id }) {
+                    Row(Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.title(), style = MaterialTheme.typography.titleMedium, maxLines = 2)
+                            val flags = buildList {
+                                add(fmtTime(s.createdAt))
+                                add("позиций ${s.rows.size}")
+                                add("посчитано ${fmtQ(s.countedUnits())}")
+                                if (s.counter.unresolved > 0) add("без названия/не в системе ${s.counter.unresolved}")
+                            }
+                            Text(flags.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { askDelete = s }) { Text("✕") }
+                    }
+                }
+            }
+        }
+    }
+    askDelete?.let { s ->
+        AlertDialog(
+            onDismissRequest = { askDelete = null },
+            title = { Text("Удалить сеанс?") },
+            text = { Text(s.title() + ": посчитанное в нём будет потеряно.") },
+            confirmButton = { Button(onClick = { ManualHolder.remove(ctx, s); askDelete = null }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { askDelete = null }) { Text("Отмена") } }
+        )
+    }
+}
+
+/** Окно подсчёта одного сеанса. */
+@Composable
+private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val db = remember { ProductDb.get(ctx) }
     val scope = rememberCoroutineScope()
@@ -61,21 +118,21 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     var scanning by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<Product>()) }
     // строки списка: qty — план (из вставки), fact — посчитано, defect — испорченные, expiry — срок годности
-    val rows = remember { mutableStateListOf<ItemRow>() }
+    val rows = session.rows
     var addTick by remember { mutableIntStateOf(0) }
     var focusTarget by remember { mutableStateOf<ItemRow?>(null) }
     var showDialog by remember { mutableStateOf(false) }
     var showRecon by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     // данные шапки из вставки (отправитель / заказ / время)
-    var metaSender by remember { mutableStateOf("") }
-    var metaOrder by remember { mutableStateOf("") }
-    var metaStamp by remember { mutableStateOf("") }
-    var metaAt by remember { mutableStateOf<Long?>(null) }
+    var metaSender by session::sender
+    var metaOrder by session::order
+    var metaStamp by session::stamp
+    var metaAt by session::metaAt
     val clipboard = LocalClipboardManager.current
     // разгрузка, к которой привязан этот приём (машина, время привоза, EB, Lieferant)
     remember { UnloadStore.load(ctx) }
-    var linkedUnload by remember { mutableStateOf<String?>(null) }
+    var linkedUnload by session::linkedUnload
     var pickUnload by remember { mutableStateOf(false) }
     // заказ из вставки совпал с EB разгрузки — привязываем сами
     LaunchedEffect(metaOrder) {
@@ -86,7 +143,7 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     }
 
     // подсчёт сканером: код → строка или +1; название с сайта подтягивается в фоне
-    val counter = remember { ManualCounter(ctx, rows, scope) }
+    val counter = session.counter
     // внешний Bluetooth-сканер: коды идут прямо в подсчёт (пока открыто это окно)
     DisposableEffect(Unit) {
         val h: (String) -> Unit = { c -> counter.onScan(c) }
@@ -191,7 +248,8 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Приём вручную", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹ Список") }
+            Text(session.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
             FilledTonalButton(
                 onClick = {
                     val t = clipboard.getText()?.text.orEmpty()
@@ -376,10 +434,10 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
                 }
                 linkedUnload?.let { UnloadStore.linkReceipt(ctx, it, r.id) }
                 linkedUnload = null
-                rows.clear()
-                metaSender = ""; metaOrder = ""; metaStamp = ""; metaAt = null
                 showDialog = false
-                message = "Приём сохранён: ${fmtTime(now)}"
+                // сеанс закрыт: удаляется из списка, окно возвращается к списку сеансов
+                android.widget.Toast.makeText(ctx.applicationContext, "Приём сохранён: ${fmtTime(now)}", android.widget.Toast.LENGTH_LONG).show()
+                ManualHolder.remove(ctx, session)
             }
         )
     }

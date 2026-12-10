@@ -57,6 +57,7 @@ class MainActivity : FragmentActivity() {
         Incoming.persistOpen(applicationContext)
         kotlin.concurrent.thread { BWareDraft.flushAll() }
         kotlin.concurrent.thread { AutoReceiveHolder.flushDrafts() }
+        try { ManualHolder.flushAll(applicationContext) } catch (e: Exception) { }
         super.onStop()
     }
 
@@ -64,6 +65,8 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         // списки «Приём по имени» / «Автоприём», которые не успели сохранить, возвращаются с телефона
         try { AutoReceiveHolder.restore(applicationContext) } catch (e: Exception) { }
+        // сеансы «Приём вручную» тоже возвращаются с телефона
+        try { ManualHolder.restore(applicationContext) } catch (e: Exception) { }
         // открытая партия возвращается на экран, даже если систему выгрузила приложение из памяти
         try { Incoming.restoreOpen(applicationContext) } catch (e: Exception) { }
         if (savedInstanceState == null) Incoming.handleIntent(this, intent)

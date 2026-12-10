@@ -88,6 +88,19 @@ class ManualCounter(
         else -> null
     }
 
+    /** После возврата сеанса с телефона: метки «нет в системе» / «сайт не ответил» и активные строки восстанавливаются по названиям. */
+    fun restoreFlags() {
+        for (r in rows) {
+            val n = r.name
+            when {
+                n.startsWith("Нет в системе ·") -> unknown.add(r)
+                n.startsWith("Сайт не ответил ·") -> offline.add(r)
+                n.startsWith("Ищу на сайте…") -> { r.name = "Сайт не ответил · " + r.barcode.trim(); offline.add(r) }
+            }
+            if (r.barcode.isNotBlank()) active[keyOf(r.barcode)] = r
+        }
+    }
+
     val pendingNames: Int get() = searching.size
     val unresolved: Int get() = unknown.size + offline.size
 
