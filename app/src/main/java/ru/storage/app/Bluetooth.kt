@@ -95,13 +95,26 @@ object BtScan {
         sp(ctx).edit().remove("hidKey").remove("hidName").apply()
     }
 
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private val flush = Runnable {
+        // сканер без Enter в конце: цифровой код из 6+ знаков, после которого 200 мс тишины, считаем завершённым
+        val c = buf.toString()
+        buf.setLength(0)
+        if (c.length >= 6 && c.all { it.isDigit() }) post(c)
+    }
+
     /** Вызывается из Activity для каждого нажатия клавиши. true — нажатие забрал сканер. */
     fun onKey(ctx: Context, e: KeyEvent): Boolean {
         val d = e.device ?: return false
         if (d.isVirtual || (d.sources and InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD) return false
-        if (d.keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC) return false
+        val isEnter = e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || e.keyCode == KeyEvent.KEYCODE_TAB
+        val printable = e.unicodeChar != 0 && !Character.isISOControl(e.unicodeChar)
+        val multi = e.action == KeyEvent.ACTION_MULTIPLE && e.keyCode == KeyEvent.KEYCODE_UNKNOWN && !e.characters.isNullOrEmpty()
+        // Многие Bluetooth-сканеры сообщают тип клавиатуры «не буквенная». Раньше такие устройства отбрасывались целиком.
+        // Теперь отбрасываем только клавиши без символа (громкость, назад и т.п.), а Enter берём, если уже набран код.
+        if (d.keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC && !printable && !multi && !(isEnter && buf.isNotEmpty())) return false
         if (learning) {
-            if (e.action == KeyEvent.ACTION_DOWN) {
+            if (e.action == KeyEvent.ACTION_DOWN || multi) {
                 scannerKey = keyOf(d)
                 scannerName = d.name
                 learning = false
@@ -111,23 +124,27 @@ object BtScan {
             return true
         }
         val learned = scannerKey.isNotEmpty() && keyOf(d) == scannerKey
-        // Сканер не «выучен» (Настройки → Bluetooth), но открыто окно подсчёта (handler): внешняя клавиатура-сканер считается сканером.
-        // Иначе его Enter нажимает кнопку под фокусом (например «‹ Список») и выбрасывает из окна подсчёта.
-        val viaHandler = !learned && scannerKey.isEmpty() && handler != null && !testing
+        // Открыто окно, которое само принимает коды (handler): любая внешняя клавиатура-сканер считается сканером,
+        // даже если в «Настройки → Bluetooth» был выбран другой сканер или у этого изменилось имя.
+        // Иначе его Enter нажимает кнопку под фокусом, а символы падают в поле поиска.
+        val viaHandler = !learned && handler != null && !testing
         if (!learned && !viaHandler) return false
-        val isEnter = e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || e.keyCode == KeyEvent.KEYCODE_TAB
-        if (viaHandler) {
-            // чужие клавиши (назад, громкость, стрелки) не трогаем; забираем только символы и Enter с набранным кодом
-            val printable = e.unicodeChar != 0 && !Character.isISOControl(e.unicodeChar)
-            if (!printable && !(isEnter && buf.isNotEmpty())) return false
+        if (viaHandler && !printable && !multi && !(isEnter && buf.isNotEmpty())) return false
+        if (multi) {
+            // часть сканеров присылает весь код одним событием
+            ui.removeCallbacks(flush)
+            post(e.characters.toString().trim())
+            buf.setLength(0)
+            return true
         }
         if (e.action == KeyEvent.ACTION_DOWN) {
+            ui.removeCallbacks(flush)
             if (isEnter) {
                 if (buf.isNotEmpty()) post(buf.toString())
                 buf.setLength(0)
-            } else {
-                val ch = e.unicodeChar
-                if (ch != 0 && !Character.isISOControl(ch)) buf.append(ch.toChar())
+            } else if (printable) {
+                buf.append(e.unicodeChar.toChar())
+                ui.postDelayed(flush, 200)
             }
         }
         return true

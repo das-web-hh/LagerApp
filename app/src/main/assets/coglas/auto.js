@@ -1017,7 +1017,12 @@
       else if (k !== st.phase) res = { status: 'wait', msg: 'Жду страницу…' };
       else if (st.phase === 'addnote') res = stepAddNote(job, st);
       else if (st.phase === 'note') res = stepNote(job, st);
-      else if (st.phase === 'collect') res = stepCollect(job, st);
+      else if (st.phase === 'collect') {
+        // по умолчанию автоматика приводит человека в окно «Vereinnahmung» (Ladeeinheit, Typ) и останавливается:
+        // дальше человек выбирает EURO / Karton и жмёт «Verarbeiten» сам. Старое заполнение — только при job.fill === true
+        if (job.fill === true) res = stepCollect(job, st);
+        else res = { status: 'done', msg: 'Окно «Vereinnahmung» открыто. Выберите Ladeeinheit и Typ (EURO / Karton), срок годности и нажмите «Verarbeiten» сами.' };
+      }
       else res = stepGoodsIn();
     } catch (e) {
       res = { status: 'error', msg: 'Сбой скрипта: ' + (e && e.message ? e.message : e) };

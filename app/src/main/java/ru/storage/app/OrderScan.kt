@@ -317,7 +317,7 @@ object OrderScan {
             delay(500)
             val now = System.currentTimeMillis()
             if (now < waitUntil) continue
-            val raw = js("(window.__cgAutoVer === 4 && window.__cgOpenDocTick ? window.__cgOpenDocTick(${q(s.number)},${q(s.kind)},${q(st)}) : 'nohook')")
+            val raw = js("((window.__cgAutoVer | 0) >= 5 && window.__cgOpenDocTick ? window.__cgOpenDocTick(${q(s.number)},${q(s.kind)},${q(st)}) : 'nohook')")
             if (raw == "nohook") {
                 if (injected) return "Скрипт сайта не загрузился. Откройте вкладку «Сайт» и повторите."
                 injected = true

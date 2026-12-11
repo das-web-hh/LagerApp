@@ -196,12 +196,12 @@ object CoglasAuto {
                         menuWaitUntil = now + 5000
                     }
                     "done" -> {
-                        status = msg.ifBlank { "Готово. Проверьте и нажмите «Провести» сами." }
+                        status = msg.ifBlank { "Готово. Дальше продолжите на сайте сами." }
                         running = false
                         note("готово")
                         // позиции отправлены на сайт: сохранённый счёт больше не нужен
                         try { ReceiveStore.remove(app, j) } catch (e: Exception) { }
-                        Toast.makeText(app, "Проверьте и нажмите «Провести»", Toast.LENGTH_LONG).show()
+                        Toast.makeText(app, "Окно оприходования открыто — дальше на сайте", Toast.LENGTH_LONG).show()
                         return@launch
                     }
                     "error" -> { fail(app, msg); return@launch }
@@ -308,7 +308,7 @@ fun CoglasAutoBanner(modifier: Modifier = Modifier) {
     val title = when {
         CoglasAuto.running -> "Автоприём: выполняется…"
         CoglasAuto.failed -> "Автоприём остановлен — продолжите вручную"
-        else -> "Готово — нажмите «Провести» сами"
+        else -> "Готово — окно оприходования открыто, дальше сами"
     }
     Card(
         modifier = modifier.fillMaxWidth().padding(8.dp),
