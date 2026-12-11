@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 5) return;
-  window.__cgAutoVer = 5;
+  if (window.__cgAutoVer === 6) return;
+  window.__cgAutoVer = 6;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -103,7 +103,7 @@
   function bump(st, key){ st.s[key] = (st.s[key] || 0) + 1; return st.s[key]; }
 
   // ---------- определение страницы ----------
-  var RX_ADD_NOTE_POS = /накладн\S*.*открыт\S*.*\(\s*поз|lieferschein.*offen.*\(\s*pos/;
+  var RX_ADD_NOTE_POS = /накладн\S*[^()]*\(\s*поз|lieferschein[^()]*\(\s*pos/;
   var RX_SUBMIT_NOTE = /^добавить (товарн\S*\s+)?накладн\S*$|^lieferschein (hinzufügen|anlegen|erstellen)$/;
   // подписи полей формы «Добавить накладную» (немецкий и русский вид сайта)
   var RX_L_NUM = /^номер$|^nummer$/;
@@ -321,6 +321,19 @@
       return { status: 'acted', msg: 'Нажимаю «Добавить накладную … (поз.)»', warn: r.warn };
     }
     if (k === 'orders') {
+      // Заголовок «Заказы» и поле поиска есть и у списка, и у открытой карточки заказа. Если на странице есть «Шапка»
+      // и нужный номер — заказ уже открыт: номер не нажимаем (раньше скрипт бесконечно нажимал номер в шапке).
+      if (bodyText().indexOf(norm(job.order)) >= 0 && labelEl(/^(шапка|kopf)$/)) {
+        if (findBtn(RX_ADD_NOTE_POS)) return stepOrder(job, st, 'order');
+        var posTab = labelEl(/^(позиции|positionen)$/);
+        var nPos = bump(st, 'posWait');
+        if (posTab && nPos % 6 === 1) { click(posTab); return { status: 'acted', msg: 'Заказ открыт, раскрываю «Позиции»…' }; }
+        if (nPos > 40) {
+          var names = buttons().map(function(b){ return txt(b); }).filter(Boolean).slice(0, 14).join(' | ');
+          return { status: 'error', msg: 'Заказ открыт, но кнопку «Накладная … (поз.)» не нашёл. Кнопки на странице: ' + names };
+        }
+        return { status: 'wait', msg: 'Заказ открыт, жду кнопку «Накладная … (поз.)»…' };
+      }
       var link = orderLink(job.order);
       if (link) { click(link); st.s.opened = Date.now(); return { status: 'acted', msg: 'Открываю заказ ' + job.order }; }
       var si = searchInput();

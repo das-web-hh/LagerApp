@@ -151,7 +151,7 @@ fun ManualSession.refreshPlans() {
     }
 }
 
-private class DocRead(val lines: List<PlanLine>, val order: String, val sender: String, val error: String)
+private class DocRead(val lines: List<PlanLine>, val order: String, val sender: String, val error: String, val pages: Int = 0, val failed: List<Int> = emptyList())
 
 /** Накладная → список позиций (название, количество, штрих-код, если напечатан) + номер заказа и отправитель. Не в главном потоке. */
 private suspend fun readDocPlan(app: Context, pdf: Uri, progress: (String) -> Unit): DocRead = withContext(Dispatchers.IO) {
@@ -162,6 +162,8 @@ private suspend fun readDocPlan(app: Context, pdf: Uri, progress: (String) -> Un
     val file = File(app.cacheDir, "man_doc_${System.nanoTime()}.pdf")
     val items = ArrayList<AiItem>()
     var err = ""
+    var pages = 0
+    val failed = ArrayList<Int>()
     try {
         val input = app.contentResolver.openInputStream(src)
             ?: return@withContext DocRead(emptyList(), hdr.order, hdr.sender, "файл скана не открылся")
@@ -169,19 +171,23 @@ private suspend fun readDocPlan(app: Context, pdf: Uri, progress: (String) -> Un
         val doc = openPageSource(file)
         try {
             val n = doc.count
+            pages = n
             for (i in 0 until n) {
                 progress("Читаю документ: страница ${i + 1} из $n…")
-                val png = try { doc.renderBw(i) } catch (e: Exception) { continue }
-                for (attempt in 0..1) {
+                var done = false
+                for (attempt in 0..2) {
                     try {
+                        val png = doc.renderBw(i)
                         val r = AutoReceiveHolder.aiLock.withLock { Ai.recognize(app, png, i + 1, n, "", false) }
                         items.addAll(r.items)
+                        done = true
                         break
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
                         err = e.message ?: e.javaClass.simpleName
                     }
                 }
+                if (!done) failed.add(i + 1)
             }
         } finally {
             try { doc.close() } catch (e: Exception) { }
@@ -198,7 +204,7 @@ private suspend fun readDocPlan(app: Context, pdf: Uri, progress: (String) -> Un
         }
         PlanLine(ai.name.trim(), "", g, parseQ(ai.qty))
     }
-    DocRead(ManualPlan.aggregate(lines), hdr.order, hdr.sender, if (lines.isEmpty()) err else "")
+    DocRead(ManualPlan.aggregate(lines), hdr.order, hdr.sender, if (lines.isEmpty()) err else "", pages, failed)
 }
 
 /** «Фото документа»: накладная распознаётся (ИИ), список позиций прячется до скана; номер заказа сам идёт на сайт. */
@@ -215,7 +221,8 @@ fun ManualSession.recognizeDoc(ctx: Context, pdf: Uri) {
             } else {
                 docPlan.clear()
                 docPlan.addAll(res.lines)
-                docInfo = "Накладная: ${res.lines.size} поз. Список появится по мере скана."
+                docInfo = "Накладная: ${res.lines.size} поз., прочитано ${res.pages - res.failed.size} из ${res.pages} стр." +
+                    (if (res.failed.isNotEmpty()) ". НЕ прочитаны листы: ${res.failed.joinToString(", ")} — отсканируйте заново" else ". Список появится по мере скана.")
                 if (sender.isBlank() && res.sender.isNotBlank()) sender = res.sender
             }
             refreshPlans()

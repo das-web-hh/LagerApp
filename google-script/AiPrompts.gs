@@ -25,6 +25,7 @@ var AI_TEMPLATES_ = {
   list_photo: "This is a photo of a computer screen (an ERP program such as ALPHAPLAN) or of a paper list with products. The picture is already converted to black and white.\nExtract EVERY product row. Answer with JSON only (no markdown, no comments):\n{\"rows\":[{\"article\":\"\",\"name\":\"\",\"barcode\":\"\"}]}\nRules:\n- article: the value from the column headed \"Artikel-Nr.\" / \"Artikel\" / \"Art.-Nr.\" (digits and letters, no spaces). Do NOT take the product-group column (a short code that repeats on many rows, e.g. \"WGU 639\"), nor stock / quantity / price columns.\n  If no header is visible: the digits-only column with fewer than 13 digits whose values differ from row to row is the article.\n- barcode: the EAN / GTIN column with 13 digits (8, 12 or 14 digits are possible too), digits only, no spaces. \"\" if there is no such column.\n- name: the full text of the \"Bezeichnung\" / description column exactly as printed, including sizes, colours and units. Keep letters, digits and symbols as they are.\n- Skip the title bar, column headers, filter rows (such as \"%horseware\"), footers (Lagerplatz, Charge, Bestand, Reserviert ...) and any other column.\n- Never invent or guess values. Use \"\" when a value is not readable.",
   barcode: "На фото штрих-код (возможно, плохо читаемый, изогнутый или блестящий). Считай цифры, напечатанные под штрихами, и/или распознай сами штрихи. Если кодов несколько — верни самый крупный и чёткий. Ответь ТОЛЬКО цифрами кода без пробелов и пояснений. Если код разобрать нельзя — ответь словом NONE. Ничего не выдумывай.",
   translate_ru: "You translate UI texts of a German warehouse-management web app (Coglas WMS) into Russian. The lines are buttons, menu items, column headers, field labels, statuses and messages.\nRules: short, natural wording as in a Russian business app; keep brand names, product names, article numbers, codes and abbreviations such as EAN, MHD, LE, GTIN unchanged; keep the capitalization style of the original; no explanations.\nAnswer with JSON only (no markdown): {\"items\":[\"...\"]} with exactly {{count}} strings in the same order.\nLines:\n{{numbered}}",
+  compare: "You compare three lists of ONE goods receipt. F = counted by hand in the warehouse, D = supplier delivery note / invoice, S = order on the website. Each line is: name|barcode|article|quantity. Names may be written differently (word order, abbreviations, German/Czech/Dutch/Russian); the same product has the same barcode or article, or the same size/weight/volume and similar words. Different sizes are different products.\nPair the lines of the three lists that are the same product. Every input line must appear in exactly one output row. Answer with JSON only: {\"lines\":[{\"name\":\"...\",\"f\":number or null,\"d\":number or null,\"s\":number or null,\"note\":\"very short reason if unsure\"}]}. Use null where the list has no such product. Use the name from list S if the product is there, otherwise from F, otherwise from D. Do not invent quantities.\n\nF:\n{{f}}\n\nD:\n{{d}}\n\nS:\n{{s}}",
   ping: "Reply with the single word OK",
 };
 
@@ -36,6 +37,7 @@ var AI_LIMITS_ = {
   maxRows: 25,         // columns: строк таблицы
   maxCols: 40,         // columns: столбцов
   maxCell: 60,         // columns: длина ячейки
+  maxCmp: 150,         // compare: строк в каждом списке
   maxPage: 200         // номер страницы
 };
 
@@ -53,6 +55,7 @@ var AI_TASKS_ = {
   catalog:        { image: true },
   list_photo:     { image: true },
   barcode:        { image: true },
+  compare:        { image: false, noImage: true },
   ping:           { image: false, noImage: true }
 };
 
@@ -145,6 +148,18 @@ function buildPrompt_(body) {
       if (!Array.isArray(tl) || tl.length < 1 || tl.length > L.maxLines) throw new Error('Неверный параметр lines');
       var tnum = tl.map(function (l, i) { return (i + 1) + '. ' + aiStr_(l, L.maxLine, 'lines').replace(/[\r\n]+/g, ' '); }).join('\n');
       return aiFill_(T.translate_ru, { count: tl.length, numbered: tnum });
+    }
+    case 'compare': {
+      var cm = function (list, name) {
+        if (list === undefined || list === null) return '';
+        if (!Array.isArray(list) || list.length > L.maxCmp) throw new Error('Неверный параметр ' + name);
+        return list.map(function (x) {
+          x = x || {};
+          return [aiStr_(x.n, 120, name), aiStr_(x.g, 20, name), aiStr_(x.a, 30, name), String(Number(x.q) || 0)]
+            .map(function (t) { return t.replace(/[|\r\n]+/g, ' '); }).join('|');
+        }).join('\n');
+      };
+      return aiFill_(T.compare, { f: cm(p.f, 'f'), d: cm(p.d, 'd'), s: cm(p.s, 's') });
     }
     case 'catalog':
     case 'list_photo':

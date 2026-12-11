@@ -124,6 +124,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     var focusTarget by remember { mutableStateOf<ItemRow?>(null) }
     var showDialog by remember { mutableStateOf(false) }
     var showRecon by remember { mutableStateOf(false) }
+    var showCmp by remember { mutableStateOf(false) }
     var showCheck by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     // данные шапки из вставки (отправитель / заказ / время)
@@ -289,6 +290,12 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.height(34.dp)
             ) { Text("Вставить", style = MaterialTheme.typography.labelMedium) }
+            Spacer(Modifier.width(6.dp))
+            FilledTonalButton(
+                onClick = { showCmp = true },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp)
+            ) { Text("Сверка", style = MaterialTheme.typography.labelMedium) }
         }
         Spacer(Modifier.height(8.dp))
         ManualPlanBar(session, startDoc)
@@ -414,6 +421,8 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     }
 
     ManualCounterUi(counter, rows)
+
+    if (showCmp) CompareDialog(session, onDismiss = { showCmp = false })
 
     if (showRecon) {
         ReconcileDialog(
