@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 7) return;
-  window.__cgAutoVer = 7;
+  if (window.__cgAutoVer === 8) return;
+  window.__cgAutoVer = 8;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -67,6 +67,10 @@
       if (vis(e)) { var t = (e.innerText || '').replace(/\s+/g, ' ').trim(); if (t) out.push(t.slice(0, 160)); }
     });
     return out.slice(0, 3).join(' | ');
+  }
+  // сайт сейчас что-то грузит (крутилка, блокирующий слой)
+  function busy(){
+    return all('[class*=spinner],[class*=loading],[class*=loader],[class*=blockui],[class*=busy],.progress,[role=progressbar]').filter(vis).length > 0;
   }
   // первый элемент по селектору, который идёт ПОСЛЕ подписи lab в документе (или внутри неё) и лежит внутри root
   function nextAfter(lab, selector, root){
@@ -138,6 +142,9 @@
         if (/(?:№|\bnr\.?)\s*:?\s*[A-Za-z0-9]/i.test(raw)) { found = a; break; }
       }
       if (!found) return;
+      // старые страницы (заказ, прошлые накладные) остаются в DOM скрытыми — их строки не считаем
+      if (!vis(found)) return;
+      if (out.some(function(o){ return o.el === found; })) return;
       var t = txt(found);
       if (t.length > 700 || RX_ROW_EXCLUDE.test(t)) return;
       if (!/stck|mhd|шт\b/.test(t)) return;
@@ -285,8 +292,12 @@
       if (pr.state === 'ready') {
         var c2 = selectedCount();
         var need = posRows().filter(function(r){ return wantedArticle(job, r.article); }).length;
-        if (c2 !== null && c2 !== need && bump(st, 'chk2') > 6) return { state: 'error', msg: 'Выбрано на сайте: ' + c2 + ', нужно: ' + need + '. Проверьте список.' };
-        if (c2 !== null && c2 !== need) return { state: 'wait', msg: 'Проверяю выбор…' };
+        if (c2 !== null && c2 !== need) {
+          if (bump(st, 'chk2') <= 4) return { state: 'wait', msg: 'Проверяю выбор…' };
+          // не останавливаемся: что отмечено на сайте, с тем и идём дальше (окно оприходования покажет состав)
+          if (c2 > 0) return { state: 'ready', msg: '', info: ['На сайте отмечено ' + c2 + ', ожидалось ' + need + ' — сверьте список в окне оприходования.'] };
+          return { state: 'error', msg: 'На сайте ничего не отмечено. Отметьте позиции вручную и нажмите кнопку «Накладная … (поз.)».' };
+        }
       }
       return pr;
     }
@@ -317,6 +328,16 @@
     if (!deep.length) return null;
     return (deep[0].closest && deep[0].closest('a')) || deep[0];
   }
+  // ждём, пока откроется следующая форма после нажатия кнопки rx. Если страница стоит без движения — один раз нажимаем ещё раз.
+  function waitForm(st, rx, errText){
+    var el = Date.now() - st.s.clicked;
+    if (el > 45000) return { status: 'error', msg: errText + ' за ' + Math.round(el / 1000) + ' с. ' + alertText() + (openMenuVisible() ? ' Открылся выпадающий список (нажалась стрелка).' : '') };
+    if (el > 18000 && !st.s.reclick && !busy() && !alertText()) {
+      var b2 = findMainBtn(rx);
+      if (b2) { st.s.reclick = Date.now(); click(b2); return { status: 'acted', msg: 'Страница не отреагировала — нажимаю кнопку ещё раз…' }; }
+    }
+    return { status: 'wait', msg: 'Сайт обрабатывает… ' + Math.round(el / 1000) + ' с' };
+  }
   function stepOrder(job, st, k){
     if (k === 'order') {
       if (bodyText().indexOf(norm(job.order)) < 0) {
@@ -324,15 +345,17 @@
         if (bump(st, 'wrongOrder') > 2) return { status: 'need_menu', msg: 'Открыт другой заказ, перехожу к списку заказов…' };
         return { status: 'wait', msg: 'Проверяю номер заказа…' };
       }
+      // после нажатия кнопки выбор больше не трогаем — только ждём форму (сайт с несколькими позициями отвечает медленно)
+      if (st.s.clicked) return waitForm(st, RX_ADD_NOTE_POS, 'Форма накладной не открылась');
       var r = selectPositions(job, st);
       if (r.state === 'error') return { status: 'error', msg: r.msg };
       if (r.state === 'wait') return { status: 'wait', msg: r.msg };
       if (r.state === 'acted') return { status: 'acted', msg: r.msg, warn: r.warn };
-      if (st.s.clicked && Date.now() - st.s.clicked < 9000) return { status: 'wait', msg: 'Жду форму накладной…' };
-      if (st.s.clicked) return { status: 'error', msg: 'Форма накладной не открылась. ' + alertText() };
+      var addBtn = findMainBtn(RX_ADD_NOTE_POS) || findBtn(RX_ADD_NOTE_POS);
+      if (!addBtn) return { status: 'wait', msg: 'Жду кнопку «Накладная … (поз.)»…' };
       st.s.clicked = Date.now();
-      click(findBtn(RX_ADD_NOTE_POS));
-      return { status: 'acted', msg: 'Нажимаю «Добавить накладную … (поз.)»', warn: r.warn };
+      click(addBtn);
+      return { status: 'acted', msg: 'Нажимаю «Добавить накладную … (поз.)»', warn: (r.warn || []).concat(r.info || []) };
     }
     if (k === 'orders') {
       // Заголовок «Заказы» и поле поиска есть и у списка, и у открытой карточки заказа. Если на странице есть «Шапка»
@@ -408,6 +431,9 @@
     ];
     var warn = [];
     if (!st.s.filled) {
+      // форма рисуется не сразу: пока нужных полей нет, ждём (раньше сразу писалось «поле не найдено»)
+      var missing = f.some(function(x){ return x.v && !inputByLabel(x.rx); });
+      if (missing && bump(st, 'formwait') <= 10) return { status: 'wait', msg: 'Жду форму накладной…' };
       f.forEach(function(x){
         if (!x.v) return;
         var el = inputByLabel(x.rx);
@@ -445,15 +471,16 @@
 
   // ---------- шаг 2: страница накладной ----------
   function stepNote(job, st){
+    if (st.s.clicked) return waitForm(st, RX_MANUAL_POS, 'Окно оприходования не открылось');
     var r = selectPositions(job, st);
     if (r.state === 'error') return { status: 'error', msg: r.msg };
     if (r.state === 'wait') return { status: 'wait', msg: r.msg };
     if (r.state === 'acted') return { status: 'acted', msg: r.msg, warn: r.warn };
-    if (st.s.clicked && Date.now() - st.s.clicked < 9000) return { status: 'wait', msg: 'Жду окно оприходования…' };
-    if (st.s.clicked) return { status: 'error', msg: 'Окно оприходования не открылось. ' + alertText() };
+    var manBtn = findMainBtn(RX_MANUAL_POS) || findBtn(RX_MANUAL_POS);
+    if (!manBtn) return { status: 'wait', msg: 'Жду кнопку «Ручное оприходование (поз.)»…' };
     st.s.clicked = Date.now();
-    click(findBtn(RX_MANUAL_POS));
-    return { status: 'acted', msg: 'Нажимаю «Ручное оприходование (поз.)»', warn: r.warn };
+    click(manBtn);
+    return { status: 'acted', msg: 'Нажимаю «Ручное оприходование (поз.)»', warn: (r.warn || []).concat(r.info || []) };
   }
 
   // ---------- шаг 3: окно «Оприходование» ----------
