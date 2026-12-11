@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 8) return;
-  window.__cgAutoVer = 8;
+  if (window.__cgAutoVer === 9) return;
+  window.__cgAutoVer = 9;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -36,6 +36,12 @@
   function click(e){
     try { e.scrollIntoView({ block: 'center' }); } catch (x) {}
     e.click();
+  }
+  function clickFull(e){
+    try { e.scrollIntoView({ block: 'center' }); } catch (x) {}
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(t){
+      try { e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); } catch (x) {}
+    });
   }
   function fire(el, types){
     types.forEach(function(t){
@@ -115,6 +121,8 @@
   var RX_L_TRUCK = /^госномер грузовика$|^lkw.?kennzeichen$/;
   var RX_L_DATE = /^дата поставки$|^anlieferdatum$|^lieferdatum$/;
   var RX_MANUAL_POS = /ручное оприходование\s*\(\s*поз|manuelle.*\(\s*pos/;
+  // кнопка в шапке накладной (без «(Pos)»): оприходует все открытые позиции, выбирать ничего не нужно
+  var RX_MANUAL_ALL = /^manuelle vereinnahmung\s+offener|^ручное оприходование\s+(открыт|остав)/;
   var RX_PROCESS = /^обработать$|^verarbeit/;
   var RX_RESET = /^сбросить$|^zurücksetzen$/;
   var RX_BOOK = /^провести$|^buchen$/;
@@ -123,7 +131,7 @@
     if (findBtn(RX_PROCESS) && findBtn(RX_RESET)) return 'collect';
     if (findBtn(RX_BOOK)) return 'goodsin';
     if (findBtn(RX_SUBMIT_NOTE) && findBtn(/^отмена$|^abbrechen$/)) return 'addnote';
-    if (findBtn(RX_MANUAL_POS)) return 'note';
+    if (findBtn(RX_MANUAL_ALL) || findBtn(RX_MANUAL_POS)) return 'note';
     if (findBtn(RX_ADD_NOTE_POS)) return 'order';
     var t = title();
     if (/^(заказы|bestellungen)$/.test(t) && searchInput()) return 'orders';
@@ -332,9 +340,9 @@
   function waitForm(st, rx, errText){
     var el = Date.now() - st.s.clicked;
     if (el > 45000) return { status: 'error', msg: errText + ' за ' + Math.round(el / 1000) + ' с. ' + alertText() + (openMenuVisible() ? ' Открылся выпадающий список (нажалась стрелка).' : '') };
-    if (el > 18000 && !st.s.reclick && !busy() && !alertText()) {
+    if (el > 9000 && (st.s.reclickN || 0) < 2 && Date.now() - (st.s.reclick || 0) > 8000 && !busy() && !alertText()) {
       var b2 = findMainBtn(rx);
-      if (b2) { st.s.reclick = Date.now(); click(b2); return { status: 'acted', msg: 'Страница не отреагировала — нажимаю кнопку ещё раз…' }; }
+      if (b2) { st.s.reclick = Date.now(); st.s.reclickN = (st.s.reclickN || 0) + 1; if (st.s.reclickN > 1) clickFull(b2); else click(b2); return { status: 'acted', msg: 'Страница не отреагировала — нажимаю кнопку ещё раз…' }; }
     }
     return { status: 'wait', msg: 'Сайт обрабатывает… ' + Math.round(el / 1000) + ' с' };
   }
@@ -431,31 +439,38 @@
     ];
     var warn = [];
     if (!st.s.filled) {
-      // форма рисуется не сразу: пока нужных полей нет, ждём (раньше сразу писалось «поле не найдено»)
+      // форма рисуется не сразу: пока нужных полей нет, ждём до ~17 с. Предупреждение — только если поля так и не появились
       var missing = f.some(function(x){ return x.v && !inputByLabel(x.rx); });
-      if (missing && bump(st, 'formwait') <= 10) return { status: 'wait', msg: 'Жду форму накладной…' };
+      if (missing && bump(st, 'formwait') <= 25) return { status: 'wait', msg: 'Жду форму накладной…' };
       f.forEach(function(x){
         if (!x.v) return;
         var el = inputByLabel(x.rx);
-        if (!el) { warn.push('Поле «' + x.n + '» не найдено — заполните вручную.'); return; }
-        setValue(el, x.v);
+        if (el) setValue(el, x.v);
       });
       st.s.filled = Date.now();
-      return { status: 'acted', msg: 'Заполняю данные накладной…', warn: warn };
+      return { status: 'acted', msg: 'Заполняю данные накладной…' };
     }
     if (Date.now() - st.s.filled < 500) return { status: 'wait', msg: '' };
     if (!st.s.clicked) {
-      var w2 = [], refilled = false;
+      var w2 = [], refilled = false, pending = false;
       f.forEach(function(x){
         if (!x.v) return;
         var el = inputByLabel(x.rx);
-        if (el && norm(el.value) !== norm(x.v)) {
-          if ((st.s.refill || 0) < 2) { setValue(el, x.v); refilled = true; }
+        if (!el) {
+          if (bump(st, 'nf_' + x.n) <= 12) pending = true;
+          else w2.push('Поле «' + x.n + '» не найдено — заполните вручную.');
+          return;
+        }
+        var have = norm(el.value), need = norm(x.v);
+        // дату сайт дописывает временем («11.12.2026 14:22»): начало совпадает — значит принято
+        var okVal = have === need || (x.n === 'дата приема' && have.indexOf(need) === 0);
+        if (!okVal) {
+          if ((st.s.refill || 0) < 4) { setValue(el, x.v); refilled = true; }
           else w2.push('«' + x.n + '»: на сайте «' + el.value + '», а нужно «' + x.v + '» — проверьте.');
         }
       });
-      if (refilled) {
-        st.s.refill = (st.s.refill || 0) + 1;
+      if (refilled || pending) {
+        if (refilled) st.s.refill = (st.s.refill || 0) + 1;
         st.s.filled = Date.now();
         return { status: 'acted', msg: 'Проверяю поля…' };
       }
@@ -471,16 +486,18 @@
 
   // ---------- шаг 2: страница накладной ----------
   function stepNote(job, st){
-    if (st.s.clicked) return waitForm(st, RX_MANUAL_POS, 'Окно оприходования не открылось');
-    var r = selectPositions(job, st);
-    if (r.state === 'error') return { status: 'error', msg: r.msg };
-    if (r.state === 'wait') return { status: 'wait', msg: r.msg };
-    if (r.state === 'acted') return { status: 'acted', msg: r.msg, warn: r.warn };
-    var manBtn = findMainBtn(RX_MANUAL_POS) || findBtn(RX_MANUAL_POS);
-    if (!manBtn) return { status: 'wait', msg: 'Жду кнопку «Ручное оприходование (поз.)»…' };
+    if (st.s.clicked) return waitForm(st, RX_MANUAL_ALL, 'Окно оприходования не открылось');
+    // ничего не отмечаем: кнопка из шапки накладной берёт все открытые позиции
+    if (busy() && bump(st, 'noteBusy') < 20) return { status: 'wait', msg: 'Жду страницу накладной…' };
+    var manBtn = findMainBtn(RX_MANUAL_ALL) || findBtn(RX_MANUAL_ALL);
+    if (!manBtn) {
+      if (bump(st, 'nomanual') > 25) return { status: 'error', msg: 'Не нашёл кнопку «Manuelle Vereinnahmung offener Menge» на странице накладной.' };
+      return { status: 'wait', msg: 'Жду кнопку «Manuelle Vereinnahmung offener Menge»…' };
+    }
+    if (bump(st, 'noteSettle') < 2) return { status: 'wait', msg: 'Страница накладной открыта…' };
     st.s.clicked = Date.now();
     click(manBtn);
-    return { status: 'acted', msg: 'Нажимаю «Ручное оприходование (поз.)»', warn: (r.warn || []).concat(r.info || []) };
+    return { status: 'acted', msg: 'Нажимаю «Manuelle Vereinnahmung offener Menge»' };
   }
 
   // ---------- шаг 3: окно «Оприходование» ----------
@@ -557,6 +574,7 @@
     return l.length ? l[0] : null;
   }
 
+  var EURO_RX = 'euro|europal|палл';
   function stepCollect(job, st){
     var rows = collectRows();
     if (!rows.length) {
@@ -592,13 +610,13 @@
           var r = ex[k], j = jr[k];
           if (r.qty) setValue(r.qty, j.qty); else warn.push('«' + it.name + '»: нет поля «Количество».');
           if (j.expiry) { if (r.date) setValue(r.date, j.expiry); else warn.push('«' + it.name + '»: нет поля срока годности.'); }
-          if (r.unit && j.part) { var uo = pickOption(r.unit, null, j.part); if (uo) setSelect(r.unit, uo); }
-          if (r.type && j.typeRx) {
-            var to = pickOption(r.type, j.typeRx, null);
+          if (r.unit) { var uo = pickOption(r.unit, null, 'A'); if (uo) setSelect(r.unit, uo); else warn.push('«' + it.name + '»: в списке «Ladeeinheit» нет варианта A.'); }
+          if (r.type) {
+            var to = pickOption(r.type, EURO_RX, null);
             if (to) setSelect(r.type, to);
             else {
               var have = [].slice.call(r.type.options || []).map(function(o){ return (o.text || '').replace(/\s+/g, ' ').trim(); }).filter(function(t){ return t && !/^выберите/i.test(t); });
-              warn.push('«' + it.name + '»: тип «' + j.pack + '» не найден в списке. На сайте есть: ' + (have.slice(0, 20).join(', ') || 'пусто') + '.');
+              warn.push('«' + it.name + '»: тип Euro не найден в списке. На сайте есть: ' + (have.slice(0, 20).join(', ') || 'пусто') + '.');
             }
           }
         }
@@ -626,73 +644,20 @@
           }
         }
       });
+      rows.forEach(function(r){
+        if (!r.type || !job.items.some(function(it){ return same(it.article, r.article); })) return;
+        var o = r.type.options && r.type.options[r.type.selectedIndex];
+        if (!(o && new RegExp(EURO_RX, 'i').test(o.text || '')) && (st.s.reType || 0) < 3) {
+          var to2 = pickOption(r.type, EURO_RX, null);
+          if (to2) { setSelect(r.type, to2); bad++; st.s.reType = (st.s.reType || 0) + 1; }
+        }
+      });
       if (bad) { st.s.reQty = (st.s.reQty || 0) + 1; st.s.filled = Date.now(); return { status: 'acted', msg: 'Перепроверяю значения…', warn: warn }; }
       st.s.verified = 1;
       return { status: 'acted', msg: 'Значения проверены.', warn: warn };
     }
-    // 4) номера упаковок (имя, отсканированное в приложении)
-    var todo = [];
-    job.items.forEach(function(it){
-      var ex = rows.filter(function(r){ return same(r.article, it.article); });
-      var jr = sortedJobRows(it);
-      for (var k = 0; k < jr.length && k < ex.length; k++) if (jr[k].packName) todo.push({ row: ex[k], name: jr[k].packName, id: it.article + '#' + k });
-    });
-    var pn = st.s.pn || 0;
-    if (pn < todo.length) {
-      var t = todo[pn];
-      if (!st.s.pnStage) {
-        if (!t.row.enter) { st.s.pn = pn + 1; return { status: 'acted', msg: '', warn: ['Нет кнопки «Ввод» для номера упаковки ' + t.name + ' — введите вручную.'] }; }
-        st.s.pnInputs = all('input', t.row.el).length;
-        st.s.pnStage = 1; st.s.pnAt = Date.now();
-        click(t.row.enter);
-        return { status: 'acted', msg: 'Ввожу номер упаковки ' + t.name + '…' };
-      }
-      if (st.s.pnStage === 1) {
-        var mi = modalInput();
-        var inl = null;
-        if (!mi) { var ins = all('input', t.row.el).filter(function(e){ return vis(e) && !e.disabled; }); if (ins.length > st.s.pnInputs) inl = ins[ins.length - 1]; }
-        var target = mi || inl;
-        if (target) {
-          setValue(target, t.name);
-          try { target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
-          try { target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', keyCode: 13, which: 13, bubbles: true })); } catch (x) {}
-          var mr = modalRoot();
-          if (mr) {
-            var ok = findBtn(/^(ok|ввод|применить|готово|да|übernehmen|bestätigen|speichern|ja)$/, mr);
-            if (ok) click(ok);
-          }
-          st.s.pnStage = 2; st.s.pnAt = Date.now();
-          return { status: 'acted', msg: 'Подтверждаю номер упаковки…' };
-        }
-        if (Date.now() - st.s.pnAt > 4000) {
-          st.s.pn = pn + 1; st.s.pnStage = 0;
-          return { status: 'acted', msg: '', warn: ['Поле для номера упаковки ' + t.name + ' не открылось — введите вручную.'] };
-        }
-        return { status: 'wait', msg: '' };
-      }
-      if (st.s.pnStage === 2) {
-        if (Date.now() - st.s.pnAt < 900) return { status: 'wait', msg: '' };
-        var w3 = [];
-        if (modalRoot()) {
-          var ok2 = findBtn(/^(ok|закрыть|готово|schließen)$/, modalRoot());
-          if (ok2) click(ok2);
-        }
-        if (txt(t.row.el).indexOf(norm(t.name)) < 0) w3.push('Номер упаковки ' + t.name + ' не появился в строке — проверьте.');
-        st.s.pn = pn + 1; st.s.pnStage = 0;
-        return { status: 'acted', msg: '', warn: w3 };
-      }
-    }
-    // 5) обработать
-    if (modalRoot()) return { status: 'wait', msg: 'Жду закрытия окна…' };
-    if (!st.s.clicked) {
-      var pb = findBtn(RX_PROCESS);
-      if (!pb) return { status: 'wait', msg: 'Жду кнопку «Обработать»…' };
-      st.s.clicked = Date.now();
-      click(pb);
-      return { status: 'acted', msg: 'Нажимаю «Обработать»' };
-    }
-    if (Date.now() - st.s.clicked > 15000) return { status: 'error', msg: 'После «Обработать» страница прихода не открылась. ' + alertText() };
-    return { status: 'wait', msg: 'Жду страницу прихода товара…' };
+    // 4) всё заполнено: «Verarbeiten» НЕ нажимаем — дальше человек сам
+    return { status: 'done', msg: 'Готово: количество, срок годности и тип A / Euro заполнены. Проверьте и нажмите «Verarbeiten» сами.', warn: warn };
   }
 
   // ---------- шаг 4: «Приход товара», кнопка «Провести» ----------
@@ -1072,9 +1037,9 @@
       else if (st.phase === 'addnote') res = stepAddNote(job, st);
       else if (st.phase === 'note') res = stepNote(job, st);
       else if (st.phase === 'collect') {
-        // по умолчанию автоматика приводит человека в окно «Vereinnahmung» (Ladeeinheit, Typ) и останавливается:
-        // дальше человек выбирает EURO / Karton и жмёт «Verarbeiten» сам. Старое заполнение — только при job.fill === true
-        if (job.fill === true) res = stepCollect(job, st);
+        // окно «Vereinnahmung»: вписываем количество и срок годности, везде выбираем A / Euro и останавливаемся;
+        // «Verarbeiten» жмёт человек. Отключить заполнение можно только явным job.fill === false
+        if (job.fill !== false) res = stepCollect(job, st);
         else res = { status: 'done', msg: 'Окно «Vereinnahmung» открыто. Выберите Ladeeinheit и Typ (EURO / Karton), срок годности и нажмите «Verarbeiten» сами.' };
       }
       else res = stepGoodsIn();

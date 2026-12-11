@@ -40,10 +40,11 @@ import java.util.Locale
 import kotlin.coroutines.resume
 
 /*
- * «Далее» в приёме товаров: сайт Coglas проходит все шаги сам (скрипт assets/coglas/auto.js):
- * заказ → выбор позиций → «Добавить накладную … (поз.)» → данные накладной → «Добавить товарную накладную» →
- * выбор позиций → «Ручное оприходование (поз.)» → срок, количество, тип, номер упаковки (разделение строк) → «Обработать».
- * На странице «Приход товара» работа останавливается: кнопку «Провести» (Buchen) нажимает только человек.
+ * «Далее» в приёме товаров: сайт Coglas проходит шаги сам (скрипт assets/coglas/auto.js):
+ * заказ → выбор позиций → «Lieferschein mit offener Bestellmenge hinzufügen (Pos)» → номер накладной и грузовик →
+ * «Lieferschein hinzufügen» → на странице накладной БЕЗ выбора позиций «Manuelle Vereinnahmung offener Menge» →
+ * в окне «Vereinnahmung» количество, срок годности и везде A / Euro. На этом автоматика заканчивается:
+ * «Verarbeiten» и «Buchen» нажимает только человек.
  */
 object CoglasAuto {
     var visible by mutableStateOf(false)
