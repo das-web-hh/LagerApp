@@ -99,7 +99,10 @@ object ManualPlan {
         lines.firstOrNull { nameKey(it.name) == nk }?.let { return it }
         val sig = ProductMatch.sigOf(name, null)
         val sim = lines.filter { ProductMatch.same(sig, ProductMatch.sigOf(it.name, null)) }
-        return if (sim.size == 1) sim[0] else null
+        if (sim.size == 1) return sim[0]
+        if (sim.size > 1) return null
+        // нестрогая сверка: тот же размер и название совпало на 40%+ (единственный подходящий — на 30%+)
+        return ProductMatch.pickFuzzy(name, lines.map { it to it.name }) { nameKey(it.name) }
     }
 
     fun toJson(l: List<PlanLine>): JSONArray {

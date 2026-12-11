@@ -15,8 +15,8 @@
   if (window.__cgGtinVer === 1) return;
   window.__cgGtinVer = 1;
 
-  var ITEM_TIMEOUT = 40000;   // на один товар (поиск + открытие карточки + чтение)
-  var SEARCH_WAIT = 6000;     // сколько ждём результат одного варианта запроса
+  var ITEM_TIMEOUT = 100000;   // на один товар (поиск + открытие карточки + чтение)
+  var SEARCH_WAIT = 4500;     // сколько ждём результат одного варианта запроса
 
   // ---------- помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[­​ ]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -98,43 +98,120 @@
     return !!(searchInput() || searchButton() || resultRows().length);
   }
 
+  // ---------- размеры: вес, объём, длина ----------
+  var UNIT_RX = 'kg|mg|ml|cl|cm|mm|ltr|liter|litre|lt|zoll|inch|in|g|l|m|stk|pcs|кг|мг|мл|см|мм|л|г|шт|дюйм[а-яё]*|литр[а-яё]*';
+  function sizeRx(){ return new RegExp('((?:\\d+(?:[.,]\\d+)?\\s*[x×*]\\s*)*\\d+(?:[.,]\\d+)?)\\s*(' + UNIT_RX + '|"|″|”)(?![a-zäöüßа-яё])', 'gi'); }
+  function unitKind(u){
+    u = String(u).toLowerCase();
+    var m = { kg: ['m', 1000], 'кг': ['m', 1000], g: ['m', 1], 'г': ['m', 1], mg: ['m', 0.001], 'мг': ['m', 0.001],
+      l: ['v', 1000], lt: ['v', 1000], ltr: ['v', 1000], liter: ['v', 1000], litre: ['v', 1000], 'л': ['v', 1000],
+      ml: ['v', 1], 'мл': ['v', 1], cl: ['v', 10], cm: ['d', 10], 'см': ['d', 10], mm: ['d', 1], 'мм': ['d', 1], m: ['d', 1000],
+      zoll: ['d', 25.4], inch: ['d', 25.4], 'in': ['d', 25.4], '"': ['d', 25.4], '″': ['d', 25.4], '”': ['d', 25.4],
+      stk: ['p', 1], pcs: ['p', 1], 'шт': ['p', 1] };
+    if (m[u]) return m[u];
+    if (/^дюйм/.test(u)) return ['d', 25.4];
+    if (/^литр/.test(u)) return ['v', 1000];
+    return null;
+  }
+  // размеры текста в базовых единицах (граммы, мл, мм, штуки): «25 kg» = «25000 g», «1 Liter» = «1000 ml»
+  function sizesOf(s){
+    var out = {}, rx = sizeRx(), m;
+    s = String(s || '');
+    while ((m = rx.exec(s))) {
+      var k = unitKind(m[2]);
+      if (!k) continue;
+      m[1].split(/[x×*]/).forEach(function(part){
+        var v = parseFloat(part.replace(',', '.'));
+        if (isNaN(v)) return;
+        var base = v * k[1];
+        out[k[0] + (k[0] === 'd' ? String(Math.round(base / 2) * 2) : base.toFixed(3))] = 1;
+      });
+    }
+    return out;
+  }
+  function sizeNums(s){            // только цифры размеров: «25 kg» → 25, «1 Liter» → 1
+    var out = [], rx = sizeRx(), m;
+    while ((m = rx.exec(String(s || '')))) m[1].split(/[x×*]/).forEach(function(p){ p = p.trim().replace(',', '.'); if (p && out.indexOf(p) < 0) out.push(p); });
+    return out;
+  }
+  function anyShared(a, b){ for (var k in a) if (b[k]) return true; return false; }
+  function hasKeys(o){ for (var k in o) return true; return false; }
+  var PACKW = /\b(sack|säcke|sacke|karton|eimer|dose|flasche|kanister|beutel|fass|box|bag|btl|tube|packung|pack)\b/gi;
+  // слова названия без веса/размера и упаковки, по порядку
+  function nameWords(name){
+    var t = String(name || '').replace(sizeRx(), ' ').replace(PACKW, ' ');
+    return t.split(/[^a-zA-Z0-9äöüßÄÖÜа-яёА-ЯЁ]+/).filter(function(w){ return w.length >= 3; })
+      .filter(function(w, i, a){ return a.map(function(x){ return x.toLowerCase(); }).indexOf(w.toLowerCase()) === i; });
+  }
+
   // ---------- варианты запроса ----------
+  // Порядок: артикул → название как есть → все слова + только цифры веса («25 kg» → 25) → все слова →
+  // сочетания слов по убыванию (1-2, 2-3, 1-3 …) → по одному слову. Вес/объём вместо «25 kg» ставится как «25».
   function queries(it){
     var out = [];
     function add(q){ q = String(q || '').replace(/\s+/g, ' ').trim(); if (q.length >= 3 && out.indexOf(q) < 0) out.push(q); }
     var name = String(it.name || '').replace(/\s+á\s+/gi, ' ').replace(/\s+/g, ' ').trim();
     if (it.article) add(it.article);
     add(name);
-    // без веса/объёма и вида упаковки
-    add(name.replace(/\b(sack|karton|eimer|dose|flasche|kanister|beutel|fass|box|bag|btl)\b/gi, ' ')
-            .replace(/\d+(?:[.,]\d+)?\s*(?:kg|g|ml|l|ltr|stk|st)\b/gi, ' '));
-    var w = name.split(' ').filter(Boolean);
-    if (w.length > 2) add(w.slice(0, 2).join(' '));
+    var w = nameWords(name).slice(0, 5);
+    var num = sizeNums(name).join(' ');
+    if (w.length) {
+      add(w.join(' ') + (num ? ' ' + num : ''));
+      add(w.join(' '));
+    }
+    // сочетания по k слов: сначала соседние (1-2, 2-3), потом дальние (1-3); максимум 4 слова в сочетании
+    function combos(n, k){
+      var res = [];
+      (function rec(start, cur){
+        if (cur.length === k) { res.push(cur.slice()); return; }
+        for (var i = start; i < n; i++) { cur.push(i); rec(i + 1, cur); cur.pop(); }
+      })(0, []);
+      res.sort(function(a, b){ return (a[k - 1] - a[0]) - (b[k - 1] - b[0]) || a[0] - b[0]; });
+      return res;
+    }
+    for (var k = Math.min(w.length - 1, 4); k >= 2; k--) {
+      combos(w.length, k).forEach(function(c){
+        var q = c.map(function(i){ return w[i]; }).join(' ');
+        add(q + (num ? ' ' + num : ''));
+        add(q);
+      });
+    }
+    if (w.length > 1) w.forEach(function(x){ add(x + (num ? ' ' + num : '')); add(x); });
+    if (out.length > 16) out.length = 16;
     return out;
   }
 
   // ---------- сходство названий ----------
   function tokens(s){
-    return norm(s).split(/[^a-z0-9äöüßа-яё,.]+/).map(function(t){ return t.replace(/^[.,]+|[.,]+$/g, ''); })
+    return norm(s).replace(/(\d)([a-zäöüßа-яё])/g, '$1 $2').replace(/([a-zäöüßа-яё])(\d)/g, '$1 $2')
+      .split(/[^a-z0-9äöüßа-яё,.]+/).map(function(t){ return t.replace(/^[.,]+|[.,]+$/g, ''); })
       .filter(function(t){ return t.length >= 2 || /^\d$/.test(t); });
   }
-  // 1 — название целиком внутри текста строки; иначе доля слов названия, найденных в строке (слово целиком, не часть слова:
-  // «25» не находится в «125»). Если в строке нет хотя бы одного числа из названия (вес, объём) — это другой товар.
+  function wordHit(a, b){
+    if (a === b) return true;
+    var s = a.length <= b.length ? a : b, l = a.length <= b.length ? b : a;
+    return s.length >= 4 && l.indexOf(s) >= 0;
+  }
+  // 1 — название целиком внутри текста строки. Иначе: размер (вес, объём, длина) должен совпасть с размером строки
+  // (с пересчётом единиц), и тогда считается доля слов названия, найденных в строке (слово целиком или часть длинного слова).
+  // Размер в названии есть, а в строке другой или его нет — это другой товар (оценка не выше 0.2).
   function score(name, text){
     var kn = key(name), kt = key(text);
     if (!kn) return 0;
     if (kt.indexOf(kn) >= 0) return 1;
-    var tk = tokens(name).map(function(t){ return t.replace(',', '.'); });
-    if (!tk.length) return 0;
-    var have = {};
-    tokens(text).forEach(function(t){ have[t.replace(',', '.')] = 1; });
-    var hit = 0, numMiss = false;
-    for (var i = 0; i < tk.length; i++) {
-      if (have[tk[i]]) hit++;
-      else if (/^\d/.test(tk[i])) numMiss = true;
-    }
-    var sc = hit / tk.length;
-    return numMiss ? Math.min(sc, 0.4) : sc;
+    var sn = sizesOf(name), st2 = sizesOf(text);
+    var sizeMiss = hasKeys(sn) && !anyShared(sn, st2);
+    var words = tokens(String(name).replace(sizeRx(), ' ').replace(PACKW, ' ')).filter(function(t){ return !/^\d+([.,]\d+)?$/.test(t) || t.length >= 1; });
+    words = words.filter(function(t){ return t.length >= 2; });
+    if (!words.length) return sizeMiss ? 0 : (hasKeys(sn) ? 0.5 : 0);
+    var have = tokens(String(text).replace(sizeRx(), ' ')).map(function(t){ return t.replace(',', '.'); });
+    var hit = 0;
+    words.forEach(function(t){
+      t = t.replace(',', '.');
+      for (var i = 0; i < have.length; i++) if (wordHit(t, have[i])) { hit++; return; }
+    });
+    var sc = hit / words.length;
+    return sizeMiss ? Math.min(sc, 0.2) : sc;
   }
 
   // ---------- строки результата ----------
@@ -169,13 +246,16 @@
   }
   function pickRow(name){
     var rows = resultRows();
-    var best = null, bs = -1, bl = 1e9;
+    var best = null, bs = -1, bl = 1e9, scs = [];
     rows.forEach(function(r){
       var t = txt(r);
       var sc = score(name, t);
+      scs.push(sc);
       if (sc > bs || (sc === bs && t.length < bl)) { best = r; bs = sc; bl = t.length; }
     });
-    return { row: best, score: bs, count: rows.length };
+    // сколько строк подходит почти так же хорошо (разные товары — не угадываем)
+    var rivals = scs.filter(function(x){ return x >= bs - 0.05; }).length - 1;
+    return { row: best, score: bs, count: rows.length, rivals: rivals };
   }
   // самый маленький элемент строки с названием: на него и нажимаем
   function clickTarget(row, name){
@@ -324,7 +404,8 @@
     var waited = now - st.s.sentAt;
     if (waited < 1200) return { status: 'wait', msg: label + ' · жду результат…' };
     var pr = pickRow(it.name);
-    var okRow = pr.row && (pr.score >= 0.75 || (pr.count === 1 && pr.score >= 0.5));
+    // берём строку: название совпало ≥ 45% и размер сошёлся; либо в результате одна-единственная строка и совпало ≥ 30% (размер сошёлся)
+    var okRow = pr.row && (pr.score >= 1 || (pr.score >= 0.45 && pr.rivals === 0) || (pr.count === 1 && pr.score >= 0.3));
     if (!okRow) {
       if (waited < SEARCH_WAIT) return { status: 'wait', msg: label + ' · жду результат…' };
       st.s.qi = qi + 1;   // следующий вариант запроса

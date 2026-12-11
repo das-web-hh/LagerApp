@@ -937,10 +937,15 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
      */
     fun fillBarcodesFromCatalog() {
         val db = ProductDb.get(app)
+        var withCodes: List<Product>? = null
         for (r in items.toList()) {
             if (r.barcode.isNotBlank() || r.name.isBlank()) continue
             val p = (if (r.productId.isNotEmpty()) db.getProduct(r.productId) else null) ?: db.findByName(r.name.trim())
-            if (p != null && p.barcode.isNotBlank()) { r.barcode = p.barcode; r.barcodeSoft = false }
+            if (p != null && p.barcode.isNotBlank()) { r.barcode = p.barcode; r.barcodeSoft = false; continue }
+            // точного названия нет: ищем в каталоге по размеру и похожему названию
+            val pool = withCodes ?: db.allProducts().filter { it.barcode.isNotBlank() }.also { withCodes = it }
+            val fz = ProductMatch.pickFuzzy(r.name, pool.map { it to it.name }) { it.barcode.trim().trimStart('0') }
+            if (fz != null) { r.barcode = fz.barcode; r.barcodeSoft = true }
         }
         fillTwins()
     }
@@ -1118,7 +1123,11 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
                 if (codes.size > 1) continue
                 val sig = ProductMatch.sigOf(r.name, r.parts)
                 val sim = sigs.filter { ProductMatch.same(sig, it.second) }.map { it.first.gtin }.distinct()
-                if (sim.size == 1) { r.barcode = sim[0]; r.barcodeSoft = true; similar++ }
+                if (sim.size == 1) { r.barcode = sim[0]; r.barcodeSoft = true; similar++; continue }
+                if (sim.size > 1) continue
+                // нестрогая сверка: размер (вес/объём/длина) совпал, название — хотя бы на 40% (единственный подходящий — на 30%)
+                val fz = ProductMatch.pickFuzzy(r.name, withCode.map { it to it.name }) { it.gtin }
+                if (fz != null) { r.barcode = fz.gtin; r.barcodeSoft = true; similar++ }
             }
         }
         siteExact += exact

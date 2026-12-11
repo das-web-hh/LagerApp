@@ -145,6 +145,111 @@ object ProductMatch {
 
     fun same(a: Sig, b: Sig): Boolean = scoreBrandAware(a, b) > 0.0
 
+    // ---------------- нестрогая сверка: размер главнее названия ----------------
+
+    /** Название совпало не меньше чем на столько (при совпавшем размере) — берём. */
+    const val FUZZY_NAME = 0.40
+    /** Если подходящий по размеру товар в списке один-единственный — хватает и такого совпадения названия. */
+    const val FUZZY_ALONE = 0.30
+
+    private val UNIT_RX = "kg|mg|ml|cl|cm|mm|ltr|liter|litre|lt|zoll|inch|in|g|l|m|stk|pcs|кг|мг|мл|см|мм|л|г|шт|дюйм\\p{L}*|литр\\p{L}*"
+    private val SIZE_ANY = Regex(
+        "((?:\\d+(?:[.,]\\d+)?\\s*[x×*]\\s*)*\\d+(?:[.,]\\d+)?)\\s*(" + UNIT_RX + "|\"|″|”)(?![\\p{L}])",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun unitKind(u: String): Pair<String, Double>? = when (u.lowercase()) {
+        "kg", "кг" -> "m" to 1000.0
+        "g", "г" -> "m" to 1.0
+        "mg", "мг" -> "m" to 0.001
+        "l", "lt", "ltr", "liter", "litre", "л" -> "v" to 1000.0
+        "ml", "мл" -> "v" to 1.0
+        "cl" -> "v" to 10.0
+        "cm", "см" -> "d" to 10.0
+        "mm", "мм" -> "d" to 1.0
+        "m" -> "d" to 1000.0
+        "zoll", "inch", "in", "\"", "″", "”" -> "d" to 25.4
+        "stk", "pcs", "шт" -> "p" to 1.0
+        else -> when {
+            u.lowercase().startsWith("дюйм") -> "d" to 25.4
+            u.lowercase().startsWith("литр") -> "v" to 1000.0
+            else -> null
+        }
+    }
+
+    /** Размеры из названия в базовых единицах: вес (г), объём (мл), длина (мм), штуки. «25 kg» = «25000 g», «1 литр» = «1000 ml», «6,6 дюйм» ≈ «168 мм». */
+    fun sizesOf(name: String): Set<String> {
+        val out = HashSet<String>()
+        for (m in SIZE_ANY.findAll(name)) {
+            val (k, mul) = unitKind(m.groupValues[2]) ?: continue
+            for (part in m.groupValues[1].split(Regex("[x×*]"))) {
+                val v = part.trim().replace(',', '.').toDoubleOrNull() ?: continue
+                // длина: округляем до 2 мм, чтобы 6,6 дюйма (167,6 мм) и 168 мм считались одним размером
+                val base = v * mul
+                out.add(k + (if (k == "d") String.format(Locale.ROOT, "%.0f", Math.round(base / 2.0) * 2.0) else String.format(Locale.ROOT, "%.3f", base)))
+            }
+        }
+        return out
+    }
+
+    private fun looseTokens(name: String): List<String> =
+        SIZE_ANY.replace(name.lowercase(), " ").split(SPLIT)
+            .filter { it.length >= 2 && it !in PACKWORDS }
+            .distinct()
+
+    private fun tokHit(a: String, b: String): Boolean {
+        if (lev1(a, b)) return true
+        // составные слова: «kraftpaket» ⊂ «agrobskraftpaket»
+        val (s, l) = if (a.length <= b.length) a to b else b to a
+        return s.length >= 4 && l.contains(s)
+    }
+
+    /** Доля совпавших слов (Dice): 1.0 — одинаковые наборы слов, 0 — ничего общего. Вес, объём и размеры в расчёт не входят. */
+    fun looseNameSim(a: String, b: String): Double {
+        val ta = looseTokens(a)
+        val tb = looseTokens(b).toMutableList()
+        if (ta.isEmpty() || tb.isEmpty()) return 0.0
+        var hit = 0
+        for (t in ta) {
+            val j = tb.indexOfFirst { tokHit(t, it) }
+            if (j >= 0) { hit++; tb.removeAt(j) }
+        }
+        return 2.0 * hit / (ta.size + looseTokens(b).size)
+    }
+
+    /**
+     * Лучший по смыслу вариант из списка, когда точного названия нет.
+     *  1. Размер (вес/объём/длина) должен совпасть. Если в названии есть размер, а у варианта его нет или он другой — вариант не подходит.
+     *  2. Название совпало не меньше чем на 40% — берём лучший (если два разных кода подходят почти одинаково — не угадываем).
+     *  3. Подходящий по размеру вариант один-единственный и название совпало хотя бы на 30% — берём его.
+     * Если в названии размера нет, нужно почти полное совпадение слов (70%).
+     * key — код/артикул варианта: два варианта с одним key считаются одним товаром.
+     */
+    fun <T> pickFuzzy(name: String, cands: List<Pair<T, String>>, key: (T) -> String): T? {
+        val sa = sizesOf(name)
+        val scored = ArrayList<Pair<T, Double>>()
+        for ((c, n) in cands) {
+            val sb = sizesOf(n)
+            val sizeOk = if (sa.isEmpty()) true else sb.isNotEmpty() && sa.any { it in sb }
+            if (!sizeOk) continue
+            val sim = looseNameSim(name, n)
+            if (sim > 0.0) scored.add(c to sim)
+        }
+        if (scored.isEmpty()) return null
+        val need = if (sa.isEmpty()) 0.7 else FUZZY_NAME
+        val alone = if (sa.isEmpty()) 0.7 else FUZZY_ALONE
+        val keys = scored.map { key(it.first) }.distinct()
+        if (keys.size == 1) {
+            val best = scored.maxByOrNull { it.second }!!
+            return if (best.second >= alone) best.first else null
+        }
+        val ok = scored.filter { it.second >= need }
+        if (ok.isEmpty()) return null
+        val top = ok.maxByOrNull { it.second }!!
+        val rival = ok.any { key(it.first) != key(top.first) && it.second >= top.second - 0.05 }
+        return if (rival) null else top.first
+    }
+
     /** Лучший товар каталога; если два разных кода почти одинаково подходят — ничего (не рискуем). */
     fun best(row: Sig, catalog: List<Pair<Product, Sig>>): Product? {
         var top: Product? = null
