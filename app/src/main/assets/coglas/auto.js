@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 6) return;
-  window.__cgAutoVer = 6;
+  if (window.__cgAutoVer === 7) return;
+  window.__cgAutoVer = 7;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -231,8 +231,11 @@
         }
         var elapsed = now - S.t;
         var vr = posRows();
-        var mine = vr.filter(function(r){ return same(r.article, it.article); });
-        var onlyMine = vr.length > 0 && vr.length === mine.length;
+        var mine0 = vr.filter(function(r){ return same(r.article, it.article); });
+        // одну и ту же строку сайт может показать дважды (вложенные блоки / старый и новый результат): одинаковый текст — одна позиция
+        var seenT = {}, mine = [];
+        mine0.forEach(function(r){ var k = txt(r.el); if (!seenT[k]) { seenT[k] = 1; mine.push(r); } });
+        var onlyMine = vr.length > 0 && mine0.length === vr.length;
         if (mine.length && (onlyMine || elapsed > 2500) && elapsed > 600) {
           // если артикул встретился несколько раз — берём незавершённые, иначе все
           var pick = mine.filter(function(r){ return !r.done; });
@@ -271,10 +274,21 @@
       if (!S.found) return { state: 'error', msg: 'Принимаемых позиций нет в этом списке (проверьте артикулы).' };
       var c = selectedCount();
       if (c !== null && c !== S.found) {
-        if (bump(st, 'chk') > 8) return { state: 'error', msg: 'Выбрано на сайте: ' + c + ', нужно: ' + S.found + '. Проверьте список.' };
+        if (bump(st, 'chk') > 8) { S.stage = 'plain'; return { state: 'acted', msg: 'Проверяю отметки в списке…' }; }
         return { state: 'wait', msg: 'Проверяю выбор…' };
       }
       return { state: 'ready', msg: '', warn: S.miss.length ? ['Не найдены артикулы: ' + S.miss.join(', ')] : [] };
+    }
+    // 4) запасной вариант: отметки в видимом списке выставляем по артикулам (идемпотентно), потом сверяем счётчик
+    if (S.stage === 'plain') {
+      var pr = selectPositionsPlain(job, st);
+      if (pr.state === 'ready') {
+        var c2 = selectedCount();
+        var need = posRows().filter(function(r){ return wantedArticle(job, r.article); }).length;
+        if (c2 !== null && c2 !== need && bump(st, 'chk2') > 6) return { state: 'error', msg: 'Выбрано на сайте: ' + c2 + ', нужно: ' + need + '. Проверьте список.' };
+        if (c2 !== null && c2 !== need) return { state: 'wait', msg: 'Проверяю выбор…' };
+      }
+      return pr;
     }
     return { state: 'wait', msg: '' };
   }

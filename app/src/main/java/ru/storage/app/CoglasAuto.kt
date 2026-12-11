@@ -143,6 +143,13 @@ object CoglasAuto {
         status = "Запускаю…"
         note("старт: заказ ${j.orderNumber}")
         job = scope.launch {
+            // автоматика читает немецкие подписи сайта: на время приёма отключаем русский перевод (страница перезагрузится по-немецки)
+            if (CoglasWeb.trOn) {
+                note("перевод сайта выключен: автоматика работает на немецком")
+                status = "Переключаю сайт на немецкий…"
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { CoglasWeb.setTranslate(app, false) }
+                delay(3500)
+            }
             // всегда свежий скрипт: на странице мог остаться старый (версия проверяется внутри файла)
             js(CoglasWeb.asset(app, "auto.js"))
             var st = "{\"phase\":\"order\",\"s\":{}}"
