@@ -276,7 +276,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     BackHandler(onBack = onBack)
     BackHandler(enabled = showCheck) { showCheck = false }
     if (showCheck) {
-        ManualCheckScreen(session, onBack = { showCheck = false }, onRecon = { showRecon = true }, onSave = { showDialog = true })
+        ManualCheckScreen(session, receiver, onBack = { showCheck = false }, onRecon = { showRecon = true }, onSave = { showDialog = true })
     } else Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.focusProperties { canFocus = false }) { Text("‹ Список") }

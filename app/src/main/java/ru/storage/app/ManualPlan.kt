@@ -447,8 +447,11 @@ private fun checkText(s: ManualSession, lines: List<CheckLine>): String {
 
 /** «Сверка товаров»: полный список таблицей, без изменений; расхождения сверху. Отсюда — сверка с сайтом и сохранение приёма. */
 @Composable
-fun ManualCheckScreen(s: ManualSession, onBack: () -> Unit, onRecon: () -> Unit, onSave: () -> Unit) {
+fun ManualCheckScreen(s: ManualSession, receiver: String, onBack: () -> Unit, onRecon: () -> Unit, onSave: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var pdfBusy by remember { mutableStateOf(false) }
+    var pdfErr by remember { mutableStateOf("") }
     val lines = remember { buildCheck(s) }
     var onlyDiff by remember { mutableStateOf(false) }
     val diffs = lines.count { it.status == 1 }
@@ -512,15 +515,29 @@ fun ManualCheckScreen(s: ManualSession, onBack: () -> Unit, onRecon: () -> Unit,
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(onClick = {
-                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_TEXT, checkText(s, lines))
+            OutlinedButton(enabled = !pdfBusy, onClick = {
+                pdfBusy = true; pdfErr = ""
+                val start = s.createdAt
+                val end = System.currentTimeMillis()
+                scope.launch {
+                    try {
+                        val ls = ManualReport.lines(s)
+                        val bytes = withContext(Dispatchers.Default) { ManualReport.build(s, ls, receiver, start, end) }
+                        ManualReport.share(ctx, s, bytes)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        pdfErr = "PDF не создан: " + (e.message ?: e.javaClass.simpleName) + ". Отправляю текстом."
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, checkText(s, lines))
+                        }
+                        ctx.startActivity(android.content.Intent.createChooser(send, "Поделиться").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } finally { pdfBusy = false }
                 }
-                ctx.startActivity(android.content.Intent.createChooser(send, "Поделиться").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }, modifier = Modifier.weight(1f)) { Text("Поделиться") }
+            }, modifier = Modifier.weight(1f)) { Text(if (pdfBusy) "PDF…" else "Поделиться PDF") }
             OutlinedButton(onClick = onRecon, modifier = Modifier.weight(1f)) { Text("С сайтом") }
         }
+        if (pdfErr.isNotBlank()) Text(pdfErr, color = red, fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
         Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) { Text("Сохранить приём") }
     }
