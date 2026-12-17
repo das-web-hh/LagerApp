@@ -1,0 +1,326 @@
+package ru.storage.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlin.concurrent.thread
+
+/**
+ * Документ дня: скан накладной, снятый в рабочий день. Партия документов — на весь день, отправители в ней могут быть разные.
+ * file — имя файла в медиа-папке (он же имя на Google Диске); sent — запись уже ушла в базу (Firebase).
+ */
+class DayDoc(val id: String, val file: String, val addedAt: Long, val receiver: String, var sent: Boolean = false) {
+    val day: String get() = ScanLog.dayKey(addedAt)
+}
+
+/**
+ * Документы дня. Каждый скан сразу сохраняется на телефоне и ставится в очередь на Google Диск; запись о нём уходит в базу
+ * вместе с журналом сканов (раз в 5 минут, см. ManualHolder.startSync).
+ * Удалить документ можно только в день скана: на следующий день он остаётся в базе навсегда.
+ */
+object DayDocs {
+    val items = mutableStateListOf<DayDoc>()
+    private var app: Context? = null
+    private var loaded = false
+    /** Удалённые документы, о которых база ещё не знает. */
+    private val gone = HashSet<String>()
+    private val main = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun file(ctx: Context) = File(ctx.applicationContext.filesDir, "day_docs.json")
+
+    fun today(): String = ScanLog.dayKey(System.currentTimeMillis())
+
+    /** Удалять можно только в день скана. */
+    fun canDelete(d: DayDoc): Boolean = d.day == today()
+
+    @Synchronized
+    fun load(ctx: Context) {
+        app = ctx.applicationContext
+        if (loaded) return
+        loaded = true
+        try {
+            val f = file(ctx)
+            if (!f.exists()) return
+            val o = JSONObject(f.readText(Charsets.UTF_8))
+            val a = o.optJSONArray("docs") ?: JSONArray()
+            val list = ArrayList<DayDoc>()
+            for (i in 0 until a.length()) {
+                val j = a.getJSONObject(i)
+                list.add(DayDoc(j.getString("id"), j.getString("f"), j.optLong("t"), j.optString("r"), j.optBoolean("s")))
+            }
+            val g = o.optJSONArray("gone") ?: JSONArray()
+            for (i in 0 until g.length()) gone.add(g.getString(i))
+            main.post { items.clear(); items.addAll(list.sortedByDescending { it.addedAt }) }
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun save() {
+        val ctx = app ?: return
+        try {
+            val a = JSONArray()
+            items.toList().forEach { d -> a.put(JSONObject().put("id", d.id).put("f", d.file).put("t", d.addedAt).put("r", d.receiver).put("s", d.sent)) }
+            val o = JSONObject().put("docs", a).put("gone", JSONArray(gone.toList()))
+            file(ctx).writeText(o.toString(), Charsets.UTF_8)
+        } catch (e: Exception) {
+        }
+    }
+
+    /** Новый документ в партии сегодняшнего дня. Можно вызывать из любого потока. */
+    fun add(ctx: Context, mediaName: String, receiver: String) {
+        load(ctx)
+        val d = DayDoc(UUID.randomUUID().toString(), mediaName, System.currentTimeMillis(), receiver)
+        main.post {
+            if (items.none { it.file == mediaName }) {
+                items.add(0, d)
+                save()
+                syncSoon()
+            }
+        }
+    }
+
+    /** Убрать документ из партии (только в день скана). Файл стирается, если он не нужен приёму как накладная. */
+    fun delete(ctx: Context, d: DayDoc): Boolean {
+        if (!canDelete(d)) return false
+        items.remove(d)
+        if (d.sent) gone.add(d.id)
+        save()
+        syncSoon()
+        val app = ctx.applicationContext
+        scope.launch {
+            try {
+                val db = ProductDb.get(app)
+                val usedAsInvoice = db.allReceipts().any { d.file in it.invoices }
+                if (!usedAsInvoice) Media.discard(app, db, listOf(d.file))
+            } catch (e: Exception) {
+            }
+        }
+        return true
+    }
+
+    @Volatile private var syncing = false
+
+    /** Отправить в базу новые записи и пометки об удалении. Запускается каждые 5 минут и при сворачивании приложения. */
+    fun syncSoon() {
+        if (syncing || app == null) return
+        scope.launch { sync() }
+    }
+
+    private suspend fun sync() {
+        if (Session.user == null || syncing) return
+        syncing = true
+        try {
+            val fs = FirebaseFirestore.getInstance()
+            for (d in items.toList().filter { !it.sent }) {
+                val doc = hashMapOf<String, Any>(
+                    "day" to d.day, "file" to d.file, "addedAt" to d.addedAt, "receiver" to d.receiver,
+                    "deleted" to false, "updatedAt" to System.currentTimeMillis()
+                )
+                withTimeout(25_000) { fs.collection("daydocs").document(d.id).set(doc, SetOptions.merge()).awaitIt() }
+                d.sent = true
+                main.post { save() }
+            }
+            for (id in gone.toList()) {
+                val doc = hashMapOf<String, Any>("deleted" to true, "updatedAt" to System.currentTimeMillis())
+                withTimeout(25_000) { fs.collection("daydocs").document(id).set(doc, SetOptions.merge()).awaitIt() }
+                gone.remove(id)
+                main.post { save() }
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        } finally {
+            syncing = false
+        }
+    }
+
+    // ---------------------------------------------------------------- список товаров за день (для PDF)
+
+    private fun dayStart(day: String): Long =
+        try { SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(day)?.time ?: 0L } catch (e: Exception) { 0L }
+
+    fun dayTitle(day: String): String = dayStart(day).let { if (it == 0L) day else ScanLog.dayTitle(it) }
+
+    /**
+     * Что принято за день, одним списком: приёмки дня + то, что ещё считается в открытом сеансе «Приём вручную».
+     * Один и тот же товар от разных отправителей складывается в общее количество. Вызывать не в главном потоке.
+     */
+    suspend fun dayLines(ctx: Context, day: String): List<ReportLine> {
+        val from = dayStart(day)
+        val cal = Calendar.getInstance().apply { timeInMillis = from; add(Calendar.DAY_OF_YEAR, 1) }
+        val raw = ArrayList<ReportLine>()
+        withContext(Dispatchers.IO) {
+            for (r in ProductDb.get(ctx).receiptsBetween(from, cal.timeInMillis)) {
+                for (ri in r.items) {
+                    val q = parseQ(ri.qty)
+                    if (q <= 0.0) continue
+                    raw.add(ReportLine(ri.name.trim().ifBlank { ri.barcode.ifBlank { "–" } }, true, "", ri.barcode.trim(), q, parseQ(ri.defect), ri.expiry.trim()))
+                }
+            }
+        }
+        for (s in ManualHolder.sessions.toList()) {
+            if (s.removed || ScanLog.dayKey(s.createdAt) != day) continue
+            raw.addAll(ManualReport.lines(s))
+        }
+        val out = LinkedHashMap<String, ReportLine>()
+        val exp = HashMap<String, LinkedHashSet<String>>()
+        for (l in raw) {
+            val k = if (l.barcode.isNotBlank()) "b:" + ManualPlan.zeroless(l.barcode) else "n:" + ManualPlan.nameKey(l.name)
+            if (l.expiry.isNotBlank()) exp.getOrPut(k) { LinkedHashSet() }.add(l.expiry)
+            val ex = out[k]
+            out[k] = if (ex == null) l else ReportLine(
+                ex.name, ex.fromSite && l.fromSite, ex.article.ifBlank { l.article }, ex.barcode.ifBlank { l.barcode },
+                ex.fact + l.fact, ex.defect + l.defect, ""
+            )
+        }
+        return out.entries.map { (k, l) ->
+            ReportLine(l.name, l.fromSite, l.article, l.barcode, l.fact, l.defect, exp[k]?.joinToString(", ") ?: l.expiry)
+        }.sortedBy { it.name.lowercase() }
+    }
+}
+
+/**
+ * Окно «Документы дня»: сканы накладных за день (партия на весь день, отправители разные), открыть, удалить (только в день скана)
+ * и отправить PDF через «Поделиться» (WhatsApp и др.): «список + накладные» или «только список».
+ */
+@Composable
+fun DayDocsScreen(receiver: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    remember { DayDocs.load(ctx); 0 }
+    BackHandler(onBack = onBack)
+    val todayKey = DayDocs.today()
+    var day by remember { mutableStateOf(todayKey) }
+    val days = (DayDocs.items.map { it.day } + todayKey).distinct().sortedDescending()
+    val docs = DayDocs.items.filter { it.day == day }.sortedBy { it.addedAt }
+    var askDelete by remember { mutableStateOf<DayDoc?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf("") }
+    val tf = remember { SimpleDateFormat("HH:mm", Locale.GERMANY) }
+
+    val startScan = rememberDocScannerFor { uri ->
+        thread {
+            try {
+                // кривой скан выравнивается, как и при сканировании с главного экрана
+                val pdf = ScanFix.fix(ctx, uri)
+                val db = ProductDb.get(ctx)
+                val name = Media.importUri(ctx, pdf, db, "IN")
+                Media.uploadPending(ctx, db)
+                if (name != null) DayDocs.add(ctx, name, receiver)
+            } catch (e: Exception) {
+            }
+        }
+    }
+
+    fun sharePdf(withDocs: Boolean) {
+        busy = true; err = ""
+        scope.launch {
+            try {
+                val lines = DayDocs.dayLines(ctx, day)
+                val files = if (withDocs) docs.mapIndexedNotNull { i, d ->
+                    Media.load(ctx, d.file)?.let { f -> ManualReport.DayFile(f, "Anlage ${i + 1}/${docs.size} · ${tf.format(Date(d.addedAt))} Uhr") }
+                } else emptyList()
+                if (withDocs && files.size < docs.size) err = "Не все документы загружены (нет файла на телефоне и на Диске): ${docs.size - files.size}"
+                val bytes = withContext(Dispatchers.Default) { ManualReport.buildDay(DayDocs.dayTitle(day), lines, receiver, docs.size, files) }
+                ManualReport.shareDay(ctx, day, bytes, withDocs)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                err = "PDF не создан: " + (e.message ?: e.javaClass.simpleName)
+            } finally { busy = false }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹ Назад") }
+            Text("Документы дня", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+            items(days) { k ->
+                val label = (if (k == todayKey) "Сегодня · " else "") + DayDocs.dayTitle(k)
+                if (k == day) FilledTonalButton(onClick = { day = k }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text(label) }
+                else OutlinedButton(onClick = { day = k }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text(label) }
+            }
+        }
+        Text(
+            "Документов: ${docs.size}. Удалять можно только в день скана — на следующий день документ остаётся в базе.",
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)
+        )
+        if (day == todayKey) {
+            Button(onClick = startScan, modifier = Modifier.fillMaxWidth()) { Text("Сканировать документ") }
+            Spacer(Modifier.height(8.dp))
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            itemsIndexed(docs) { i, d ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Документ ${i + 1} · ${tf.format(Date(d.addedAt))}", fontWeight = FontWeight.Medium)
+                            Text(
+                                (if (d.sent) "в базе" else "уйдёт в базу в течение 5–10 минут") + (if (d.receiver.isNotBlank()) " · " + d.receiver else ""),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        TextButton(onClick = {
+                            scope.launch {
+                                val f = Media.load(ctx, d.file)
+                                if (f != null) Media.open(ctx, d.file)
+                                else Toast.makeText(ctx, "Файл не найден на телефоне и на Диске", Toast.LENGTH_LONG).show()
+                            }
+                        }) { Text("Открыть") }
+                        if (DayDocs.canDelete(d)) TextButton(onClick = { askDelete = d }) { Text("✕") }
+                        else Text("🔒", Modifier.padding(horizontal = 12.dp))
+                    }
+                }
+            }
+        }
+        if (err.isNotBlank()) Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(6.dp))
+        Text("Отправить PDF (WhatsApp и др.)", style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(enabled = !busy, onClick = { sharePdf(true) }, modifier = Modifier.weight(1f)) { Text(if (busy) "PDF…" else "Список + накладные") }
+            OutlinedButton(enabled = !busy, onClick = { sharePdf(false) }, modifier = Modifier.weight(1f)) { Text(if (busy) "PDF…" else "Только список") }
+        }
+    }
+    askDelete?.let { d ->
+        AlertDialog(
+            onDismissRequest = { askDelete = null },
+            title = { Text("Удалить документ?") },
+            text = { Text("Документ от ${tf.format(Date(d.addedAt))} будет удалён. Это возможно только сегодня.") },
+            confirmButton = { Button(onClick = { DayDocs.delete(ctx, d); askDelete = null }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { askDelete = null }) { Text("Отмена") } }
+        )
+    }
+}

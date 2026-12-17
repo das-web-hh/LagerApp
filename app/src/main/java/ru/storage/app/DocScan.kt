@@ -56,6 +56,7 @@ fun rememberDocScanner(): () -> Unit {
                 val db = ProductDb.get(ctx)
                 val inv = Media.importUri(ctx, pdf, db, "IN")
                 Media.uploadPending(ctx, db)
+                if (inv != null) DayDocs.add(ctx, inv, Session.displayName) // партия документов дня
                 // startMode = null → файл попадает в очередь выбора, на экране появляется окно с двумя кнопками
                 Incoming.accept(ctx, pdf, null, driveName = inv ?: "")
             }
@@ -72,6 +73,7 @@ fun rememberDocScanner(): () -> Unit {
             val db = ProductDb.get(ctx)
             val inv = Media.importUri(ctx, pdf, db, "IN")
             Media.uploadPending(ctx, db)
+            if (inv != null) DayDocs.add(ctx, inv, Session.displayName) // партия документов дня
             Incoming.accept(ctx, pdf, null, driveName = inv ?: "")
         }
     }

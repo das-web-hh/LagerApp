@@ -140,6 +140,7 @@ object ManualHolder {
     }
 
     fun syncScans() {
+        DayDocs.syncSoon() // документы дня уходят в базу вместе с журналом сканов
         scope.launch {
             for (s in sessions.toList()) {
                 if (s.removed) continue
@@ -192,6 +193,7 @@ object ManualHolder {
 
     /** Вернуть сеансы с телефона (один раз при запуске). */
     fun restore(ctx: Context) {
+        DayDocs.load(ctx)
         startSync()
         if (sessions.isNotEmpty()) return
         val found = (dir(ctx).listFiles() ?: emptyArray()).filter { it.name.endsWith(".json") }.mapNotNull {

@@ -206,6 +206,13 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Документы дня (сканы накладных за рабочий день): работник создаёт и помечает «удалён» (только в день скана — это проверяет приложение),
+    // читать могут все активные, физически удалять запись — администратор.
+    match /daydocs/{id} {
+      allow read, create, update: if isCurrent();
+      allow delete: if isAdmin();
+    }
+
     // всё остальное закрыто
     match /{document=**} {
       allow read, write: if false;

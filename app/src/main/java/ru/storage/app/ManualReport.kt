@@ -4,7 +4,14 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
+import android.os.ParcelFileDescriptor
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
@@ -337,6 +344,167 @@ object ManualReport {
         doc.writeTo(out)
         doc.close()
         return out.toByteArray()
+    }
+
+    /** Скан документа дня: файл (PDF или фото) и подпись над листом. */
+    class DayFile(val file: File, val label: String)
+
+    /** Листы скана по одному (цветные): PDF — все страницы, фото — с учётом поворота. Длинная сторона ~1500 px. */
+    private fun forEachScanPage(f: File, block: (Bitmap) -> Unit) {
+        val side = 1500
+        if (isImageName(f.name)) {
+            val b = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, b)
+            var k = 1
+            while (maxOf(b.outWidth, b.outHeight) / (k * 2) >= side) k *= 2
+            var bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = k }) ?: throw RuntimeException("не открывается")
+            val rot = try {
+                when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } catch (e: Exception) { 0f }
+            if (rot != 0f) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(rot) }, true)
+            // прозрачные пиксели png → белые
+            val flat = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
+            flat.eraseColor(Color.WHITE)
+            Canvas(flat).drawBitmap(bmp, 0f, 0f, null)
+            if (flat !== bmp) bmp.recycle()
+            try { block(flat) } finally { flat.recycle() }
+            return
+        }
+        val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+        val r = PdfRenderer(pfd)
+        try {
+            for (i in 0 until r.pageCount) {
+                val page = r.openPage(i)
+                val bmp = try {
+                    val sc = side.toFloat() / maxOf(page.width, page.height)
+                    val b = Bitmap.createBitmap((page.width * sc).toInt().coerceAtLeast(1), (page.height * sc).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                    b.eraseColor(Color.WHITE)
+                    page.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                    b
+                } finally { page.close() }
+                try { block(bmp) } finally { bmp.recycle() }
+            }
+        } finally {
+            try { r.close() } catch (e: Exception) { }
+            try { pfd.close() } catch (e: Exception) { }
+        }
+    }
+
+    /**
+     * Отчёт за день: список всего принятого (одинаковый товар от разных отправителей сложен) и, если docs не пуст,
+     * за списком — листы сканов накладных, по одному на странице, с подписью «Anlage k/N».
+     * dayTitle — дата дня (дд.мм.гггг); docCount — сколько всего документов в партии дня.
+     */
+    fun buildDay(dayTitle: String, lines: List<ReportLine>, receiver: String, docCount: Int, docs: List<DayFile>): ByteArray {
+        val doc = PdfDocument()
+        val pg = Pg(doc)
+        pg.start()
+        header(pg)
+        val label = paint(9f, color = GRAY)
+        val value = paint(11f, true)
+        val top = pg.y
+        var ly = top
+        val meta = listOf(
+            "Datum" to dayTitle,
+            "Angenommen von" to receiver,
+            "Lieferscheine (Scans)" to if (docCount > 0) docCount.toString() else "–"
+        )
+        for ((l, v) in meta) {
+            pg.c.drawText("$l:", M, ly + 9f, label)
+            ly += 12f
+            for (t in wrap(v.trim().ifBlank { "–" }, value, 250f)) { pg.c.drawText(t, M, ly + 11f, value); ly += 14f }
+            ly += 4f
+        }
+        pg.c.drawText("TAGESBERICHT", W - M, top + 14f, paint(16f, true, right = true))
+        pg.c.drawText("Wareneingang — alle Lieferungen des Tages", W - M, top + 34f, paint(10f, true, right = true))
+        pg.y = maxOf(ly, top + 50f) + 12f
+
+        tableHeader(pg)
+        val tp = paint(10f)
+        val tb = paint(10f, true)
+        val dp = paint(9.5f, true, Color.rgb(150, 20, 40))
+        var total = 0.0
+        var anyNotSite = false
+        if (lines.isEmpty()) {
+            pg.c.drawText("Keine Ware erfasst.", M, pg.y + 14f, paint(12f, true, GRAY))
+            pg.y += 28f
+        }
+        lines.forEachIndexed { i, l ->
+            total += l.fact
+            if (!l.fromSite) anyNotSite = true
+            val cells = listOf("${i + 1}.", l.article, l.name + if (l.fromSite) "" else " *", fmtQ(l.fact), l.expiry.ifBlank { "–" })
+            val wrapped = cells.mapIndexed { k, t -> wrap(t, tp, colW[k] - 6f) }
+            val rowH = wrapped.maxOf { it.size } * 12.5f + 8f
+            val extra = if (l.defect > 0.0) 12f else 0f
+            if (pg.y + rowH + extra > BOTTOM) newPage(pg)
+            var x = M
+            for (k in cells.indices) {
+                val p = if (k == 3) tb else tp
+                wrapped[k].forEachIndexed { li, t -> pg.c.drawText(t, x + 2f, pg.y + 13f + li * 12.5f, p) }
+                x += colW[k]
+            }
+            pg.y += rowH
+            if (l.defect > 0.0) { pg.c.drawText("davon beschädigt: ${fmtQ(l.defect)}", M + colW[0] + 2f, pg.y + 8f, dp); pg.y += extra }
+            pg.c.drawLine(M, pg.y, W - M, pg.y, thin)
+        }
+        if (pg.y + 50f > BOTTOM) newPage(pg)
+        pg.y += 8f
+        pg.c.drawText("Positionen: ${lines.size}", M + colW[0] + 2f, pg.y + 12f, tb)
+        pg.c.drawText("Summe: ${fmtQ(total)}", M + colW[0] + colW[1] + colW[2] + 2f, pg.y + 12f, tb)
+        pg.y += 22f
+        if (anyNotSite) pg.c.drawText("* Website hat den Namen nicht geliefert — Name aus der Zählliste.", M, pg.y + 10f, paint(8.5f, color = GRAY))
+        pg.finish()
+
+        // листы сканов: по одному на странице, вписаны в поля
+        val cap = paint(9f, true, GRAY)
+        val bmpP = Paint(Paint.FILTER_BITMAP_FLAG)
+        val areaTop = 44f
+        val areaBottom = H - 48f
+        val areaW = W - 2 * M
+        for (d in docs) {
+            try {
+                forEachScanPage(d.file) { bmp ->
+                    pg.start()
+                    pg.c.drawText(d.label, M, 30f, cap)
+                    val k = minOf(areaW / bmp.width, (areaBottom - areaTop) / bmp.height)
+                    val dw = bmp.width * k
+                    val dh = bmp.height * k
+                    val left = M + (areaW - dw) / 2f
+                    pg.c.drawBitmap(bmp, null, RectF(left, areaTop, left + dw, areaTop + dh), bmpP)
+                    pg.finish()
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // файл не читается: пометка на странице, остальные документы всё равно попадут в PDF
+                pg.start()
+                pg.c.drawText(d.label, M, 30f, cap)
+                pg.c.drawText("Dokument konnte nicht gelesen werden.", M, 70f, paint(11f, true, Color.rgb(150, 20, 40)))
+                pg.finish()
+            }
+        }
+        val out = java.io.ByteArrayOutputStream()
+        doc.writeTo(out)
+        doc.close()
+        return out.toByteArray()
+    }
+
+    /** PDF дня → системное «Поделиться» (WhatsApp и др.). withDocs — в файле есть сканы накладных. Вызывать в главном потоке. */
+    fun shareDay(ctx: Context, day: String, pdf: ByteArray, withDocs: Boolean) {
+        val dir = File(ctx.cacheDir, "export").also { it.mkdirs() }
+        val f = File(dir, "Wareneingang_Tag_${day}_" + (if (withDocs) "mit_Lieferscheinen" else "Liste") + ".pdf")
+        f.writeBytes(pdf)
+        val i = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f))
+            putExtra(Intent.EXTRA_SUBJECT, "Wareneingang " + DayDocs.dayTitle(day))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(Intent.createChooser(i, "Поделиться").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     /** Файл → системное «Поделиться». Вызывать в главном потоке после build. */

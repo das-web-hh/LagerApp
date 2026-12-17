@@ -905,15 +905,17 @@ fun CountWheelList(
             base to (if (live) (parseQ(row.fact) - base).roundToInt().coerceIn(0, 9999) else 0)
         }
         val drumBase = drumInfo.first
+        // «Приём вручную»: сколько уже посчитано в других строках этого же товара (другие сроки годности)
+        val othersFact = if (planFactOf != null && isFact) (planFactOf(row) - parseQ(row.fact)).coerceAtLeast(0.0) else 0.0
         CountPickerDialog(
-            title = (if (isFact) (if (bware) "Количество: " else if (drumAdd && drumBase > 0) "Факт ${fmtQ(drumBase)} + " else "Факт: ") else "Брак: ") + row.name,
+            title = (if (isFact) (if (bware) "Количество: " else if (drumAdd && drumBase + othersFact > 0) "Всего ${fmtQ(drumBase + othersFact)} + " else "Факт: ") else "Брак: ") + row.name,
             initial = if (drumAdd) drumInfo.second else parseQ(if (isFact) row.fact else row.defect).roundToInt().coerceIn(0, 9999),
             onApply = { v ->
                 if (drumAdd) {
                     val total = drumBase + v
                     row.fact = fmtQ(total)
                     drumSession = DrumSession(row, drumBase, total, System.currentTimeMillis())
-                    CountAnnouncer.picked(appCtx, fmtQ(total), fmtQ(total))
+                    CountAnnouncer.picked(appCtx, fmtQ(total + othersFact), fmtQ(total + othersFact))
                 } else {
                     if (isFact) row.fact = v.toString() else row.defect = v.toString()
                     if (isFact) CountAnnouncer.picked(appCtx, v.toString(), v.toString())
@@ -929,8 +931,11 @@ fun CountWheelList(
     qtyRow?.let { row ->
         QtyInputDialog(
             row = row,
+            startValue = planFactOf?.invoke(row),
             onApply = { v ->
-                row.fact = fmtQ(v)
+                // «Приём вручную»: введено общее количество товара — из него вычитаем остальные строки (другие сроки)
+                val others = if (planFactOf != null) (planFactOf(row) - parseQ(row.fact)).coerceAtLeast(0.0) else 0.0
+                row.fact = fmtQ((v - others).coerceAtLeast(0.0))
                 drumSession = null // итоговое количество задано вручную: барабан начинается с нуля
                 CountAnnouncer.picked(appCtx, fmtQ(v), fmtQ(v))
                 qtyRow = null
@@ -1378,7 +1383,8 @@ private fun WheelRow(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    fmtQ(factD),
+                    // «Приём вручную»: у товара с несколькими сроками годности показываем общее количество, а не одной строки
+                    fmtQ(if (planFactOf != null) planFactOf(row) else factD),
                     fontSize = if (bigText) (if (emph) 28.sp else 19.sp) else 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = when {
@@ -1525,8 +1531,8 @@ private const val DRUM_RESET_MS = 30_000L
 
 /** Мини-окно «Кол-во»: итоговое фактическое количество набирается на цифровой клавиатуре (например 7000). */
 @Composable
-private fun QtyInputDialog(row: ItemRow, onApply: (Double) -> Unit, onDismiss: () -> Unit) {
-    val start = fmtQ(parseQ(row.fact))
+private fun QtyInputDialog(row: ItemRow, startValue: Double? = null, onApply: (Double) -> Unit, onDismiss: () -> Unit) {
+    val start = fmtQ(startValue ?: parseQ(row.fact))
     var tf by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(start, androidx.compose.ui.text.TextRange(0, start.length))) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val ok = tf.text.isNotBlank() && normalizeQty(tf.text).toDoubleOrNull() != null

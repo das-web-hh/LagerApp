@@ -69,6 +69,11 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
         ScanJournalScreen(receiver, onBack = { journal = false })
         return
     }
+    var dayDocs by remember { mutableStateOf(false) }
+    if (dayDocs) {
+        DayDocsScreen(receiver, onBack = { dayDocs = false })
+        return
+    }
     BackHandler(onBack = onBack)
     var askDelete by remember { mutableStateOf<ManualSession?>(null) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -80,6 +85,10 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
         ) { Text("Сегодня · " + ScanLog.dayTitle(System.currentTimeMillis()), style = MaterialTheme.typography.titleMedium) }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { journal = true }, modifier = Modifier.fillMaxWidth()) { Text("Журнал: что и когда принято") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { dayDocs = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Документы дня (${DayDocs.items.count { it.day == DayDocs.today() }}) · PDF")
+        }
         Spacer(Modifier.height(12.dp))
         if (ManualHolder.sessions.isEmpty()) {
         }
@@ -153,6 +162,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     }
 
     var showDoc by remember { mutableStateOf(false) }
+    var showDayDocs by remember { mutableStateOf(false) }
     // подсчёт сканером: код → строка или +1; название с сайта подтягивается в фоне
     val counter = session.counter
     // «Фото документа»: скан накладной → ИИ → плановые количества (скрыты до скана товара)
@@ -283,12 +293,22 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
 
     BackHandler(onBack = onBack)
     BackHandler(enabled = showCheck) { showCheck = false }
+    if (showDayDocs) {
+        DayDocsScreen(receiver, onBack = { showDayDocs = false })
+        return
+    }
     if (showCheck) {
         ManualCheckScreen(session, receiver, onBack = { showCheck = false }, onRecon = { showRecon = true }, onSave = { showDialog = true })
     } else Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.focusProperties { canFocus = false }) { Text("‹ Список") }
             Text(session.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = { showDayDocs = true },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.height(34.dp)
+            ) { Text("Накладные " + DayDocs.items.count { it.day == DayDocs.today() }, style = MaterialTheme.typography.labelMedium) }
+            Spacer(Modifier.width(6.dp))
             FilledTonalButton(
                 onClick = { showDoc = true },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
