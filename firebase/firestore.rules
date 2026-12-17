@@ -200,6 +200,12 @@ service cloud.firestore {
       allow update, delete: if isAdmin();
     }
 
+    // Журнал сканов «Приём вручную»: порции по 100 событий (время, штрих-код, количество). Работник пишет и читает, удалять — администратор.
+    match /scanlog/{id} {
+      allow read, create, update: if isCurrent();
+      allow delete: if isAdmin();
+    }
+
     // всё остальное закрыто
     match /{document=**} {
       allow read, write: if false;

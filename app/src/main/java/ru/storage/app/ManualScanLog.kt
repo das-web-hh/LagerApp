@@ -1,0 +1,272 @@
+package ru.storage.app
+
+import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** Один скан: время, штрих-код, сколько штук (+1; при ручной правке количества — разница), название на момент записи. */
+class ScanEvent(val t: Long, val code: String, val n: Double, var name: String = "", val manual: Boolean = false) {
+    fun toJson(): JSONObject = JSONObject().put("t", t).put("c", code).put("n", n).put("q", name).put("m", manual)
+
+    companion object {
+        fun fromJson(j: JSONObject) = ScanEvent(j.optLong("t"), j.optString("c"), j.optDouble("n", 1.0), j.optString("q"), j.optBoolean("m"))
+    }
+}
+
+/** Журнал сканов за день: свёртка по товарам, отправка в Firebase, загрузка за выбранный день. */
+object ScanLog {
+    private const val CHUNK = 100
+    private const val GAP_MS = 15 * 60 * 1000L
+
+    fun dayKey(t: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(t))
+    fun dayTitle(t: Long): String = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(t))
+    fun clock(t: Long): String = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(t))
+
+    private fun keyOf(r: ItemRow): String =
+        if (r.barcode.isNotBlank()) "b:" + ManualPlan.zeroless(r.barcode) else "n:" + ManualPlan.nameKey(r.name)
+
+    private fun keyOf(e: ScanEvent): String =
+        if (e.code.isNotBlank()) "b:" + ManualPlan.zeroless(e.code) else "n:" + ManualPlan.nameKey(e.name)
+
+    /**
+     * Приводит журнал к тому, что в списке: если количество поменяли руками (барабан, ввод), разница записывается
+     * отдельной строкой журнала «ручная правка» с текущим временем.
+     */
+    fun reconcile(s: ManualSession) {
+        val facts = LinkedHashMap<String, Double>()
+        val sample = HashMap<String, ItemRow>()
+        for (r in s.rows.toList()) {
+            if (ManualPlan.isPlaceholder(r.name) && r.barcode.isBlank()) continue
+            val k = keyOf(r)
+            facts[k] = (facts[k] ?: 0.0) + parseQ(r.fact)
+            sample.putIfAbsent(k, r)
+        }
+        val logged = HashMap<String, Double>()
+        for (e in s.counter.scans.toList()) logged[keyOf(e)] = (logged[keyOf(e)] ?: 0.0) + e.n
+        val now = System.currentTimeMillis()
+        for ((k, f) in facts) {
+            val diff = f - (logged[k] ?: 0.0)
+            if (Math.abs(diff) < 0.0005) continue
+            val r = sample[k] ?: continue
+            s.counter.scans.add(ScanEvent(now, r.barcode.trim(), diff, nameOf(r), manual = true))
+        }
+        // имя, которое подтянулось позже скана
+        for (e in s.counter.scans.toList()) {
+            if (e.name.isNotBlank()) continue
+            val r = s.rows.firstOrNull { keyOf(it) == keyOf(e) && !ManualPlan.isPlaceholder(it.name) } ?: continue
+            e.name = nameOf(r)
+        }
+    }
+
+    fun nameOf(r: ItemRow): String = if (ManualPlan.isPlaceholder(r.name)) "" else r.name.trim()
+
+    // ------------------------------------------------------------ отправка в Firebase
+
+    private fun fs() = FirebaseFirestore.getInstance()
+
+    /** Не отправленные события уходят порциями по CHUNK: scanlog/{сеанс}_{номер}. Повторная запись той же порции безопасна. */
+    suspend fun upload(s: ManualSession): Boolean {
+        if (Session.user == null) return false
+        reconcile(s)
+        val all = s.counter.scans.toList()
+        if (all.size <= s.scanSent) return true
+        val first = s.scanSent / CHUNK
+        val last = (all.size - 1) / CHUNK
+        return try {
+            for (i in first..last) {
+                val part = all.subList(i * CHUNK, minOf(all.size, (i + 1) * CHUNK))
+                val arr = part.map { e ->
+                    hashMapOf<String, Any>("t" to e.t, "c" to e.code, "n" to e.n, "q" to e.name, "m" to e.manual)
+                }
+                val doc = hashMapOf<String, Any>(
+                    "session" to s.id, "chunk" to i, "day" to dayKey(s.createdAt), "receiver" to s.receiver,
+                    "events" to arr, "updatedAt" to System.currentTimeMillis()
+                )
+                withTimeout(25_000) { fs().collection("scanlog").document("${s.id}_$i").set(doc).awaitIt() }
+            }
+            s.scanSent = all.size
+            true
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            false
+        }
+    }
+
+    /** События выбранного дня: из Firebase (все порции за день) плюс то, что ещё не успело уйти. */
+    suspend fun loadDay(day: String, receiver: String, local: List<ManualSession>): List<ScanEvent> {
+        val out = ArrayList<ScanEvent>()
+        val seenSessions = HashSet<String>()
+        try {
+            val docs = withTimeout(20_000) { fs().collection("scanlog").whereEqualTo("day", day).get().awaitIt().documents }
+            for (d in docs) {
+                if (receiver.isNotBlank() && d.getString("receiver").orEmpty() != receiver) continue
+                val sid = d.getString("session").orEmpty()
+                seenSessions.add(sid)
+                val ev = d.get("events") as? List<*> ?: continue
+                for (x in ev) {
+                    val m = x as? Map<*, *> ?: continue
+                    out.add(ScanEvent((m["t"] as? Number)?.toLong() ?: 0L, m["c"]?.toString().orEmpty(),
+                        (m["n"] as? Number)?.toDouble() ?: 1.0, m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false))
+                }
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+        // свои, ещё не отправленные события (и всё, если сети нет)
+        for (s in local) {
+            reconcile(s)
+            val all = s.counter.scans.toList()
+            val tail = if (s.id in seenSessions) all.drop(s.scanSent) else all
+            for (e in tail) if (dayKey(e.t) == day) out.add(e)
+        }
+        return out.filter { dayKey(it.t) == day }.sortedBy { it.t }
+    }
+
+    // ------------------------------------------------------------ свёртка по товарам
+
+    class Stint(val from: Long, val to: Long, val qty: Double)
+    class LogItem(val name: String, val code: String, val total: Double, val stints: List<Stint>)
+
+    /** По товару: интервалы «с … по …» (между сканами не больше 15 минут) и сколько штук принято в каждом. */
+    fun group(events: List<ScanEvent>): List<LogItem> {
+        val by = LinkedHashMap<String, MutableList<ScanEvent>>()
+        for (e in events) by.getOrPut(keyOf(e)) { ArrayList() }.add(e)
+        val out = ArrayList<LogItem>()
+        for ((_, list) in by) {
+            val sorted = list.sortedBy { it.t }
+            val stints = ArrayList<Stint>()
+            var from = sorted[0].t
+            var last = sorted[0].t
+            var q = 0.0
+            for (e in sorted) {
+                if (e.t - last > GAP_MS && !e.manual) { stints.add(Stint(from, last, q)); from = e.t; q = 0.0 }
+                q += e.n; last = e.t
+            }
+            stints.add(Stint(from, last, q))
+            val name = sorted.map { it.name }.lastOrNull { it.isNotBlank() } ?: ""
+            val code = sorted.map { it.code }.firstOrNull { it.isNotBlank() } ?: ""
+            out.add(LogItem(name, code, sorted.sumOf { it.n }, stints.filter { Math.abs(it.qty) > 0.0005 }))
+        }
+        return out.sortedBy { (it.name.ifBlank { it.code }).lowercase() }
+    }
+
+    fun shareText(day: String, items: List<LogItem>): String = buildString {
+        append("Приём за ").append(day).append('\n')
+        for (p in items) {
+            append('\n').append(p.name.ifBlank { p.code }).append(" — ").append(fmtQ(p.total)).append(" шт\n")
+            for (s in p.stints) {
+                append("  ").append(clock(s.from))
+                if (clock(s.to) != clock(s.from)) append("–").append(clock(s.to))
+                append(": ").append(fmtQ(s.qty)).append('\n')
+            }
+        }
+    }
+}
+
+/** «Журнал»: что и когда принято за день; поиск по названию, штрих-коду. */
+@Composable
+fun ScanJournalScreen(receiver: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    BackHandler(onBack = onBack)
+    var dayMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var query by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var events by remember { mutableStateOf(emptyList<ScanEvent>()) }
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(dayMs, tick) {
+        busy = true
+        val local = ManualHolder.sessions.toList()
+        events = ScanLog.loadDay(ScanLog.dayKey(dayMs), receiver, local)
+        busy = false
+    }
+    val q = query.trim().lowercase()
+    val list = remember(events, q) {
+        ScanLog.group(events).filter { q.isEmpty() || it.name.lowercase().contains(q) || it.code.contains(q) }
+    }
+    fun shift(d: Int) { dayMs = Calendar.getInstance().apply { timeInMillis = dayMs; add(Calendar.DAY_OF_YEAR, d) }.timeInMillis }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ Назад") }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { shift(-1) }) { Text("‹") }
+            Text(ScanLog.dayTitle(dayMs), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { shift(1) }) { Text("›") }
+        }
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true, label = { Text("Поиск") },
+            keyboardOptions = KeyboardOptions.Default, modifier = Modifier.fillMaxWidth()
+        )
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (busy) CircularProgressIndicator(Modifier.padding(end = 8.dp), strokeWidth = 2.dp)
+            Text("Товаров: ${list.size} · штук: ${fmtQ(list.sumOf { it.total })}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = { tick++ }) { Text("Обновить") }
+            TextButton(onClick = {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, ScanLog.shareText(ScanLog.dayTitle(dayMs), list))
+                }
+                ctx.startActivity(Intent.createChooser(send, "Поделиться").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }, enabled = list.isNotEmpty()) { Text("Поделиться") }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list, key = { it.code + "|" + it.name }) { p ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(p.name.ifBlank { p.code }, Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 3)
+                            Text(fmtQ(p.total) + " шт", fontWeight = FontWeight.Bold)
+                        }
+                        if (p.code.isNotBlank()) Text(p.code, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(4.dp))
+                        for (s in p.stints) {
+                            val t = if (ScanLog.clock(s.to) != ScanLog.clock(s.from)) ScanLog.clock(s.from) + "–" + ScanLog.clock(s.to) else ScanLog.clock(s.from)
+                            Row {
+                                Text(t, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                Text(fmtQ(s.qty) + " шт", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

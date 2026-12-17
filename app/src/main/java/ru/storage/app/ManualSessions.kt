@@ -31,6 +31,9 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
     var metaAt by mutableStateOf<Long?>(null)
     var linkedUnload by mutableStateOf<String?>(null)
     @Volatile var removed = false
+    /** Кто принимает (для журнала в базе) и сколько событий журнала уже ушло в Firebase. */
+    var receiver by mutableStateOf("")
+    @Volatile var scanSent = 0
 
     /** Плановые количества: накладная (из «Фото документа») и заказ с сайта. В списке видны только у отсканированных товаров. */
     val docPlan = mutableStateListOf<PlanLine>()
@@ -46,8 +49,8 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
 
     val counter = ManualCounter(ctx.applicationContext, rows, ManualHolder.scope)
 
-    /** Заголовок в списке сеансов: отправитель, заказ или просто «Приём». */
-    fun title(): String = listOf(sender, order).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Приём" }
+    /** Заголовок в списке сеансов: сегодняшняя дата (сеанс — на весь рабочий день). */
+    fun title(): String = ScanLog.dayTitle(createdAt)
 
     fun countedUnits(): Double = rows.sumOf { parseQ(it.fact) }
     fun countedLines(): Int = rows.count { parseQ(it.fact) > 0.0 }
@@ -68,11 +71,16 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
             .put("at", metaAt ?: JSONObject.NULL).put("unload", linkedUnload ?: JSONObject.NULL)
             .put("rows", arr)
             .put("dpl", ManualPlan.toJson(docPlan.toList())).put("spl", ManualPlan.toJson(sitePlan.toList()))
-            .put("sord", siteOrder).toString()
+            .put("sord", siteOrder)
+            .put("rc", receiver).put("su", scanSent)
+            .put("sc", JSONArray().also { a -> counter.scans.toList().forEach { a.put(it.toJson()) } })
+            .toString()
     }
 
     fun loadRows(o: JSONObject) {
         sender = o.optString("sender"); order = o.optString("order"); stamp = o.optString("stamp")
+        receiver = o.optString("rc"); scanSent = o.optInt("su")
+        o.optJSONArray("sc")?.let { a -> for (i in 0 until a.length()) counter.scans.add(ScanEvent.fromJson(a.getJSONObject(i))) }
         metaAt = if (o.isNull("at")) null else o.optLong("at")
         linkedUnload = if (o.isNull("unload")) null else o.optString("unload")
         val arr = o.optJSONArray("rows") ?: JSONArray()
@@ -111,11 +119,42 @@ object ManualHolder {
 
     fun get(id: String): ManualSession? = sessions.firstOrNull { it.id == id }
 
+    /** Сеанс на сегодня: один на весь рабочий день. Есть — открываем его, нет — создаём. */
+    fun today(ctx: Context): ManualSession {
+        val key = ScanLog.dayKey(System.currentTimeMillis())
+        return sessions.firstOrNull { ScanLog.dayKey(it.createdAt) == key } ?: create(ctx)
+    }
+
+    private var syncStarted = false
+
+    /** Раз в 5 минут журнал сканов уходит в базу (то, что ещё не ушло). */
+    fun startSync() {
+        if (syncStarted) return
+        syncStarted = true
+        scope.launch {
+            while (true) {
+                delay(5 * 60 * 1000L)
+                syncScans()
+            }
+        }
+    }
+
+    fun syncScans() {
+        scope.launch {
+            for (s in sessions.toList()) {
+                if (s.removed) continue
+                ScanLog.reconcile(s)
+                if (s.counter.scans.size > s.scanSent) ScanLog.upload(s)
+            }
+        }
+    }
+
     fun create(ctx: Context): ManualSession {
         val s = ManualSession(UUID.randomUUID().toString(), System.currentTimeMillis(), ctx)
         sessions.add(0, s)
         track(ctx, s)
         write(ctx, s)
+        startSync()
         return s
     }
 
@@ -153,6 +192,7 @@ object ManualHolder {
 
     /** Вернуть сеансы с телефона (один раз при запуске). */
     fun restore(ctx: Context) {
+        startSync()
         if (sessions.isNotEmpty()) return
         val found = (dir(ctx).listFiles() ?: emptyArray()).filter { it.name.endsWith(".json") }.mapNotNull {
             try { JSONObject(it.readText()) } catch (e: Exception) { null }
@@ -169,6 +209,7 @@ object ManualHolder {
 
     /** Приложение уходит в фон: записать всё сейчас. */
     fun flushAll(ctx: Context) {
+        syncScans()
         scope.launch {
             val list = sessions.toList().map { it.id to it.toJson() }
             withContext(Dispatchers.IO) { list.forEach { writeText(ctx, it.first, it.second) } }

@@ -64,18 +64,24 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
         ManualCountScreen(open, prefs, receiver, onBack = { ManualHolder.openId = null })
         return
     }
+    var journal by remember { mutableStateOf(false) }
+    if (journal) {
+        ScanJournalScreen(receiver, onBack = { journal = false })
+        return
+    }
     BackHandler(onBack = onBack)
     var askDelete by remember { mutableStateOf<ManualSession?>(null) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Приём вручную", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
         Button(
-            onClick = { ManualHolder.openId = ManualHolder.create(ctx).id },
+            onClick = { ManualHolder.openId = ManualHolder.today(ctx).id },
             modifier = Modifier.fillMaxWidth().height(56.dp)
-        ) { Text("＋ Добавить", style = MaterialTheme.typography.titleMedium) }
+        ) { Text("Сегодня · " + ScanLog.dayTitle(System.currentTimeMillis()), style = MaterialTheme.typography.titleMedium) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = { journal = true }, modifier = Modifier.fillMaxWidth()) { Text("Журнал: что и когда принято") }
         Spacer(Modifier.height(12.dp))
         if (ManualHolder.sessions.isEmpty()) {
-            Text("Сеансов нет. Нажмите «Добавить», чтобы начать подсчёт.", style = MaterialTheme.typography.bodyMedium)
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(ManualHolder.sessions.toList(), key = { it.id }) { s ->
@@ -120,6 +126,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     var suggestions by remember { mutableStateOf(emptyList<Product>()) }
     // строки списка: qty — план (из вставки), fact — посчитано, defect — испорченные, expiry — срок годности
     val rows = session.rows
+    LaunchedEffect(receiver) { session.receiver = receiver }
     var addTick by remember { mutableIntStateOf(0) }
     var focusTarget by remember { mutableStateOf<ItemRow?>(null) }
     var showDialog by remember { mutableStateOf(false) }

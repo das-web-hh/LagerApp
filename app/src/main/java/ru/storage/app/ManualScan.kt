@@ -48,6 +48,8 @@ class ManualCounter(
     private val rows: SnapshotStateList<ItemRow>,
     private val scope: CoroutineScope
 ) {
+    /** Журнал сканов: когда и какой код (+1); уходит в базу раз в 5 минут. */
+    val scans = mutableStateListOf<ScanEvent>()
     /** Строки, которые ждут ввода срока годности (первый скан товара). */
     val expiryQueue = mutableStateListOf<ItemRow>()
     /** Плашка вверху: текст и «хорошо / плохо». */
@@ -117,6 +119,7 @@ class ManualCounter(
             val row = active[k]?.takeIf { it in same } ?: same.last()
             active[k] = row
             count(row)
+            scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ScanLog.nameOf(row)))
             return
         }
         // новый товар в этом приёме: строка сразу, название — потом
@@ -126,6 +129,7 @@ class ManualCounter(
         rows.add(row)
         active[k] = row
         searching.add(row)
+        scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ""))
         show("Новый товар · $code", true)
         jump(row)
         Haptics.pulse(ctx, Haptics.TAP)
