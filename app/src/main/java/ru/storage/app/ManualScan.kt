@@ -126,7 +126,6 @@ class ManualCounter(
         rows.add(row)
         active[k] = row
         searching.add(row)
-        expiryQueue.add(row)
         show("Новый товар · $code", true)
         jump(row)
         Haptics.pulse(ctx, Haptics.TAP)
@@ -298,19 +297,6 @@ fun ManualCounterUi(c: ManualCounter, rows: SnapshotStateList<ItemRow>) {
     LaunchedEffect(c.banner) { if (c.banner != null) { delay(1600); c.banner = null } }
     LaunchedEffect(rows.size) { c.cleanup() }
 
-    // первый скан товара: срок годности (скан при открытом окне продолжает считаться)
-    val cur = c.expiryQueue.firstOrNull()
-    if (cur != null) {
-        key(cur) {
-            ExpiryPickerDialog(
-                initial = "",
-                title = "Срок годности: " + cur.name.trim(),
-                onPick = { cur.expiry = it; c.expiryQueue.remove(cur) },
-                onDismiss = { c.expiryQueue.remove(cur) }
-            )
-        }
-    }
-
     // «Другой срок»: список строк товара (переключить, куда считать) и новая партия
     val sr = c.splitRow
     if (sr != null && !c.splitPicking) {
@@ -320,8 +306,6 @@ fun ManualCounterUi(c: ManualCounter, rows: SnapshotStateList<ItemRow>) {
             title = { Text(sr.name.trim(), maxLines = 2) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Сканы идут в отмеченную строку. Выберите, куда считать, или отделите товары с другим сроком.",
-                        style = MaterialTheme.typography.bodySmall)
                     list.forEach { r ->
                         val label = (if (c.isActive(r)) "● " else "○ ") +
                             (if (r.expiry.isBlank()) "без срока" else "срок ${r.expiry}") + " · ${fmtQ(parseQ(r.fact))} шт"

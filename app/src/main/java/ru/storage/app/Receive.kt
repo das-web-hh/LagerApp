@@ -145,6 +145,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
         }
     }
 
+    var showDoc by remember { mutableStateOf(false) }
     // подсчёт сканером: код → строка или +1; название с сайта подтягивается в фоне
     val counter = session.counter
     // «Фото документа»: скан накладной → ИИ → плановые количества (скрыты до скана товара)
@@ -282,23 +283,11 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.focusProperties { canFocus = false }) { Text("‹ Список") }
             Text(session.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
             FilledTonalButton(
-                onClick = {
-                    val t = clipboard.getText()?.text.orEmpty()
-                    if (AiImport.looksLike(t)) importAi(t)
-                    else message = "В буфере нет данных: текст должен начинаться с метки ${AiImport.MARKER}"
-                },
+                onClick = { showDoc = true },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.height(34.dp)
-            ) { Text("Вставить", style = MaterialTheme.typography.labelMedium) }
-            Spacer(Modifier.width(6.dp))
-            FilledTonalButton(
-                onClick = { showCmp = true },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
-            ) { Text("Сверка", style = MaterialTheme.typography.labelMedium) }
+            ) { Text("Документ", style = MaterialTheme.typography.labelMedium) }
         }
-        Spacer(Modifier.height(8.dp))
-        ManualPlanBar(session, startDoc)
         Spacer(Modifier.height(8.dp))
         SearchBar(
             query = query,
@@ -324,12 +313,6 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
         } else if (sync.text.isNotBlank() && (sync.busy || suggestions.isEmpty())) {
             Text(sync.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
-        }
-        val head = listOf(metaSender, metaOrder, metaStamp).filter { it.isNotBlank() }.joinToString(" · ")
-        if (head.isNotEmpty()) Text(head, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
-        val lu = linkedUnload?.let { UnloadStore.get(it) }
-        OutlinedButton(onClick = { pickUnload = true }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            Text(if (lu == null) "Привязать разгрузку" else unloadLine(lu), maxLines = 2)
         }
 
         if (siteSug.items.isNotEmpty()) {
@@ -375,27 +358,21 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             }
             Spacer(Modifier.height(4.dp))
         }
-        if (rows.isNotEmpty()) {
-            Text(
-                "Позиций: ${rows.size}. Сканер считает +1. Тап по строке посередине — +1, по числу — барабан; свайп вправо — срок годности, влево — брак, «Другой срок» и удаление.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(4.dp))
-        }
         // обычный список (без барабана): тап +1, тап по числу — барабан с вибрацией, голосом и числом на экране
         CountWheelList(
             rows = rows,
             editable = true,
             modifier = Modifier.weight(1f),
             addTick = addTick,
-            emptyText = "Список пуст: отсканируйте товар, найдите по названию или нажмите «Вставить»",
+            emptyText = "",
+            uniformRows = true,
             showSearch = false,
             nameMode = true, // тот же барабан, что и в «Приём по имени» (распознавание, Excel, «Поделиться»)
             focusTarget = focusTarget,
             extraLabel = "",
             jumpTo = counter.jumpTo, jumpTick = counter.jumpTick,
             rowTint = { counter.tintFor(it) },
-            expiryHint = true,
+            expiryHint = false,
             planFactOf = { r -> counter.productRows(r).sumOf { parseQ(it.fact) } },
             onSplit = { r -> counter.splitRow = r }
         )
@@ -410,9 +387,6 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
                 else -> ""
             }
             if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            else if (rows.any { d(it.fact) == 0.0 && it.extra }) {
-                Text("Товары без количества в приём не попадут", style = MaterialTheme.typography.bodySmall)
-            }
             // «Далее»: полный список таблицей (накладная / сайт / посчитано), оттуда — сверка с сайтом и сохранение приёма
             Button(onClick = { showCheck = true }, enabled = err.isEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Text("Далее")
@@ -421,6 +395,17 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     }
 
     ManualCounterUi(counter, rows)
+
+    if (showDoc) {
+        val luNow = linkedUnload?.let { UnloadStore.get(it) }
+        ManualDocDialog(
+            session,
+            unloadText = if (luNow == null) "Привязать разгрузку" else unloadLine(luNow),
+            onScanDoc = startDoc,
+            onPickUnload = { pickUnload = true },
+            onDismiss = { showDoc = false }
+        )
+    }
 
     if (showCmp) CompareDialog(session, onDismiss = { showCmp = false })
 

@@ -453,7 +453,9 @@ fun CountWheelList(
     /** «Проблемные товары»: кнопка свайпа называется «Причина», выбранные причины стоят строкой под товаром */
     showReasons: Boolean = false,
     /** «Приём вручную»: кнопка свайпа «Другой срок» — отделить товары с другим сроком годности в новую строку */
-    onSplit: ((ItemRow) -> Unit)? = null
+    onSplit: ((ItemRow) -> Unit)? = null,
+    /** true — барабан (бесконечная прокрутка), но все строки одного размера: без увеличения середины, наклона и затухания */
+    uniformRows: Boolean = false
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val scanBurst = remember { longArrayOf(0L, 0L) } // [время последнего символа, символов подряд «быстро»]
@@ -513,7 +515,7 @@ fun CountWheelList(
     // «Приём по имени»: когда строк больше 6, они заполняют экран — колесо отключается, показывается обычный список одинаковых строк
     // «Приём по имени» — всегда барабан с бесконечной прокруткой, сколько бы ни было строк
     val usePlain = plain
-    val bigRows = nameMode && !usePlain
+    val bigRows = nameMode && !usePlain && !uniformRows
     val rowH = if (bigRows) ROW_H_BIG else ROW_H
     val rowPx = with(density) { rowH.roundToPx() }
     // «Приём по имени»: выбранная строка стоит не посередине, а второй сверху — над ней одна обычная строка списка.
@@ -828,6 +830,7 @@ fun CountWheelList(
                                     plain = false,
                                     bware = bware,
                                     extraLabel = extraLabel, showPart = showPart,
+                                    flat = uniformRows,
                                     rowH = rowH, centerOnly = bigRows, bigText = bigRows, planBeside = nameMode || recvStyle, recvStyle = recvStyle, onSelect = { focusRow = row }, onTap = { if (nameMode && query.isNotEmpty()) query = "" },
                                     onPickExpiry = { expiryRow = row },
                                     onDetails = onDetails?.let { cb -> { cb(row) } },
@@ -953,6 +956,8 @@ private fun WheelRow(
     listState: LazyListState,
     editable: Boolean,
     plain: Boolean,
+    /** true — строка без эффектов барабана (размер, наклон, прозрачность одинаковые у всех) */
+    flat: Boolean = false,
     bware: Boolean,
     extraLabel: String,
     showPart: Boolean = false,
@@ -1037,7 +1042,7 @@ private fun WheelRow(
         Modifier.fillMaxWidth()
             .height(if (plain) 68.dp else if (centerOnly) animH else rowH)
             .padding(horizontal = if (plain) 0.dp else 12.dp, vertical = 3.dp)
-            .then(if (plain) Modifier else Modifier.graphicsLayer { applyBigCenter(listState, index, WHEEL_TILT, anchorPx) })
+            .then(if (plain || flat) Modifier else Modifier.graphicsLayer { applyBigCenter(listState, index, WHEEL_TILT, anchorPx) })
     ) {
         // слева (открывается свайпом вправо): срок годности
         Box(

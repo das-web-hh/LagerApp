@@ -19,7 +19,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -315,9 +318,9 @@ private suspend fun ManualSession.loadOrderNow(o: CgOrder) {
     refreshPlans()
 }
 
-/** Сверху окна счёта: «Фото документа» и номер заказа (сразу сверяем с сайтом). */
+/** Окно «Документ»: «Фото документа», номер заказа (сразу сверяем с сайтом) и привязка разгрузки. */
 @Composable
-fun ManualPlanBar(s: ManualSession, onScanDoc: () -> Unit) {
+fun ManualDocDialog(s: ManualSession, unloadText: String, onScanDoc: () -> Unit, onPickUnload: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var eb by remember(s.id) { mutableStateOf(s.order) }
     LaunchedEffect(s.order) { if (s.order.isNotBlank()) eb = s.order }
@@ -325,29 +328,34 @@ fun ManualPlanBar(s: ManualSession, onScanDoc: () -> Unit) {
         s.order = Ai.latinOrder(eb)
         s.findOrder(ctx, eb)
     }
-    Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onScanDoc, enabled = !s.docBusy, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                Text(if (s.docBusy) "Читаю…" else "Фото документа")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Документ") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onScanDoc, enabled = !s.docBusy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (s.docBusy) "Читаю…" else "Фото документа")
+                }
+                OutlinedTextField(
+                    value = eb, onValueChange = { eb = it }, label = { Text("Заказ EB…") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { go() }),
+                    trailingIcon = {
+                        if (s.siteBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else TextButton(onClick = { go() }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("OK") }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(onClick = onPickUnload, modifier = Modifier.fillMaxWidth()) { Text(unloadText, maxLines = 2) }
+                if (s.docInfo.isNotBlank()) Text(s.docInfo, style = MaterialTheme.typography.bodySmall)
+                if (s.siteInfo.isNotBlank()) Text(s.siteInfo, style = MaterialTheme.typography.bodySmall)
+                s.siteCands.forEach { o ->
+                    TextButton(onClick = { s.loadOrder(ctx, o) }) { Text(o.number + " · " + o.supplier + " · " + o.planned, maxLines = 2) }
+                }
             }
-            Spacer(Modifier.width(8.dp))
-            OutlinedTextField(
-                value = eb, onValueChange = { eb = it }, label = { Text("Заказ EB…") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { go() }),
-                trailingIcon = {
-                    if (s.siteBusy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else TextButton(onClick = { go() }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("OK") }
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-        if (s.docInfo.isNotBlank()) Text(s.docInfo, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
-        if (s.siteInfo.isNotBlank()) Text(s.siteInfo, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp))
-        s.siteCands.forEach { o ->
-            TextButton(onClick = { s.loadOrder(ctx, o) }) { Text(o.number + " · " + o.supplier + " · " + o.planned, maxLines = 2) }
-        }
-    }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } }
+    )
 }
 
 // ---------------------------------------------------------------- «Сверка товаров»
