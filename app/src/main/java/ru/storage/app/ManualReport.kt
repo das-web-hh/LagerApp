@@ -23,6 +23,12 @@ class ReportLine(
     val fact: Double, val defect: Double, val expiry: String
 )
 
+/** Строка отчёта «Расхождения»: по накладной / по заказу / посчитано (null — в источнике товара нет). */
+class DiffLine(
+    val name: String, val fromSite: Boolean, val article: String,
+    val doc: Double?, val site: Double?, val fact: Double, val defect: Double, val expiry: String
+)
+
 /**
  * PDF-отчёт ручного приёма: шапка (заказ, отправитель, кто принял, начало / конец / сколько прошло) и таблица
  * «название — количество — срок годности». Название товара берётся с сайта COGLAS (позиция заказа, а если её нет —
@@ -55,41 +61,58 @@ object ManualReport {
         return if (h > 0) "$h Std. $m Min." else "$m Min."
     }
 
-    /**
-     * Строки отчёта с названиями с сайта. Порядок поиска названия: позиция заказа (по коду / артикулу / названию) →
-     * запрос сайта по штрих-коду → название из списка. Вызывать не в главном потоке.
-     */
+    private class NameCache { val m = HashMap<String, String?>(); var art = HashMap<String, String>() }
+
+    /** Название с сайта: позиция заказа → запрос сайта по штрих-коду. null — сайт названия не дал. */
+    private suspend fun siteName(sl: List<PlanLine>, cache: NameCache, own: String, barcode: String, article: String): Pair<String, String>? {
+        if (sl.isNotEmpty()) {
+            val p = ManualPlan.find(sl, own, barcode, article)
+            if (p != null && p.name.isNotBlank()) return p.name.trim() to p.article.trim()
+        }
+        if (barcode.isBlank()) return null
+        val k = ManualPlan.zeroless(barcode)
+        if (!cache.m.containsKey(k)) {
+            cache.m[k] = try {
+                ManualHolder.siteLock.withLock {
+                    withContext(Dispatchers.IO) { CoglasData.articleByBarcode(barcode.trim()) }
+                }?.let { a -> cache.art[k] = a.number.trim(); a.name.trim().ifBlank { null } }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                null
+            }
+        }
+        val n = cache.m[k] ?: return null
+        return n to (cache.art[k] ?: "")
+    }
+
+    /** Полный список: всё, что посчитано за сеанс. Названия строго с сайта. Вызывать не в главном потоке. */
     suspend fun lines(s: ManualSession): List<ReportLine> {
         val sl = s.sitePlan.toList()
-        val cache = HashMap<String, String?>()
+        val cache = NameCache()
         val out = ArrayList<ReportLine>()
         for (r in s.rows.toList()) {
             val fact = parseQ(r.fact)
             if (fact <= 0.0) continue
-            val placeholder = ManualPlan.isPlaceholder(r.name)
-            val own = if (placeholder) "" else r.name.trim()
-            var site: String? = null
-            var art = r.article.trim()
-            if (sl.isNotEmpty()) {
-                val p = ManualPlan.find(sl, own, r.barcode, r.article)
-                if (p != null && p.name.isNotBlank()) { site = p.name.trim(); if (art.isEmpty()) art = p.article.trim() }
-            }
-            if (site == null && r.barcode.isNotBlank()) {
-                val k = ManualPlan.zeroless(r.barcode)
-                if (!cache.containsKey(k)) {
-                    cache[k] = try {
-                        ManualHolder.siteLock.withLock {
-                            withContext(Dispatchers.IO) { CoglasData.articleByBarcode(r.barcode.trim()) }
-                        }?.let { a -> if (art.isEmpty()) art = a.number.trim(); a.name.trim().ifBlank { null } }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        null
-                    }
-                }
-                site = cache[k]
-            }
-            val name = site ?: own.ifBlank { r.barcode.trim().ifBlank { "–" } }
-            out.add(ReportLine(name, site != null, art, r.barcode.trim(), fact, parseQ(r.defect), r.expiry.trim()))
+            val own = if (ManualPlan.isPlaceholder(r.name)) "" else r.name.trim()
+            val hit = siteName(sl, cache, own, r.barcode, r.article)
+            val art = r.article.trim().ifEmpty { hit?.second.orEmpty() }
+            val name = hit?.first ?: own.ifBlank { r.barcode.trim().ifBlank { "–" } }
+            out.add(ReportLine(name, hit != null, art, r.barcode.trim(), fact, parseQ(r.defect), r.expiry.trim()))
+        }
+        return out
+    }
+
+    /** Только расхождения (и «не приехало» из заказа / накладной). Названия с сайта. */
+    suspend fun diffLines(s: ManualSession): List<DiffLine> {
+        val sl = s.sitePlan.toList()
+        val cache = NameCache()
+        val out = ArrayList<DiffLine>()
+        for (l in buildCheck(s)) {
+            if (l.status == 0) continue
+            val own = if (ManualPlan.isPlaceholder(l.name)) "" else l.name.trim()
+            val hit = siteName(sl, cache, own, l.barcode, l.article)
+            val name = hit?.first ?: own.ifBlank { l.barcode.ifBlank { "–" } }
+            out.add(DiffLine(name, hit != null, l.article.ifBlank { hit?.second.orEmpty() }, l.doc, l.site, l.fact, l.defect, l.expiry))
         }
         return out
     }
@@ -156,6 +179,96 @@ object ManualReport {
 
     private fun newPage(pg: Pg) { pg.finish(); pg.start(); header(pg); tableHeader(pg) }
 
+    private fun german(l: DiffLine, hasDoc: Boolean, hasSite: Boolean): List<String> {
+        val n = ArrayList<String>()
+        fun q(d: Double?) = d?.let { fmtQ(it) } ?: "–"
+        if (hasDoc) {
+            if (l.doc == null) { if (l.fact > 0.0) n.add("nicht im Lieferschein") }
+            else if (Math.abs(l.fact - l.doc) > 0.0005) n.add("Lieferschein ${q(l.doc)}, gezählt ${fmtQ(l.fact)}")
+        }
+        if (hasSite) {
+            if (l.site == null) { if (l.fact > 0.0) n.add("nicht in der Bestellung") }
+            else if (l.fact > l.site + 0.0005) n.add("mehr als bestellt: +${fmtQ(l.fact - l.site)}")
+            else if (l.fact < l.site - 0.0005) n.add("weniger als bestellt: −${fmtQ(l.site - l.fact)}")
+        }
+        if (l.defect > 0.0) n.add("beschädigt: ${fmtQ(l.defect)}")
+        if (l.fact <= 0.0) n.add("nicht gezählt / nicht angekommen")
+        return n
+    }
+
+    private val dColW = floatArrayOf(24f, 215f, 52f, 52f, 52f, 120f)
+    private val dColH = arrayOf("Nr.", "Artikel (laut Website)", "Lief.", "Best.", "Gez.", "Haltbar bis")
+
+    /** Отчёт «Расхождения»: только строки, где не совпали накладная / заказ / посчитанное, брак, не приехало. */
+    fun buildDiff(s: ManualSession, lines: List<DiffLine>, receiver: String, start: Long, end: Long): ByteArray {
+        val dt = SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY)
+        val hasDoc = s.docPlan.isNotEmpty() || s.rows.any { !it.extra && parseQ(it.qty) > 0.0 }
+        val hasSite = s.sitePlan.isNotEmpty()
+        val doc = PdfDocument()
+        val pg = Pg(doc)
+        pg.start(); header(pg)
+        val label = paint(9f, color = GRAY)
+        val value = paint(11f, true)
+        val top = pg.y
+        var ly = top
+        val meta = listOf(
+            "Absender" to s.sender, "Bestellnummer" to s.order, "Angenommen von" to receiver,
+            "Beginn" to dt.format(Date(start)) + " Uhr", "Ende" to dt.format(Date(end)) + " Uhr", "Dauer" to duration(end - start)
+        )
+        for ((l, v) in meta) {
+            pg.c.drawText("$l:", M, ly + 9f, label); ly += 12f
+            for (t in wrap(v.trim().ifBlank { "–" }, value, 250f)) { pg.c.drawText(t, M, ly + 11f, value); ly += 14f }
+            ly += 4f
+        }
+        pg.c.drawText("ABWEICHUNGEN", W - M, top + 14f, paint(16f, true, right = true))
+        pg.c.drawText("Wareneingang — Manuelle Annahme", W - M, top + 34f, paint(10f, true, right = true))
+        pg.y = maxOf(ly, top + 50f) + 12f
+
+        fun th() {
+            val hp = paint(10f, true); var x = M
+            for (i in dColW.indices) { pg.c.drawText(dColH[i], x + 2f, pg.y + 10f, hp); x += dColW[i] }
+            pg.y += 16f; pg.c.drawLine(M, pg.y, W - M, pg.y, lineP); pg.y += 4f
+        }
+        fun np() { pg.finish(); pg.start(); header(pg); th() }
+        if (lines.isEmpty()) {
+            pg.c.drawText("Keine Abweichungen.", M, pg.y + 14f, paint(13f, true, Color.rgb(46, 125, 50)))
+            pg.y += 30f
+        } else th()
+        val tp = paint(10f); val tb = paint(10f, true); val rp = paint(9.5f, true, Color.rgb(150, 20, 40))
+        var anyNotSite = false
+        lines.forEachIndexed { i, l ->
+            if (!l.fromSite) anyNotSite = true
+            fun q(d: Double?) = d?.let { fmtQ(it) } ?: "–"
+            val cells = listOf("${i + 1}.", l.name + (if (l.fromSite) "" else " *") + (if (l.article.isNotBlank()) "\nArt. ${l.article}" else ""),
+                if (hasDoc) q(l.doc) else "", if (hasSite) q(l.site) else "", fmtQ(l.fact), l.expiry.ifBlank { "–" })
+            val wrapped = cells.mapIndexed { k, t -> t.split('\n').flatMap { wrap(it, tp, dColW[k] - 6f) } }
+            val notes = german(l, hasDoc, hasSite).flatMap { wrap("• $it", rp, W - 2 * M - dColW[0] - 6f) }
+            val rowH = wrapped.maxOf { it.size } * 12.5f + 6f
+            val noteH = notes.size * 12f + 4f
+            if (pg.y + rowH + noteH > BOTTOM) np()
+            var x = M
+            for (k in cells.indices) {
+                val p = if (k == 4) tb else tp
+                wrapped[k].forEachIndexed { li, t -> pg.c.drawText(t, x + 2f, pg.y + 13f + li * 12.5f, p) }
+                x += dColW[k]
+            }
+            pg.y += rowH
+            notes.forEachIndexed { li, t -> pg.c.drawText(t, M + dColW[0] + 2f, pg.y + 9f + li * 12f, rp) }
+            pg.y += noteH
+            pg.c.drawLine(M, pg.y, W - M, pg.y, thin)
+        }
+        if (pg.y + 40f > BOTTOM) np()
+        pg.y += 8f
+        pg.c.drawText("Abweichungen: ${lines.size}", M + 2f, pg.y + 12f, tb)
+        pg.y += 22f
+        if (anyNotSite) pg.c.drawText("* Website hat den Namen nicht geliefert — Name aus der Zählliste.", M, pg.y + 10f, paint(8.5f, color = GRAY))
+        pg.finish()
+        val out = java.io.ByteArrayOutputStream()
+        doc.writeTo(out); doc.close()
+        return out.toByteArray()
+    }
+
+    /** Полный отчёт: всё, что посчитано за сеанс. */
     fun build(s: ManualSession, lines: List<ReportLine>, receiver: String, start: Long, end: Long): ByteArray {
         val de = Locale.GERMANY
         val dt = SimpleDateFormat("dd.MM.yyyy, HH:mm", de)
@@ -181,8 +294,8 @@ object ManualReport {
             for (t in wrap(v.trim().ifBlank { "–" }, value, 250f)) { pg.c.drawText(t, M, ly + 11f, value); ly += 14f }
             ly += 4f
         }
-        pg.c.drawText("WARENEINGANG — BERICHT", W - M, top + 14f, paint(16f, true, right = true))
-        pg.c.drawText("Manuelle Annahme", W - M, top + 34f, paint(12f, true, right = true))
+        pg.c.drawText("VOLLSTÄNDIGER BERICHT", W - M, top + 14f, paint(16f, true, right = true))
+        pg.c.drawText("Wareneingang — Manuelle Annahme", W - M, top + 34f, paint(10f, true, right = true))
         pg.y = maxOf(ly, top + 50f) + 12f
 
         tableHeader(pg)
@@ -227,10 +340,10 @@ object ManualReport {
     }
 
     /** Файл → системное «Поделиться». Вызывать в главном потоке после build. */
-    fun share(ctx: Context, s: ManualSession, pdf: ByteArray) {
+    fun share(ctx: Context, s: ManualSession, pdf: ByteArray, kind: String = "Vollstaendig") {
         val dir = File(ctx.cacheDir, "export").also { it.mkdirs() }
         val tag = (s.order.ifBlank { "Annahme" }).replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').take(30).ifBlank { "Annahme" }
-        val f = File(dir, "Wareneingang_$tag.pdf")
+        val f = File(dir, "Wareneingang_${kind}_$tag.pdf")
         f.writeBytes(pdf)
         val i = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"

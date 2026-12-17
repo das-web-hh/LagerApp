@@ -356,7 +356,8 @@ fun ManualPlanBar(s: ManualSession, onScanDoc: () -> Unit) {
 class CheckLine(
     val name: String, val article: String, val unit: String,
     val doc: Double?, val site: Double?, val fact: Double, val defect: Double,
-    val expiry: String, val status: Int, val note: String
+    val expiry: String, val status: Int, val note: String,
+    val barcode: String = ""
 )
 
 private const val CHECK_EPS = 0.0005
@@ -412,14 +413,14 @@ fun buildCheck(s: ManualSession): List<CheckLine> {
             }
         }
         if (defect > CHECK_EPS) { notes.add("брак ${fmtQ(defect)}"); diff = true }
-        out.add(CheckLine(name, article, sLine?.unit ?: dLine?.unit ?: "", doc, site, fact, defect, exp, if (diff) 1 else 0, notes.joinToString("; ")))
+        out.add(CheckLine(name, article, sLine?.unit ?: dLine?.unit ?: "", doc, site, fact, defect, exp, if (diff) 1 else 0, notes.joinToString("; "), r0.barcode))
     }
     for (l in dl) {
         if (l in usedDoc) continue
         val s2 = if (sl.isNotEmpty()) ManualPlan.find(sl, l.name, l.gtin, l.article) else null
         s2?.let { usedSite.add(it) }
         if (l.qty <= CHECK_EPS) continue
-        out.add(CheckLine(l.name, l.article.ifBlank { s2?.article ?: "" }, l.unit, l.qty, s2?.qty, 0.0, 0.0, "", 1, "в накладной ${fmtQ(l.qty)}, не посчитано"))
+        out.add(CheckLine(l.name, l.article.ifBlank { s2?.article ?: "" }, l.unit, l.qty, s2?.qty, 0.0, 0.0, "", 1, "в накладной ${fmtQ(l.qty)}, не посчитано", l.gtin))
     }
     for (l in sl) {
         if (l in usedSite) continue
@@ -453,6 +454,31 @@ fun ManualCheckScreen(s: ManualSession, receiver: String, onBack: () -> Unit, on
     var pdfBusy by remember { mutableStateOf(false) }
     var pdfErr by remember { mutableStateOf("") }
     val lines = remember { buildCheck(s) }
+    fun sharePdf(diffOnly: Boolean) {
+        pdfBusy = true; pdfErr = ""
+        val start = s.createdAt
+        val end = System.currentTimeMillis()
+        scope.launch {
+            try {
+                val bytes = if (diffOnly) {
+                    val ds = ManualReport.diffLines(s)
+                    withContext(Dispatchers.Default) { ManualReport.buildDiff(s, ds, receiver, start, end) }
+                } else {
+                    val ls = ManualReport.lines(s)
+                    withContext(Dispatchers.Default) { ManualReport.build(s, ls, receiver, start, end) }
+                }
+                ManualReport.share(ctx, s, bytes, if (diffOnly) "Abweichungen" else "Vollstaendig")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                pdfErr = "PDF не создан: " + (e.message ?: e.javaClass.simpleName) + ". Отправляю текстом."
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, checkText(s, lines))
+                }
+                ctx.startActivity(android.content.Intent.createChooser(send, "Поделиться").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            } finally { pdfBusy = false }
+        }
+    }
     var onlyDiff by remember { mutableStateOf(false) }
     val diffs = lines.count { it.status == 1 }
     val oks = lines.count { it.status == 0 }
@@ -515,26 +541,8 @@ fun ManualCheckScreen(s: ManualSession, receiver: String, onBack: () -> Unit, on
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(enabled = !pdfBusy, onClick = {
-                pdfBusy = true; pdfErr = ""
-                val start = s.createdAt
-                val end = System.currentTimeMillis()
-                scope.launch {
-                    try {
-                        val ls = ManualReport.lines(s)
-                        val bytes = withContext(Dispatchers.Default) { ManualReport.build(s, ls, receiver, start, end) }
-                        ManualReport.share(ctx, s, bytes)
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        pdfErr = "PDF не создан: " + (e.message ?: e.javaClass.simpleName) + ". Отправляю текстом."
-                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_TEXT, checkText(s, lines))
-                        }
-                        ctx.startActivity(android.content.Intent.createChooser(send, "Поделиться").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } finally { pdfBusy = false }
-                }
-            }, modifier = Modifier.weight(1f)) { Text(if (pdfBusy) "PDF…" else "Поделиться PDF") }
+            OutlinedButton(enabled = !pdfBusy, onClick = { sharePdf(true) }, modifier = Modifier.weight(1f)) { Text(if (pdfBusy) "PDF…" else "PDF: расхождения") }
+            OutlinedButton(enabled = !pdfBusy, onClick = { sharePdf(false) }, modifier = Modifier.weight(1f)) { Text(if (pdfBusy) "PDF…" else "PDF: полный") }
             OutlinedButton(onClick = onRecon, modifier = Modifier.weight(1f)) { Text("С сайтом") }
         }
         if (pdfErr.isNotBlank()) Text(pdfErr, color = red, fontSize = 12.sp)
