@@ -63,6 +63,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ScanSounds.init(applicationContext)
         // списки «Приём по имени» / «Автоприём», которые не успели сохранить, возвращаются с телефона
         try { AutoReceiveHolder.restore(applicationContext) } catch (e: Exception) { }
         // сеансы «Приём вручную» тоже возвращаются с телефона

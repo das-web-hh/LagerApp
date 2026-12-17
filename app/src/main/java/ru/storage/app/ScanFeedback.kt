@@ -22,8 +22,15 @@ import androidx.compose.ui.window.PopupProperties
 object ScanFeedback {
     private var tone: ToneGenerator? = null
 
-    @Synchronized
+    /** Звук скана по настройке «Звук скана» (Настройки). Прежний системный сигнал — вариант «Стандартный». */
     fun beep(ok: Boolean = true) {
+        val c = ScanSounds.cfg()
+        if (!c.on) return
+        if (!ScanSounds.playFor(c, ok)) systemBeep(ok)
+    }
+
+    @Synchronized
+    fun systemBeep(ok: Boolean = true) {
         try {
             val t = tone ?: ToneGenerator(AudioManager.STREAM_MUSIC, 80).also { tone = it }
             t.startTone(if (ok) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_NACK, if (ok) 130 else 260)
