@@ -159,7 +159,7 @@ object Speaker {
     }
 }
 
-class CountEvent(val id: Long, val text: String, val cfg: VoiceCfg, val time: Long)
+class CountEvent(val id: Long, val text: String, val cfg: VoiceCfg, val time: Long, val scale: Float = 1f)
 
 /**
  * Крупная цифра и голос после подсчёта.
@@ -189,16 +189,23 @@ object CountAnnouncer {
         announce(ctx, series.toString(), series.toString(), tap = true)
     }
 
+    /** Скан (Bluetooth, камера): на экране итоговое количество товара, цифра в 1,5 раза крупнее. */
+    fun scanTotal(ctx: Context, total: String) {
+        series = 0
+        seriesKey = null
+        announce(ctx, total, total, tap = true, scale = 1.5f)
+    }
+
     fun picked(ctx: Context, text: String, speech: String) {
         series = 0
         seriesKey = null
         announce(ctx, text, speech, tap = false)
     }
 
-    private fun announce(ctx: Context, text: String, speech: String, tap: Boolean) {
+    private fun announce(ctx: Context, text: String, speech: String, tap: Boolean, scale: Float = 1f) {
         val app = ctx.applicationContext
         val cfg = VoiceCfg.load(app)
-        if (cfg.showBig) event = CountEvent(++seq, text, cfg, System.currentTimeMillis())
+        if (cfg.showBig) event = CountEvent(++seq, text, cfg, System.currentTimeMillis(), scale)
         job?.cancel()
         Speaker.stop()
         job = scope.launch {
@@ -219,6 +226,8 @@ fun CountOverlay() {
     val alpha = remember { Animatable(0f) }
     var text by remember { mutableStateOf("") }
     var size by remember { mutableIntStateOf(120) }
+    var scale by remember { mutableStateOf(1f) }
+    val screenDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
 
     LaunchedEffect(ev?.id) {
         val e = ev ?: return@LaunchedEffect
@@ -226,6 +235,7 @@ fun CountOverlay() {
         if (System.currentTimeMillis() - e.time > 600) return@LaunchedEffect
         text = e.text
         size = e.cfg.sizeSp
+        scale = e.scale
         // если прошлая цифра ещё гасла — она возвращается на место (alpha идёт от текущего значения к 1)
         alpha.animateTo(1f, tween(SHOW_MS.toInt()))
         delay(e.cfg.holdMs.toLong())
@@ -268,7 +278,11 @@ fun CountOverlay() {
             ) {
                 Text(
                     text,
-                    fontSize = (if (text.length > 5) size * 0.55f else size.toFloat()).sp,
+                    fontSize = run {
+                        val raw = (if (text.length > 5) size * 0.55f else size.toFloat()) * scale
+                        // увеличенная цифра не должна выходить за ширину экрана
+                        if (scale > 1f) minOf(raw, (screenDp - 90f) / (text.length.coerceAtLeast(1) * 0.62f)) else raw
+                    }.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1

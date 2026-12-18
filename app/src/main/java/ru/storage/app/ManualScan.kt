@@ -135,11 +135,9 @@ class ManualCounter(
         show("Новый товар · $code", true)
         jump(row)
         Haptics.pulse(ctx, Haptics.TAP)
-        scope.launch {
-            ScanFeedback.beep(true)
-            delay(170)
-            ScanFeedback.beep(true)
-        }
+        // новый товар: один сигнал (раньше было два); крупная цифра — итог по этому товару (1)
+        ScanFeedback.beep(true)
+        try { CountAnnouncer.scanTotal(ctx, "1") } catch (e: Exception) { }
         scope.launch { lookup(code) }
     }
 
@@ -150,7 +148,8 @@ class ManualCounter(
         val sum = total(row)
         val multi = siblings(row).size > 1
         show(row.name.trim() + " · " + row.fact + (if (multi) " (всего ${fmtQ(sum)})" else ""), true)
-        try { CountAnnouncer.tap(ctx, row) } catch (e: Exception) { }
+        // крупная цифра от сканера — итоговое количество товара (а не серия подряд), крупнее обычной в 1,5 раза
+        try { CountAnnouncer.scanTotal(ctx, fmtQ(sum)) } catch (e: Exception) { }
         jump(row)
     }
 
