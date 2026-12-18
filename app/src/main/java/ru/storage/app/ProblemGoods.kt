@@ -44,6 +44,11 @@ import java.util.Locale
  * (срок годности, количество, фото), внизу «Далее» — PDF на немецком с QR-кодом на фото и меню «Поделиться».
  * Найденный на сайте товар сначала показывается в подсказках и попадает в список только после нажатия.
  * Список хранится на телефоне.
+ *
+ * «Фото док.» (свайп по строке): камера не открывается. Если документ уже отсканирован кнопкой «Скан документа» вверху, открывается
+ * редактор метки (PdfMarkEditor): телефон сам находит строку товара на страницах скана и ставит красную метку; нажатием на нужную
+ * строку (или «Выше»/«Ниже») метку можно переставить. Метка хранится в ItemRow.docPhoto ("mark:стр:x:y:w:h"), а в итоговом PDF
+ * рисуется прямо на страницах скана — скан один, и на нём стоят все метки. Нет скана — предлагается сначала отсканировать.
  */
 
 /** Причины проблемы (по-русски для экрана; для документа переводятся на немецкий). Первая в списке — «не могу внести в систему». */
@@ -377,7 +382,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
                 Button(onClick = {
                     ProblemStore.deleteScan(ctx, t.scan)
                     t.docPhotos.forEach { n -> try { Media.file(ctx, n).delete() } catch (e: Exception) { } }
-                    t.rows.forEach { r -> if (r.docPhoto.isNotBlank()) try { Media.file(ctx, r.docPhoto).delete() } catch (e: Exception) { } }
+                    t.rows.forEach { r -> if (r.docPhoto.isNotBlank() && !PdfMark.isMark(r.docPhoto)) try { Media.file(ctx, r.docPhoto).delete() } catch (e: Exception) { } }
                     sessions.remove(t)
                     deleteTarget = null
                 }) { Text("Удалить") }
@@ -433,6 +438,9 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
     var docNote by remember { mutableStateOf("") }
     var headerOpen by remember { mutableStateOf(false) }
     var docPhotosOpen by remember { mutableStateOf(false) }
+    var markRow by remember { mutableStateOf<ItemRow?>(null) }          // редактор метки: строка, которую отмечаем на скане
+    var needScanRow by remember { mutableStateOf<ItemRow?>(null) }      // «Фото док.» нажали, а скана ещё нет
+    var pendingMarkRow by remember { mutableStateOf<ItemRow?>(null) }   // после скана сразу открыть редактор метки для этой строки
     // «Фото»: снимок документа; в PDF — после списка, перед распознанной накладной
     val takeDocPhoto = rememberPhotoCapture("PD") { n -> session.docPhotos.add(n) }
 
@@ -448,12 +456,19 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                     val old = session.scan
                     session.scan = name
                     if (old != name) ProblemStore.deleteScan(ctx, old)
+                    // метки привязаны к страницам прежнего скана: на новом скане они стояли бы не там
+                    if (old.isNotBlank() && old != name) {
+                        var cleared = 0
+                        rows.forEach { r -> if (PdfMark.isMark(r.docPhoto)) { r.docPhoto = ""; cleared++ } }
+                        if (cleared > 0) Toast.makeText(ctx, "Документ отсканирован заново: метки сброшены, поставьте их снова («Фото док.»)", Toast.LENGTH_LONG).show()
+                    }
                     ProblemStore.scanFile(ctx, name)?.let { src = android.net.Uri.fromFile(it) }
                 }
                 val r = recognizeDocHeader(ctx, src)
                 if (r.sender.isNotEmpty()) session.sender = r.sender
                 if (r.order.isNotEmpty()) session.order = r.order
                 val saved = if (name != null) " Скан будет приложен к PDF." else " Скан не удалось сохранить."
+                pendingMarkRow?.let { pr -> pendingMarkRow = null; if (name != null && pr in rows) markRow = pr }
                 docNote = (if (r.sender.isEmpty() && r.order.isEmpty())
                     "Документ не распознан" + (if (r.error.isNotEmpty()) " (" + r.error + ")" else "") + ". Данные можно ввести вручную, нажав на строку."
                 else "Документ распознан.") + saved
@@ -545,10 +560,15 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                 val docPhotoFiles = session.docPhotos.toList().mapNotNull { n -> Media.load(ctx, n) }
                 // снимки накладной с красной отметкой строки: по одному листу на товар
                 val markedDocs = snapshot.mapNotNull { r ->
-                    if (r.docPhoto.isBlank()) null else Media.load(ctx, r.docPhoto)?.let { f -> r to f }
+                    if (r.docPhoto.isBlank() || PdfMark.isMark(r.docPhoto)) null else Media.load(ctx, r.docPhoto)?.let { f -> r to f }
+                }
+                // метки на страницах отсканированного документа: (номер товара в отчёте, метка)
+                val scanFile = ProblemStore.scanFile(ctx, session.scan)
+                val pdfMarks = if (scanFile == null) emptyList() else snapshot.mapIndexedNotNull { i, r ->
+                    PdfMark.parse(r.docPhoto)?.let { m -> (i + 1) to m }
                 }
                 val pdf = withContext(Dispatchers.Default) {
-                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, ProblemStore.scanFile(ctx, session.scan), docPhotoFiles, markedDocs)
+                    ProblemPdf.build(snapshot, receiver, now, session.sender, session.order, qrUrl, number, photos, scanFile, docPhotoFiles, markedDocs, pdfMarks)
                 }
                 if (pdf == null) {
                     Toast.makeText(ctx, "Не удалось создать PDF", Toast.LENGTH_LONG).show()
@@ -614,7 +634,43 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
         return
     }
 
+    // «Фото док.»: редактор метки на отсканированном документе (камера не открывается)
+    markRow?.let { mr ->
+        val sf = ProblemStore.scanFile(ctx, session.scan)
+        if (sf == null || mr !in rows) {
+            markRow = null
+        } else {
+            val photoDb = remember { ProductDb.get(ctx) }
+            PdfMarkEditor(
+                scan = sf,
+                row = mr,
+                rowNo = rows.indexOf(mr) + 1,
+                others = rows.mapIndexedNotNull { i, r -> if (r === mr) null else PdfMark.parse(r.docPhoto)?.let { m -> (i + 1) to m } },
+                onSave = { m ->
+                    val old = mr.docPhoto
+                    // раньше «Фото док.» было снимком камеры: старый снимок заменяется меткой
+                    if (old.isNotBlank() && !PdfMark.isMark(old)) Media.discard(ctx, photoDb, listOf(old))
+                    mr.docPhoto = m?.encode() ?: ""
+                },
+                onClose = { markRow = null }
+            )
+            return
+        }
+    }
+
     BackHandler { onClose() }
+
+    needScanRow?.let { nr ->
+        AlertDialog(
+            onDismissRequest = { needScanRow = null },
+            title = { Text("Документ не отсканирован") },
+            text = { Text("Сначала отсканируйте документ — после скана откроется отметка строки этого товара. Камера для этого не нужна.") },
+            confirmButton = {
+                Button(onClick = { pendingMarkRow = nr; needScanRow = null; startDocScan() }) { Text("Сканировать") }
+            },
+            dismissButton = { TextButton(onClick = { needScanRow = null }) { Text("Отмена") } }
+        )
+    }
 
     if (headerOpen) {
         var eS by remember { mutableStateOf(session.sender) }
@@ -736,7 +792,7 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
             TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹ Список") }
             Spacer(Modifier.weight(1f))
             FilledTonalButton(
-                onClick = { startDocScan() }, enabled = !docBusy,
+                onClick = { pendingMarkRow = null; startDocScan() }, enabled = !docBusy,
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 Text(if (docBusy) "Распознаю…" else if (session.scan.isNotBlank()) "Скан документа ✓" else "Скан документа")
@@ -870,6 +926,9 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
             rowPhoto = true,
             rowDefect = true,
             rowDocPhoto = true,
+            onDocMark = { r ->
+                if (ProblemStore.scanFile(ctx, session.scan) != null) markRow = r else needScanRow = r
+            },
             onDetails = { r -> reasonRow = r },
             showReasons = true
         )

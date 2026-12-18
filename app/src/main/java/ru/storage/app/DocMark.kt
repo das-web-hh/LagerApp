@@ -29,9 +29,9 @@ object DocMark {
 
     private val PACK_WORDS = setOf("beutel", "eimer", "sack", "karton", "kanister", "flasche", "dose", "stück", "packung")
 
-    private fun digits(s: String) = s.filter { it.isDigit() }
+    internal fun digits(s: String) = s.filter { it.isDigit() }
 
-    private fun nameTokens(name: String): List<String> =
+    internal fun nameTokens(name: String): List<String> =
         name.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 4 && !it.all { c -> c.isDigit() } && it !in PACK_WORDS }
             .distinct()
@@ -64,7 +64,7 @@ object DocMark {
     }
 
     /** Строка на бумаге: четыре угла (в пикселях снимка). */
-    private class Hit(val poly: List<PointF>, val score: Int)
+    internal class Hit(val poly: List<PointF>, val score: Int)
 
     /** Поиск строки товара на самом телефоне: штрихкод (старый или новый) → название → артикул. */
     private suspend fun findOnPhone(bmp: Bitmap, row: ItemRow): Hit? {
@@ -102,7 +102,7 @@ object DocMark {
     }
 
     /** Запасной путь: ИИ показывает рамку строки (доли ширины и высоты снимка). Нет ключа/ответа — null. */
-    private fun findByAi(ctx: Context, bmp: Bitmap, row: ItemRow): Hit? {
+    internal fun findByAi(ctx: Context, bmp: Bitmap, row: ItemRow): Hit? {
         if (!AiCfg.ready(ctx)) return null
         return try {
             val k = 1600f / maxOf(bmp.width, bmp.height)
@@ -135,7 +135,7 @@ object DocMark {
     }
 
     /** Красная отметка «маркером»: полупрозрачная заливка и двойной неровный контур вокруг строки. */
-    private fun draw(bmp: Bitmap, hit: Hit) {
+    internal fun draw(bmp: Bitmap, hit: Hit) {
         val c = Canvas(bmp)
         val side = maxOf(bmp.width, bmp.height).toFloat()
         val stroke = maxOf(4f, side / 240f)

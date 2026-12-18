@@ -144,7 +144,9 @@ object ProblemPdf {
         scan: File? = null,
         docPhotos: List<File> = emptyList(),
         /** снимки накладной с красной отметкой строки товара: по листу на товар, сразу после «Фото документа» */
-        markedDocs: List<Pair<ItemRow, File>> = emptyList()
+        markedDocs: List<Pair<ItemRow, File>> = emptyList(),
+        /** метки строк на страницах отсканированного документа (scan): номер товара в отчёте и сама метка */
+        pdfMarks: List<Pair<Int, PdfMark>> = emptyList()
     ): ByteArray {
         val doc = PdfDocument()
         val pg = Pg(doc)
@@ -266,7 +268,7 @@ object ProblemPdf {
                 bmp.recycle()
             }
         }
-        if (scan != null) pageNo = appendScan(doc, pageNo, scan)
+        if (scan != null) pageNo = appendScan(doc, pageNo, scan, pdfMarks)
 
         // фото: каждое цветное фото — отдельный лист в самом конце документа и занимает больше 80% листа
         photos.forEachIndexed { i, (row, file) ->
@@ -289,7 +291,7 @@ object ProblemPdf {
     }
 
     /** Листы отсканированного документа (PDF) — каждый лист страницей PDF-отчёта. Возвращает номер последней страницы. */
-    private fun appendScan(doc: PdfDocument, startNo: Int, file: File): Int {
+    private fun appendScan(doc: PdfDocument, startNo: Int, file: File, marks: List<Pair<Int, PdfMark>> = emptyList()): Int {
         var no = startNo
         var pfd: ParcelFileDescriptor? = null
         var renderer: PdfRenderer? = null
@@ -310,9 +312,14 @@ object ProblemPdf {
                 } finally {
                     page.close()
                 }
+                // красные метки товаров, поставленные на этой странице скана (в одном PDF-отчёте — один скан со всеми метками)
+                val here = marks.filter { it.second.page == i }
+                try { here.forEach { (num, m) -> PdfMarker.drawOn(bmp!!, m, num) } } catch (e: Throwable) { }
                 try {
                     no++
-                    photoPage(doc, no, bmp!!, "Gescanntes Dokument  ·  Seite ${i + 1} von $n")
+                    val cap = "Gescanntes Dokument  ·  Seite ${i + 1} von $n" +
+                        if (here.isEmpty()) "" else "  ·  markiert: " + here.map { it.first }.sorted().joinToString(", ")
+                    photoPage(doc, no, bmp!!, cap)
                 } finally {
                     bmp?.recycle()
                 }

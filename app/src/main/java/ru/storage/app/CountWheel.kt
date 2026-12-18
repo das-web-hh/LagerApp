@@ -438,6 +438,8 @@ fun CountWheelList(
     rowDefect: Boolean = true,
     /** «Проблемные товары»: кнопка «Фото док.» — снимок накладной, строка товара на нём отмечается красным */
     rowDocPhoto: Boolean = false,
+    /** «Проблемные товары»: если задано, «Фото док.» не открывает камеру, а вызывает это (метка строки на уже отсканированном документе) */
+    onDocMark: ((ItemRow) -> Unit)? = null,
     /** «Приём по имени»: товар из каталога (Firebase), выбранный в подсказках под товарами списка */
     onPickProduct: ((Product) -> Unit)? = null,
     /** «Приём по имени»: «+» при набранном названии добавляет товар «как написано»; пусто — вызывается onAdd */
@@ -729,7 +731,7 @@ fun CountWheelList(
                             onEan = onScanBind?.let { cb -> { cb(row) } },
                             onPickQty = if ((nameMode && !bware) || photoButton) ({ qtyRow = row }) else null,
                             onPhoto = if ((nameMode && !bware) || (photoButton && rowPhoto)) ({ photoRow = row; takePhoto() }) else null,
-                            onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
+                            onDocPhoto = if (rowDocPhoto) ({ if (onDocMark != null) onDocMark(row) else { docPhotoRow = row; takeDocPhoto() } }) else null,
                             defectButton = rowDefect,
                             expiryHint = expiryHint,
                                     planFactOf = planFactOf,
@@ -843,7 +845,7 @@ fun CountWheelList(
                                     onEan = onScanBind?.let { cb -> { cb(row) } },
                                     onPickQty = if ((nameMode && !bware) || photoButton) ({ qtyRow = row }) else null,
                                     onPhoto = if ((nameMode && !bware) || (photoButton && rowPhoto)) ({ photoRow = row; takePhoto() }) else null,
-                            onDocPhoto = if (rowDocPhoto) ({ docPhotoRow = row; takeDocPhoto() }) else null,
+                            onDocPhoto = if (rowDocPhoto) ({ if (onDocMark != null) onDocMark(row) else { docPhotoRow = row; takeDocPhoto() } }) else null,
                                     defectButton = rowDefect,
                                     expiryHint = expiryHint,
                                     planFactOf = planFactOf,

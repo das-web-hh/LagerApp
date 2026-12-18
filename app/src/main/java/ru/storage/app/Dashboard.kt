@@ -435,10 +435,10 @@ private fun SearchResultsList(
     Spacer(Modifier.height(4.dp))
     LazyColumn(Modifier.fillMaxSize()) {
         if (scanHits.isNotEmpty()) {
-            item(key = "shdr") {
+            item(key = "scan_hdr") {
                 Text("Принято сканером (день · время)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
             }
-            items(scanHits.size, key = { "s$it" }) { i ->
+            items(scanHits.size, key = { "scan_$it" }) { i ->
                 val h = scanHits[i]
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Text(h.name.ifBlank { h.code }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -458,10 +458,10 @@ private fun SearchResultsList(
             }
         }
         if (receiptHits.isNotEmpty()) {
-            item(key = "rhdr") {
+            item(key = "receipt_hdr") {
                 Text("Приёмки (заказ, дата, файл, отправитель)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
             }
-            items(receiptHits, key = { "r" + it.receipt.id }) { h ->
+            items(receiptHits.distinctBy { it.receipt.id }, key = { "receipt_" + it.receipt.id }) { h ->
                 val r = h.receipt
                 Column(Modifier.fillMaxWidth().clickable { onOpen(r.id) }.padding(vertical = 6.dp)) {
                     Text(
@@ -480,10 +480,10 @@ private fun SearchResultsList(
             }
         }
         if (fileHits.isNotEmpty()) {
-            item(key = "fhdr") {
+            item(key = "file_hdr") {
                 Text("Файлы", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             }
-            items(fileHits, key = { "f" + it.id }) { f ->
+            items(fileHits.distinctBy { it.id }, key = { "file_" + it.id }) { f ->
                 Column(Modifier.fillMaxWidth().clickable { onOpenFiles() }.padding(vertical = 6.dp)) {
                     Text(f.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -494,7 +494,7 @@ private fun SearchResultsList(
                 HorizontalDivider()
             }
         }
-        items(prodHits, key = { "p" + it.product.id }) { h ->
+        items(prodHits.distinctBy { it.product.id }, key = { "prod_" + it.product.id }) { h ->
             // тот же товар на сайте (совпал артикул) — одна строка с одним именем; свайп вправо — фото
             val sg = site.firstOrNull { it.product?.id == h.product.id } ?: Suggest(h.product, h.members, null, null)
             PhotoSwipeBox(sg, Modifier.fillMaxWidth()) {
@@ -521,22 +521,22 @@ private fun SearchResultsList(
         }
         val siteOnly = site.filter { it.product == null }
         if (siteOnly.isNotEmpty() || siteBusy) {
-            item(key = "shdr") {
+            item(key = "site_hdr") {
                 Text(
                     if (siteBusy && siteOnly.isEmpty()) "Ищу на stroeh.de…" else "С сайта stroeh.de (нажмите — карточка; свайп вправо — фото)",
                     style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
                 )
             }
-            items(siteOnly, key = { it.key }) { sg ->
+            items(siteOnly.distinctBy { it.key }, key = { "site_" + it.key }) { sg ->
                 SuggestRow(sg, onClick = { onOpenSite(sg) })
                 HorizontalDivider()
             }
         }
         if (results.isNotEmpty()) {
-            item(key = "hdr") {
+            item(key = "nocard_hdr") {
                 Text("Принято без карточки в каталоге", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
             }
-            items(results, key = { it.key }) { h ->
+            items(results.distinctBy { it.key }, key = { "nocard_" + it.key }) { h ->
                 val r = h.receipt
                 Column(Modifier.fillMaxWidth().clickable { onOpen(r.id) }.padding(vertical = 6.dp)) {
                     Text(h.item.name, fontWeight = FontWeight.Medium)
