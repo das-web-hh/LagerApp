@@ -227,8 +227,9 @@ fun PdfMarkEditor(
                                 val pad = m.h * h * 0.3f
                                 val tl = Offset(m.x * w - pad, m.y * h - pad)
                                 val sz = Size(m.w * w + 2 * pad, m.h * h + 2 * pad)
-                                drawRect(red.copy(alpha = 0.18f), tl, sz)
-                                drawRect(red, tl, sz, style = Stroke(sw))
+                                // как в PDF: подсветка маркером (текст виден) и тонкая рамка с зазором
+                                drawRect(Color(0xFFFFCA28).copy(alpha = 0.40f), tl, sz)
+                                drawRect(red, tl, sz, style = Stroke(sw * 0.7f))
                             }
                         }
                     }

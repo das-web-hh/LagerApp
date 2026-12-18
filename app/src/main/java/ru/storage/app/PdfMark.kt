@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -213,33 +214,70 @@ object PdfMarker {
             null
         }
 
-    /** Красная отметка «маркером» на картинке страницы (стиль тот же, что у «Фото док.») и номер товара из отчёта. */
+    /**
+     * Отметка строки на картинке страницы так, чтобы текст оставался читаемым и отметка была видна и при чёрно-белой печати:
+     *  1) подсветка маркером «умножением» — буквы остаются чёрными, строка чуть темнее (на ч/б печати — светло-серая полоса);
+     *  2) тонкая рамка С ЗАЗОРОМ вокруг строки — не перечёркивает текст;
+     *  3) сбоку от строки — тёмная стрелка и значок с номером товара из отчёта (белая цифра на тёмном: контраст и в ч/б).
+     */
     fun drawOn(bmp: Bitmap, m: PdfMark, number: Int) {
         val w = bmp.width.toFloat()
         val h = bmp.height.toFloat()
-        val x1 = m.x * w; val y1 = m.y * h
-        val x2 = (m.x + m.w) * w; val y2 = (m.y + m.h) * h
-        DocMark.draw(
-            bmp,
-            DocMark.Hit(listOf(PointF(x1, y1), PointF(x2, y1), PointF(x2, y2), PointF(x1, y2)), 1)
-        )
-        if (number <= 0) return
-        // номер товара (как в таблице отчёта) — красная метка над левым краем отметки
+        val side = maxOf(w, h)
         val c = Canvas(bmp)
-        val side = maxOf(bmp.width, bmp.height).toFloat()
+        val lineH = (m.h * h).coerceAtLeast(side / 120f)
+        val t = maxOf(2.5f, side / 650f)                       // толщина рамки
+        val gapV = maxOf(t * 1.5f, lineH * 0.16f)             // зазор рамки сверху/снизу от текста
+        val gapH = maxOf(t * 2f, lineH * 0.35f)
+        val x1 = (m.x * w - gapH).coerceAtLeast(t)
+        val y1 = (m.y * h - gapV).coerceAtLeast(t)
+        val x2 = ((m.x + m.w) * w + gapH).coerceAtMost(w - t)
+        val y2 = ((m.y + m.h) * h + gapV).coerceAtMost(h - t)
+        val box = RectF(x1, y1, x2, y2)
+        val rr = minOf(box.height() * 0.25f, t * 4f)
+
+        // 1) подсветка (умножение): текст остаётся чёрным
+        c.drawRoundRect(box, rr, rr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFFFCA28.toInt(); style = Paint.Style.FILL
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.MULTIPLY)
+        })
+        // 2) рамка по краю зазора: тонкая, тёмно-красная
+        c.drawRoundRect(box, rr, rr, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFC62828.toInt(); style = Paint.Style.STROKE; strokeWidth = t
+        })
+        if (number <= 0) return
+
+        // 3) стрелка и номер сбоку: слева, а если слева нет места — справа
+        val dark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB71C1C.toInt(); style = Paint.Style.FILL }
+        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
         val ts = maxOf(22f, side / 70f)
         val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textSize = ts; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
         }
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE53935.toInt(); style = Paint.Style.FILL }
         val label = number.toString()
         val bw = maxOf(ts * 1.5f, txt.measureText(label) + ts * 0.8f)
-        val bhh = ts * 1.4f
-        val pad = (y2 - y1) * 0.45f + side / 240f
-        val bx = (x1 - pad).coerceIn(2f, w - bw - 2f)
-        var by = y1 - pad - bhh
-        if (by < 2f) by = (y2 + pad).coerceAtMost(h - bhh - 2f)
-        c.drawRoundRect(RectF(bx, by, bx + bw, by + bhh), ts * 0.3f, ts * 0.3f, bg)
-        c.drawText(label, bx + bw / 2f, by + bhh / 2f + ts * 0.35f, txt)
+        val bh = ts * 1.4f
+        val aw = ts * 0.9f                                   // длина стрелки
+        val need = bw + aw + t * 2f
+        val cy = ((y1 + y2) / 2f).coerceIn(bh / 2f + 2f, h - bh / 2f - 2f)
+        val left = x1 - 2f >= need
+        val right = !left && (w - x2 - 2f >= need)
+        val bx: Float
+        val path = Path()
+        if (right) {
+            val ax = x2 + t                                   // стрелка ◀ упирается в рамку
+            path.moveTo(ax, cy); path.lineTo(ax + aw, cy - bh * 0.5f); path.lineTo(ax + aw, cy + bh * 0.5f); path.close()
+            bx = ax + aw
+        } else {
+            val ax = x1 - t                                   // стрелка ▶ упирается в рамку
+            path.moveTo(ax, cy); path.lineTo(ax - aw, cy - bh * 0.5f); path.lineTo(ax - aw, cy + bh * 0.5f); path.close()
+            bx = (ax - aw - bw).coerceAtLeast(2f)
+        }
+        val badge = RectF(bx, cy - bh / 2f, bx + bw, cy + bh / 2f)
+        // белая подложка вокруг значка, чтобы он не сливался с текстом под ним
+        c.drawRoundRect(RectF(badge.left - t, badge.top - t, badge.right + t, badge.bottom + t), ts * 0.35f, ts * 0.35f, halo)
+        c.drawPath(path, dark)
+        c.drawRoundRect(badge, ts * 0.3f, ts * 0.3f, dark)
+        c.drawText(label, badge.centerX(), badge.centerY() + ts * 0.35f, txt)
     }
 }
