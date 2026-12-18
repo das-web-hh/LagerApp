@@ -118,6 +118,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     var browseQuery by rememberSaveable { mutableStateOf<String?>(null) }   // «Файлы» с подставленным запросом из главного поиска
     var receiptHits by remember { mutableStateOf(emptyList<ReceiptHit>()) } // приёмки: по номеру заказа, дате, файлу, отправителю
     var fileHits by remember { mutableStateOf(emptyList<FolderFile>()) }    // файлы из папок: по дате и названию
+    var scanHits by remember { mutableStateOf(emptyList<ScanLog.DayHit>()) } // «Приём вручную»: что и в какое время отсканировано
     var all by remember { mutableStateOf(emptyList<Receipt>()) }
     var productCount by remember { mutableIntStateOf(0) }
     val enough = query.trim().length >= MIN_SEARCH_CHARS
@@ -146,12 +147,23 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     // товары, принятые без карточки в каталоге, показываются отдельным списком ниже
     LaunchedEffect(query, sync.version, all) {
         if (query.trim().length < MIN_SEARCH_CHARS) {
-            prodHits = emptyList(); results = emptyList(); receiptHits = emptyList(); fileHits = emptyList()
+            prodHits = emptyList(); results = emptyList(); receiptHits = emptyList(); fileHits = emptyList(); scanHits = emptyList()
         } else withContext(Dispatchers.IO) {
             prodHits = searchProducts(db, all, query)
             val ids = db.allProducts().map { it.id }.toSet()
             results = searchHistory(db, all, query).filter { it.item.productId !in ids }
             receiptHits = searchReceipts(all, query)
+            // отсканированное в «Приёме вручную»: по штрих-кодам найденных товаров (и по введённому коду) — с днём и временем
+            val q = query.trim()
+            val codes = HashSet<String>()
+            if (q.length >= 8 && q.all { it.isDigit() }) codes.add(q)
+            prodHits.forEach { h -> h.members.forEach { m -> Regex("\\d{8,14}").findAll(m.barcode).forEach { codes.add(it.value) } } }
+            val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            scanHits = try {
+                val local = ManualHolder.sessions.toList()
+                val ev = ScanLog.findEvents(codes, local) + ScanLog.localByName(words, local)
+                ScanLog.dayHits(ev.distinctBy { "${it.t}|${it.code}|${it.n}|${it.manual}" }).take(100)
+            } catch (e: Exception) { emptyList() }
         }
     }
     // файлы из папок — по дате и названию (как в окне «Файлы»); список папок читаем один раз на запрос
@@ -285,6 +297,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
                 results = results,
                 receiptHits = receiptHits,
                 fileHits = fileHits,
+                scanHits = scanHits,
                 onOpenProduct = { openProductId = it },
                 site = siteSug.items,
                 siteBusy = siteSug.busy,
@@ -386,6 +399,7 @@ private fun SearchResultsList(
     results: List<HistoryHit>,
     receiptHits: List<ReceiptHit>,
     fileHits: List<FolderFile>,
+    scanHits: List<ScanLog.DayHit>,
     onOpenProduct: (String) -> Unit,
     site: List<Suggest>,
     siteBusy: Boolean,
@@ -398,7 +412,7 @@ private fun SearchResultsList(
             "Введите минимум $MIN_SEARCH_CHARS символа: название, артикул, штрих-код, номер заказа (EB…) или дату",
             style = MaterialTheme.typography.bodySmall
         )
-        prodHits.isEmpty() && results.isEmpty() && receiptHits.isEmpty() && fileHits.isEmpty() -> Text(
+        prodHits.isEmpty() && results.isEmpty() && receiptHits.isEmpty() && fileHits.isEmpty() && scanHits.isEmpty() -> Text(
             if (busy) "Загрузка…" else "Ничего не найдено",
             style = MaterialTheme.typography.bodySmall
         )
@@ -409,6 +423,22 @@ private fun SearchResultsList(
     }
     Spacer(Modifier.height(4.dp))
     LazyColumn(Modifier.fillMaxSize()) {
+        if (scanHits.isNotEmpty()) {
+            item(key = "shdr") {
+                Text("Принято сканером (день · время)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+            }
+            items(scanHits.size, key = { "s$it" }) { i ->
+                val h = scanHits[i]
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Text(h.name.ifBlank { h.code }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(DayDocs.dayTitle(h.day), h.times.ifBlank { "—" }, fmtNum(h.total) + " шт").joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                HorizontalDivider()
+            }
+        }
         if (receiptHits.isNotEmpty()) {
             item(key = "rhdr") {
                 Text("Приёмки (заказ, дата, файл, отправитель)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))

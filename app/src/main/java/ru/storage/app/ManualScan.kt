@@ -120,6 +120,7 @@ class ManualCounter(
             active[k] = row
             count(row)
             scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ScanLog.nameOf(row)))
+            ManualHolder.syncSoon()
             return
         }
         // новый товар в этом приёме: строка сразу, название — потом
@@ -130,6 +131,7 @@ class ManualCounter(
         active[k] = row
         searching.add(row)
         scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ""))
+        ManualHolder.syncSoon()
         show("Новый товар · $code", true)
         jump(row)
         Haptics.pulse(ctx, Haptics.TAP)

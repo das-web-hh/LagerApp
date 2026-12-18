@@ -61,10 +61,10 @@ object ScanLog {
     fun dayTitle(t: Long): String = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(t))
     fun clock(t: Long): String = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date(t))
 
-    private fun keyOf(r: ItemRow): String =
+    fun keyOf(r: ItemRow): String =
         if (r.barcode.isNotBlank()) "b:" + ManualPlan.zeroless(r.barcode) else "n:" + ManualPlan.nameKey(r.name)
 
-    private fun keyOf(e: ScanEvent): String =
+    fun keyOf(e: ScanEvent): String =
         if (e.code.isNotBlank()) "b:" + ManualPlan.zeroless(e.code) else "n:" + ManualPlan.nameKey(e.name)
 
     /**
@@ -119,7 +119,8 @@ object ScanLog {
                 }
                 val doc = hashMapOf<String, Any>(
                     "session" to s.id, "chunk" to i, "day" to dayKey(s.createdAt), "receiver" to s.receiver,
-                    "events" to arr, "updatedAt" to System.currentTimeMillis()
+                    "events" to arr, "updatedAt" to System.currentTimeMillis(),
+                    "codes" to part.map { it.code }.filter { it.isNotBlank() }.map { ManualPlan.zeroless(it) }.distinct()
                 )
                 withTimeout(25_000) { fs().collection("scanlog").document("${s.id}_$i").set(doc).awaitIt() }
             }
@@ -159,6 +160,98 @@ object ScanLog {
             for (e in tail) if (dayKey(e.t) == day) out.add(e)
         }
         return out.filter { dayKey(it.t) == day }.sortedBy { it.t }
+    }
+
+
+    // ------------------------------------------------------------ время сканов (для PDF) и поиск на Главной
+
+    /** «09:12» или «09:12–09:20»: один заход на товар; новый начинается, если между сканами больше GAP_MS. */
+    private fun stintTimes(sorted: List<ScanEvent>): List<String> {
+        val out = ArrayList<String>()
+        var from = sorted[0].t
+        var last = sorted[0].t
+        fun put() { out.add(if (clock(from) == clock(last)) clock(from) else clock(from) + "–" + clock(last)) }
+        for (e in sorted) {
+            if (e.t - last > GAP_MS) { put(); from = e.t }
+            last = e.t
+        }
+        put()
+        return out
+    }
+
+    /** Время приёма товара для PDF: «09:12; 15:03–15:20». Ручные правки количества в счёт не идут, если сканы были. */
+    fun timeText(events: List<ScanEvent>): String {
+        if (events.isEmpty()) return ""
+        val real = events.filter { !it.manual }
+        val src = (if (real.isEmpty()) events else real).sortedBy { it.t }
+        return stintTimes(src).joinToString("; ")
+    }
+
+    /** Ключ товара («b:код» или «n:название») → время приёма. */
+    fun timeMap(events: List<ScanEvent>): Map<String, String> =
+        events.groupBy { keyOf(it) }.mapValues { timeText(it.value) }
+
+    /** События по штрих-кодам за все дни: из Firebase (поле codes) плюс свои, ещё не ушедшие. Для поиска на Главной. */
+    suspend fun findEvents(codes: Set<String>, local: List<ManualSession>): List<ScanEvent> {
+        val want = codes.map { ManualPlan.zeroless(it) }.filter { it.isNotBlank() }.toSet()
+        if (want.isEmpty()) return emptyList()
+        val out = ArrayList<ScanEvent>()
+        val seenSessions = HashSet<String>()
+        try {
+            val docs = withTimeout(15_000) {
+                fs().collection("scanlog").whereArrayContainsAny("codes", want.take(30)).limit(300).get().awaitIt().documents
+            }
+            for (d in docs) {
+                seenSessions.add(d.getString("session").orEmpty())
+                val ev = d.get("events") as? List<*> ?: continue
+                for (x in ev) {
+                    val m = x as? Map<*, *> ?: continue
+                    val c = m["c"]?.toString().orEmpty()
+                    if (c.isBlank() || ManualPlan.zeroless(c) !in want) continue
+                    out.add(ScanEvent((m["t"] as? Number)?.toLong() ?: 0L, c, (m["n"] as? Number)?.toDouble() ?: 1.0,
+                        m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false))
+                }
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+        }
+        for (s in local) {
+            if (s.removed) continue
+            val all = s.counter.scans.toList()
+            val tail = if (s.id in seenSessions) all.drop(s.scanSent) else all
+            for (e in tail) if (e.code.isNotBlank() && ManualPlan.zeroless(e.code) in want) out.add(e)
+        }
+        return out.sortedByDescending { it.t }
+    }
+
+    /** События, у которых название содержит все слова запроса (для сегодняшних сканов товаров без штрих-кода в каталоге). */
+    fun localByName(words: List<String>, local: List<ManualSession>): List<ScanEvent> {
+        if (words.isEmpty()) return emptyList()
+        val out = ArrayList<ScanEvent>()
+        for (s in local) {
+            if (s.removed) continue
+            for (e in s.counter.scans.toList()) {
+                val hay = (e.name + " " + e.code).lowercase()
+                if (words.all { hay.contains(it) }) out.add(e)
+            }
+        }
+        return out
+    }
+
+    /** Приём по дням: день → товар → время. Для строк «Принято сканером» в поиске. */
+    class DayHit(val day: String, val name: String, val code: String, val total: Double, val times: String, val last: Long)
+
+    fun dayHits(events: List<ScanEvent>): List<DayHit> {
+        val out = ArrayList<DayHit>()
+        for ((_, byKey) in events.groupBy { dayKey(it.t) }.entries.sortedByDescending { it.key }.map { it.key to it.value.groupBy { e -> keyOf(e) } }) {
+            for ((_, list) in byKey) {
+                val day = dayKey(list[0].t)
+                val name = list.map { it.name }.lastOrNull { it.isNotBlank() } ?: ""
+                val code = list.map { it.code }.firstOrNull { it.isNotBlank() } ?: ""
+                out.add(DayHit(day, name, code, list.sumOf { it.n }, timeText(list), list.maxOf { it.t }))
+            }
+        }
+        return out.sortedByDescending { it.last }
     }
 
     // ------------------------------------------------------------ свёртка по товарам

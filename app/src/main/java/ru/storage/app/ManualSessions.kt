@@ -139,6 +139,17 @@ object ManualHolder {
         }
     }
 
+    private var soon: kotlinx.coroutines.Job? = null
+
+    /** Скан ушёл в очередь: через минуту (не ждём 5 минут) журнал отправляется в базу. Серия сканов — одна отправка. */
+    fun syncSoon() {
+        if (soon?.isActive == true) return
+        soon = scope.launch {
+            delay(60_000L)
+            syncScans()
+        }
+    }
+
     fun syncScans() {
         DayDocs.syncSoon() // документы дня уходят в базу вместе с журналом сканов
         scope.launch {

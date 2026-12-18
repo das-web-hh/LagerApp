@@ -67,6 +67,7 @@ object BtScan {
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("bluetooth", Context.MODE_PRIVATE)
 
     fun load(ctx: Context) {
+        ScanKinds.load(ctx)
         if (loaded) return
         loaded = true
         val s = sp(ctx)
@@ -77,6 +78,13 @@ object BtScan {
     fun post(code: String) {
         val c = code.trim()
         if (c.isEmpty()) return
+        // не те коды (QR сайтов, DataMatrix, Code 128 с буквами…) — молча пропускаем; в окне «Bluetooth» они видны с пометкой
+        if (!ScanKinds.accepts(c)) {
+            log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
+            while (log.size > 30) log.removeAt(log.size - 1)
+            version++
+            return
+        }
         last = c
         log.add(0, fmt.format(Date()) + "  " + c)
         while (log.size > 30) log.removeAt(log.size - 1)
@@ -105,6 +113,7 @@ object BtScan {
 
     /** Вызывается из Activity для каждого нажатия клавиши. true — нажатие забрал сканер. */
     fun onKey(ctx: Context, e: KeyEvent): Boolean {
+        ScanKinds.load(ctx)
         val d = e.device ?: return false
         if (d.isVirtual || (d.sources and InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD) return false
         val isEnter = e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER || e.keyCode == KeyEvent.KEYCODE_TAB
@@ -169,6 +178,7 @@ object BtScan {
     @SuppressLint("MissingPermission")
     fun connect(ctx: Context, dev: BluetoothDevice) {
         val app = ctx.applicationContext
+        ScanKinds.load(app)
         disconnect()
         val name = try { dev.name ?: dev.address } catch (e: Exception) { dev.address }
         state = "Подключение к $name…"
@@ -325,6 +335,21 @@ fun BluetoothScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick = { BtScan.disconnect(); refresh++ }, enabled = BtScan.connected()) { Text("Отключить") }
                 if (saved != null) OutlinedButton(onClick = { BtScan.forgetSpp(ctx); refresh++ }) { Text("Забыть") }
             }
+        }
+
+        // ---------- какие коды принимать
+        Spacer(Modifier.height(20.dp))
+        Text("Какие коды принимать", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        listOf(0 to "Только EAN-13 (13 цифр)", 1 to "EAN-13, EAN-8 и UPC-A", 2 to "Любые коды").forEach { (m, label) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(selected = ScanKinds.mode == m, onClick = { ScanKinds.mode = m; ScanKinds.save(ctx) })
+                Text(label)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = ScanKinds.checksum, onCheckedChange = { ScanKinds.checksum = it; ScanKinds.save(ctx) }, enabled = ScanKinds.mode < 2)
+            Spacer(Modifier.width(8.dp))
+            Text("Проверять контрольную цифру")
         }
 
         // ---------- проверка

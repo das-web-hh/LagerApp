@@ -27,13 +27,13 @@ import java.util.Locale
 /** Строка отчёта: название строго с сайта (fromSite = false — сайт название не дал, взято из списка). */
 class ReportLine(
     val name: String, val fromSite: Boolean, val article: String, val barcode: String,
-    val fact: Double, val defect: Double, val expiry: String
+    val fact: Double, val defect: Double, val time: String
 )
 
 /** Строка отчёта «Расхождения»: по накладной / по заказу / посчитано (null — в источнике товара нет). */
 class DiffLine(
     val name: String, val fromSite: Boolean, val article: String,
-    val doc: Double?, val site: Double?, val fact: Double, val defect: Double, val expiry: String
+    val doc: Double?, val site: Double?, val fact: Double, val defect: Double, val time: String
 )
 
 /**
@@ -92,19 +92,29 @@ object ManualReport {
         return n to (cache.art[k] ?: "")
     }
 
-    /** Полный список: всё, что посчитано за сеанс. Названия строго с сайта. Вызывать не в главном потоке. */
+    /** Полный список: всё, что посчитано за сеанс (товар — одной строкой, в последней колонке время сканов). Названия строго с сайта. */
     suspend fun lines(s: ManualSession): List<ReportLine> {
+        ScanLog.reconcile(s)
+        val tm = ScanLog.timeMap(s.counter.scans.toList())
         val sl = s.sitePlan.toList()
         val cache = NameCache()
-        val out = ArrayList<ReportLine>()
+        class Acc(val first: ItemRow, var fact: Double, var defect: Double)
+        val acc = LinkedHashMap<String, Acc>()
         for (r in s.rows.toList()) {
             val fact = parseQ(r.fact)
             if (fact <= 0.0) continue
+            val k = ScanLog.keyOf(r)
+            val a = acc[k]
+            if (a == null) acc[k] = Acc(r, fact, parseQ(r.defect)) else { a.fact += fact; a.defect += parseQ(r.defect) }
+        }
+        val out = ArrayList<ReportLine>()
+        for ((k, a) in acc) {
+            val r = a.first
             val own = if (ManualPlan.isPlaceholder(r.name)) "" else r.name.trim()
             val hit = siteName(sl, cache, own, r.barcode, r.article)
             val art = r.article.trim().ifEmpty { hit?.second.orEmpty() }
             val name = hit?.first ?: own.ifBlank { r.barcode.trim().ifBlank { "–" } }
-            out.add(ReportLine(name, hit != null, art, r.barcode.trim(), fact, parseQ(r.defect), r.expiry.trim()))
+            out.add(ReportLine(name, hit != null, art, r.barcode.trim(), a.fact, a.defect, tm[k].orEmpty()))
         }
         return out
     }
@@ -114,12 +124,15 @@ object ManualReport {
         val sl = s.sitePlan.toList()
         val cache = NameCache()
         val out = ArrayList<DiffLine>()
+        ScanLog.reconcile(s)
+        val tm = ScanLog.timeMap(s.counter.scans.toList())
         for (l in buildCheck(s)) {
             if (l.status == 0) continue
             val own = if (ManualPlan.isPlaceholder(l.name)) "" else l.name.trim()
             val hit = siteName(sl, cache, own, l.barcode, l.article)
             val name = hit?.first ?: own.ifBlank { l.barcode.ifBlank { "–" } }
-            out.add(DiffLine(name, hit != null, l.article.ifBlank { hit?.second.orEmpty() }, l.doc, l.site, l.fact, l.defect, l.expiry))
+            out.add(DiffLine(name, hit != null, l.article.ifBlank { hit?.second.orEmpty() }, l.doc, l.site, l.fact, l.defect,
+                tm[if (l.barcode.isNotBlank()) "b:" + ManualPlan.zeroless(l.barcode) else "n:" + ManualPlan.nameKey(l.name)].orEmpty()))
         }
         return out
     }
@@ -162,7 +175,7 @@ object ManualReport {
     }
 
     private val colW = floatArrayOf(26f, 74f, 255f, 50f, 110f)
-    private val colH = arrayOf("Nr.", "Artikel-Nr.", "Artikel (laut Website)", "Menge", "Haltbar bis")
+    private val colH = arrayOf("Nr.", "Artikel-Nr.", "Artikel (laut Website)", "Menge", "Uhrzeit")
 
     private fun header(pg: Pg) {
         val c = pg.c
@@ -204,7 +217,7 @@ object ManualReport {
     }
 
     private val dColW = floatArrayOf(24f, 215f, 52f, 52f, 52f, 120f)
-    private val dColH = arrayOf("Nr.", "Artikel (laut Website)", "Lief.", "Best.", "Gez.", "Haltbar bis")
+    private val dColH = arrayOf("Nr.", "Artikel (laut Website)", "Lief.", "Best.", "Gez.", "Uhrzeit")
 
     /** Отчёт «Расхождения»: только строки, где не совпали накладная / заказ / посчитанное, брак, не приехало. */
     fun buildDiff(s: ManualSession, lines: List<DiffLine>, receiver: String, start: Long, end: Long): ByteArray {
@@ -247,7 +260,7 @@ object ManualReport {
             if (!l.fromSite) anyNotSite = true
             fun q(d: Double?) = d?.let { fmtQ(it) } ?: "–"
             val cells = listOf("${i + 1}.", l.name + (if (l.fromSite) "" else " *") + (if (l.article.isNotBlank()) "\nArt. ${l.article}" else ""),
-                if (hasDoc) q(l.doc) else "", if (hasSite) q(l.site) else "", fmtQ(l.fact), l.expiry.ifBlank { "–" })
+                if (hasDoc) q(l.doc) else "", if (hasSite) q(l.site) else "", fmtQ(l.fact), l.time.ifBlank { "–" })
             val wrapped = cells.mapIndexed { k, t -> t.split('\n').flatMap { wrap(it, tp, dColW[k] - 6f) } }
             val notes = german(l, hasDoc, hasSite).flatMap { wrap("• $it", rp, W - 2 * M - dColW[0] - 6f) }
             val rowH = wrapped.maxOf { it.size } * 12.5f + 6f
@@ -315,7 +328,7 @@ object ManualReport {
             total += l.fact
             if (!l.fromSite) anyNotSite = true
             val cells = listOf(
-                "${i + 1}.", l.article, l.name + if (l.fromSite) "" else " *", fmtQ(l.fact), l.expiry.ifBlank { "–" }
+                "${i + 1}.", l.article, l.name + if (l.fromSite) "" else " *", fmtQ(l.fact), l.time.ifBlank { "–" }
             )
             val wrapped = cells.mapIndexed { k, t -> wrap(t, tp, colW[k] - 6f) }
             val rowH = wrapped.maxOf { it.size } * 12.5f + 8f
@@ -437,7 +450,7 @@ object ManualReport {
         lines.forEachIndexed { i, l ->
             total += l.fact
             if (!l.fromSite) anyNotSite = true
-            val cells = listOf("${i + 1}.", l.article, l.name + if (l.fromSite) "" else " *", fmtQ(l.fact), l.expiry.ifBlank { "–" })
+            val cells = listOf("${i + 1}.", l.article, l.name + if (l.fromSite) "" else " *", fmtQ(l.fact), l.time.ifBlank { "–" })
             val wrapped = cells.mapIndexed { k, t -> wrap(t, tp, colW[k] - 6f) }
             val rowH = wrapped.maxOf { it.size } * 12.5f + 8f
             val extra = if (l.defect > 0.0) 12f else 0f

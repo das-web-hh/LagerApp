@@ -176,7 +176,7 @@ object DayDocs {
      * Что принято за день, одним списком: приёмки дня + то, что ещё считается в открытом сеансе «Приём вручную».
      * Один и тот же товар от разных отправителей складывается в общее количество. Вызывать не в главном потоке.
      */
-    suspend fun dayLines(ctx: Context, day: String): List<ReportLine> {
+    suspend fun dayLines(ctx: Context, day: String, receiver: String = ""): List<ReportLine> {
         val from = dayStart(day)
         val cal = Calendar.getInstance().apply { timeInMillis = from; add(Calendar.DAY_OF_YEAR, 1) }
         val raw = ArrayList<ReportLine>()
@@ -185,7 +185,7 @@ object DayDocs {
                 for (ri in r.items) {
                     val q = parseQ(ri.qty)
                     if (q <= 0.0) continue
-                    raw.add(ReportLine(ri.name.trim().ifBlank { ri.barcode.ifBlank { "–" } }, true, "", ri.barcode.trim(), q, parseQ(ri.defect), ri.expiry.trim()))
+                    raw.add(ReportLine(ri.name.trim().ifBlank { ri.barcode.ifBlank { "–" } }, true, "", ri.barcode.trim(), q, parseQ(ri.defect), ScanLog.clock(r.receivedAt)))
                 }
             }
         }
@@ -193,11 +193,13 @@ object DayDocs {
             if (s.removed || ScanLog.dayKey(s.createdAt) != day) continue
             raw.addAll(ManualReport.lines(s))
         }
+        // время приёма: по журналу сканов (всё, что сканировал за день), иначе время приёмки
+        val tm = try { ScanLog.timeMap(ScanLog.loadDay(day, receiver, ManualHolder.sessions.toList())) } catch (e: Exception) { if (e is CancellationException) throw e; emptyMap() }
         val out = LinkedHashMap<String, ReportLine>()
         val exp = HashMap<String, LinkedHashSet<String>>()
         for (l in raw) {
             val k = if (l.barcode.isNotBlank()) "b:" + ManualPlan.zeroless(l.barcode) else "n:" + ManualPlan.nameKey(l.name)
-            if (l.expiry.isNotBlank()) exp.getOrPut(k) { LinkedHashSet() }.add(l.expiry)
+            if (l.time.isNotBlank()) exp.getOrPut(k) { LinkedHashSet() }.add(l.time)
             val ex = out[k]
             out[k] = if (ex == null) l else ReportLine(
                 ex.name, ex.fromSite && l.fromSite, ex.article.ifBlank { l.article }, ex.barcode.ifBlank { l.barcode },
@@ -205,7 +207,7 @@ object DayDocs {
             )
         }
         return out.entries.map { (k, l) ->
-            ReportLine(l.name, l.fromSite, l.article, l.barcode, l.fact, l.defect, exp[k]?.joinToString(", ") ?: l.expiry)
+            ReportLine(l.name, l.fromSite, l.article, l.barcode, l.fact, l.defect, tm[k] ?: exp[k]?.joinToString("; ") ?: l.time)
         }.sortedBy { it.name.lowercase() }
     }
 }
@@ -247,7 +249,7 @@ fun DayDocsScreen(receiver: String, onBack: () -> Unit) {
         busy = true; err = ""
         scope.launch {
             try {
-                val lines = DayDocs.dayLines(ctx, day)
+                val lines = DayDocs.dayLines(ctx, day, receiver)
                 val files = if (withDocs) docs.mapIndexedNotNull { i, d ->
                     Media.load(ctx, d.file)?.let { f -> ManualReport.DayFile(f, "Anlage ${i + 1}/${docs.size} · ${tf.format(Date(d.addedAt))} Uhr") }
                 } else emptyList()
