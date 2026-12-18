@@ -194,7 +194,8 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     DisposableEffect(Unit) {
         val h: (String) -> Unit = { c -> counter.onScan(c) }
         BtScan.handler = h
-        onDispose { if (BtScan.handler === h) BtScan.handler = null }
+        BtScan.lenient = true
+        onDispose { if (BtScan.handler === h) { BtScan.handler = null; BtScan.lenient = false } }
     }
     // сканер, который «печатает» в строку поиска: быстрые символы подряд = код
     val typeBurst = remember { longArrayOf(0L, 0L) } // [время последнего символа, символов подряд «быстро»]

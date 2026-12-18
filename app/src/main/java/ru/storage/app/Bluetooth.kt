@@ -58,6 +58,16 @@ object BtScan {
     /** Окно, которое само принимает коды сканера (например «Приём по имени»); вызывается в главном потоке. null — код идёт в поиск на Главной. */
     @Volatile var handler: ((String) -> Unit)? = null
 
+    /**
+     * true — открыто окно подсчёта («Приём вручную»): кроме выбранных в настройках типов принимаем и любой цифровой код 8–14 знаков
+     * (EAN-8, UPC-A, EAN-13, GTIN-14), чтобы при режиме «Только EAN-13» сканер не «молчал» на коробочных и коротких кодах.
+     * QR-коды и коды с буквами по-прежнему отбрасываются.
+     */
+    @Volatile var lenient = false
+
+    @Volatile private var app: Context? = null
+    private var lastSkipToast = 0L
+
     private var scannerKey = ""
     private var loaded = false
     private val buf = StringBuilder()
@@ -67,6 +77,7 @@ object BtScan {
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("bluetooth", Context.MODE_PRIVATE)
 
     fun load(ctx: Context) {
+        app = ctx.applicationContext
         ScanKinds.load(ctx)
         if (loaded) return
         loaded = true
@@ -79,10 +90,25 @@ object BtScan {
         val c = code.trim()
         if (c.isEmpty()) return
         // не те коды (QR сайтов, DataMatrix, Code 128 с буквами…) — молча пропускаем; в окне «Bluetooth» они видны с пометкой
-        if (!ScanKinds.accepts(c)) {
+        val digitsOnly = c.length in 8..14 && c.all { it in '0'..'9' }
+        if (!ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly)) {
             log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
             while (log.size > 30) log.removeAt(log.size - 1)
             version++
+            // окно приёма открыто, а код молча терялся — теперь об этом говорит сообщение
+            val a = app
+            val now = System.currentTimeMillis()
+            if (a != null && handler != null && !testing && now - lastSkipToast > 2000) {
+                lastSkipToast = now
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    try {
+                        android.widget.Toast.makeText(
+                            a, "Сканер: код «${c.take(30)}» пропущен. Типы кодов: Настройки → Bluetooth → «Какие коды принимать»",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    } catch (e: Exception) { }
+                }
+            }
             return
         }
         last = c
@@ -113,6 +139,7 @@ object BtScan {
 
     /** Вызывается из Activity для каждого нажатия клавиши. true — нажатие забрал сканер. */
     fun onKey(ctx: Context, e: KeyEvent): Boolean {
+        if (app == null) app = ctx.applicationContext
         ScanKinds.load(ctx)
         val d = e.device ?: return false
         if (d.isVirtual || (d.sources and InputDevice.SOURCE_KEYBOARD) != InputDevice.SOURCE_KEYBOARD) return false
