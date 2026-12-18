@@ -192,7 +192,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     }
     // внешний Bluetooth-сканер: коды идут прямо в подсчёт (пока открыто это окно)
     DisposableEffect(Unit) {
-        val h: (String) -> Unit = { c -> counter.onScan(c) }
+        val h: (String) -> Unit = { c -> counter.onScan(c, external = true) }
         BtScan.handler = h
         BtScan.lenient = true
         onDispose { if (BtScan.handler === h) { BtScan.handler = null; BtScan.lenient = false } }
@@ -205,7 +205,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             val burst = typeBurst[1] >= 4L
             typeBurst[1] = 0L
             val code = query.trim()
-            if (burst && manualLooksLikeBarcode(code)) { query = ""; counter.onScan(code) }
+            if (burst && manualLooksLikeBarcode(code)) { query = ""; counter.onScan(code, external = true) }
         }
     }
 

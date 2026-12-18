@@ -110,7 +110,7 @@ class ManualCounter(
     val unresolved: Int get() = unknown.size + offline.size
 
     /** Код от сканера (Bluetooth, поле поиска, камера). */
-    fun onScan(raw: String) {
+    fun onScan(raw: String, external: Boolean = false) {
         val code = raw.trim()
         if (code.isEmpty()) return
         val k = keyOf(code)
@@ -118,7 +118,7 @@ class ManualCounter(
         if (same.isNotEmpty()) {
             val row = active[k]?.takeIf { it in same } ?: same.last()
             active[k] = row
-            count(row)
+            count(row, external)
             scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ScanLog.nameOf(row)))
             ManualHolder.syncSoon()
             return
@@ -137,11 +137,11 @@ class ManualCounter(
         Haptics.pulse(ctx, Haptics.TAP)
         // новый товар: один сигнал (раньше было два); крупная цифра — итог по этому товару (1)
         ScanFeedback.beep(true)
-        try { CountAnnouncer.scanTotal(ctx, "1") } catch (e: Exception) { }
+        try { CountAnnouncer.scanTotal(ctx, "1", external) } catch (e: Exception) { }
         scope.launch { lookup(code) }
     }
 
-    private fun count(row: ItemRow) {
+    private fun count(row: ItemRow, external: Boolean = false) {
         row.fact = fmtQ(parseQ(row.fact) + 1)
         Haptics.pulse(ctx, Haptics.TAP)
         ScanFeedback.beep(true)
@@ -149,7 +149,7 @@ class ManualCounter(
         val multi = siblings(row).size > 1
         show(row.name.trim() + " · " + row.fact + (if (multi) " (всего ${fmtQ(sum)})" else ""), true)
         // крупная цифра от сканера — итоговое количество товара (а не серия подряд), крупнее обычной в 1,5 раза
-        try { CountAnnouncer.scanTotal(ctx, fmtQ(sum)) } catch (e: Exception) { }
+        try { CountAnnouncer.scanTotal(ctx, fmtQ(sum), external) } catch (e: Exception) { }
         jump(row)
     }
 

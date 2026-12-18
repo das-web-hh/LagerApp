@@ -159,7 +159,9 @@ object Speaker {
     }
 }
 
-class CountEvent(val id: Long, val text: String, val cfg: VoiceCfg, val time: Long, val scale: Float = 1f)
+class CountEvent(val id: Long, val text: String, val cfg: VoiceCfg, val time: Long, val scale: Float = 1f,
+    /** true — посередине экрана (внешний сканер) */ val center: Boolean = false,
+    /** сколько держится на экране, мс; -1 — по настройке */ val holdMs: Int = -1)
 
 /**
  * Крупная цифра и голос после подсчёта.
@@ -189,11 +191,16 @@ object CountAnnouncer {
         announce(ctx, series.toString(), series.toString(), tap = true)
     }
 
-    /** Скан (Bluetooth, камера): на экране итоговое количество товара, цифра в 1,5 раза крупнее. */
-    fun scanTotal(ctx: Context, total: String) {
+    /**
+     * Скан: на экране итоговое количество товара.
+     * Внешний (Bluetooth) сканер — самая крупная цифра посередине экрана, держится 15 секунд;
+     * камера — на обычном месте (вверху), в 1,5 раза крупнее обычной.
+     */
+    fun scanTotal(ctx: Context, total: String, external: Boolean = false) {
         series = 0
         seriesKey = null
-        announce(ctx, total, total, tap = true, scale = 1.5f)
+        if (external) announce(ctx, total, total, tap = true, scale = 2.2f, center = true, hold = 15_000)
+        else announce(ctx, total, total, tap = true, scale = 1.5f)
     }
 
     fun picked(ctx: Context, text: String, speech: String) {
@@ -202,10 +209,10 @@ object CountAnnouncer {
         announce(ctx, text, speech, tap = false)
     }
 
-    private fun announce(ctx: Context, text: String, speech: String, tap: Boolean, scale: Float = 1f) {
+    private fun announce(ctx: Context, text: String, speech: String, tap: Boolean, scale: Float = 1f, center: Boolean = false, hold: Int = -1) {
         val app = ctx.applicationContext
         val cfg = VoiceCfg.load(app)
-        if (cfg.showBig) event = CountEvent(++seq, text, cfg, System.currentTimeMillis(), scale)
+        if (cfg.showBig) event = CountEvent(++seq, text, cfg, System.currentTimeMillis(), scale, center, hold)
         job?.cancel()
         Speaker.stop()
         job = scope.launch {
@@ -227,6 +234,8 @@ fun CountOverlay() {
     var text by remember { mutableStateOf("") }
     var size by remember { mutableIntStateOf(120) }
     var scale by remember { mutableStateOf(1f) }
+    var center by remember { mutableStateOf(false) }
+    val screenHpx = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
     val screenDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
 
     LaunchedEffect(ev?.id) {
@@ -236,9 +245,10 @@ fun CountOverlay() {
         text = e.text
         size = e.cfg.sizeSp
         scale = e.scale
+        center = e.center
         // если прошлая цифра ещё гасла — она возвращается на место (alpha идёт от текущего значения к 1)
         alpha.animateTo(1f, tween(SHOW_MS.toInt()))
-        delay(e.cfg.holdMs.toLong())
+        delay((if (e.holdMs > 0) e.holdMs else e.cfg.holdMs).toLong())
         alpha.animateTo(0f, tween(FADE_MS.toInt()))
     }
 
@@ -262,7 +272,8 @@ fun CountOverlay() {
                         // самый верх экрана (под строкой состояния): палец не закрывает цифру; окно списка может начинаться ниже —
                         // тогда сдвиг уходит вверх (отрицательный), за границы самого списка
                         // опущено на 18% собственной высоты цифры: верхний край больше не уходит под вырез/строку состояния
-                        val y = topPx - boxTop + numH * 0.18f
+                        // внешний сканер: центр цифры — в середине экрана
+                        val y = if (center) screenHpx / 2f - boxTop - numH / 2f else topPx - boxTop + numH * 0.18f
                         IntOffset(0, y.roundToInt())
                     }
                     .onSizeChanged { numH = it.height }

@@ -174,6 +174,10 @@ object ManualHolder {
         s.removed = true
         sessions.remove(s)
         if (openId == s.id) openId = null
+        // журнал сканов остаётся в базе: досылаем то, что не успело уйти (приём сохранён или сеанс удалён раньше, чем сработала отправка)
+        scope.launch {
+            try { ScanLog.upload(s) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
+        }
         scope.launch(Dispatchers.IO) {
             try { File(dir(ctx), s.id + ".json").delete() } catch (e: Exception) { }
         }
