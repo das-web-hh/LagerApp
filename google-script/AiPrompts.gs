@@ -26,6 +26,7 @@ var AI_TEMPLATES_ = {
   barcode: "На фото штрих-код (возможно, плохо читаемый, изогнутый или блестящий). Считай цифры, напечатанные под штрихами, и/или распознай сами штрихи. Если кодов несколько — верни самый крупный и чёткий. Ответь ТОЛЬКО цифрами кода без пробелов и пояснений. Если код разобрать нельзя — ответь словом NONE. Ничего не выдумывай.",
   translate_ru: "You translate UI texts of a German warehouse-management web app (Coglas WMS) into Russian. The lines are buttons, menu items, column headers, field labels, statuses and messages.\nRules: short, natural wording as in a Russian business app; keep brand names, product names, article numbers, codes and abbreviations such as EAN, MHD, LE, GTIN unchanged; keep the capitalization style of the original; no explanations.\nAnswer with JSON only (no markdown): {\"items\":[\"...\"]} with exactly {{count}} strings in the same order.\nLines:\n{{numbered}}",
   compare: "You compare three lists of ONE goods receipt. F = counted by hand in the warehouse, D = supplier delivery note / invoice, S = order on the website. Each line is: name|barcode|article|quantity. Names may be written differently (word order, abbreviations, German/Czech/Dutch/Russian); the same product has the same barcode or article, or the same size/weight/volume and similar words. Different sizes are different products.\nPair the lines of the three lists that are the same product. Every input line must appear in exactly one output row. Answer with JSON only: {\"lines\":[{\"name\":\"...\",\"f\":number or null,\"d\":number or null,\"s\":number or null,\"note\":\"very short reason if unsure\"}]}. Use null where the list has no such product. Use the name from list S if the product is there, otherwise from F, otherwise from D. Do not invent quantities.\n\nF:\n{{f}}\n\nD:\n{{d}}\n\nS:\n{{s}}",
+  reason_de: "A warehouse worker wrote a short reason in Russian why delivered goods are a problem. 1) Correct spelling, typos and punctuation of the Russian text; keep the meaning and wording, do not add facts. 2) Translate the corrected text into clear, polite, business German for a note to the office; keep numbers, product names and codes unchanged.\nAnswer with JSON only (no markdown): {\"ru\":\"...\",\"de\":\"...\"}\nText: {{text}}",
   ping: "Reply with the single word OK",
 };
 
@@ -49,6 +50,7 @@ var AI_TASKS_ = {
   profile_gen:    { image: true },
   profile_refine: { image: false },   // картинка необязательна
   parse_one:      { image: false, noImage: true },
+  reason_de:      { image: false, noImage: true },
   parse_many:     { image: false, noImage: true },
   translate_ru:   { image: false, noImage: true },
   columns:        { image: false, noImage: true },
@@ -126,6 +128,8 @@ function buildPrompt_(body) {
         text: aiStr_(p.text, L.str.text, 'text'),
         hint: aiStr_(p.hint, L.str.hint, 'hint')
       });
+    case 'reason_de':
+      return aiFill_(T.reason_de, { text: aiStr_(p.text, L.str.text, 'text').replace(/[\r\n]+/g, ' ') });
     case 'parse_many': {
       var lines = p.lines;
       if (!Array.isArray(lines) || lines.length < 1 || lines.length > L.maxLines) throw new Error('Неверный параметр lines');

@@ -217,14 +217,14 @@ object DayDocs {
  * и отправить PDF через «Поделиться» (WhatsApp и др.): «список + накладные» или «только список».
  */
 @Composable
-fun DayDocsScreen(receiver: String, onBack: () -> Unit) {
+fun DayDocsScreen(receiver: String, onBack: () -> Unit, initialDay: String? = null) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     remember { DayDocs.load(ctx); 0 }
     BackHandler(onBack = onBack)
     val todayKey = DayDocs.today()
-    var day by remember { mutableStateOf(todayKey) }
-    val days = (DayDocs.items.map { it.day } + todayKey).distinct().sortedDescending()
+    var day by remember { mutableStateOf(initialDay ?: todayKey) }
+    val days = (DayDocs.items.map { it.day } + todayKey + listOfNotNull(initialDay)).distinct().sortedDescending()
     val docs = DayDocs.items.filter { it.day == day }.sortedBy { it.addedAt }
     var askDelete by remember { mutableStateOf<DayDoc?>(null) }
     var busy by remember { mutableStateOf(false) }

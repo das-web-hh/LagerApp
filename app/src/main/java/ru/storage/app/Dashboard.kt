@@ -106,6 +106,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     val ctx = LocalContext.current
     val db = remember { ProductDb.get(ctx) }
     val sync = remember { SyncState() }
+    remember { DayDocs.load(ctx); 0 }
     var query by rememberSaveable { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf(emptyList<HistoryHit>()) }   // строки истории для товаров, которых нет в каталоге
@@ -113,6 +114,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     var openProductId by rememberSaveable { mutableStateOf<String?>(null) }
     var siteHit by remember { mutableStateOf<DriveApi.StrohHit?>(null) }          // открыта карточка товара с сайта
     var openReceiptId by rememberSaveable { mutableStateOf<String?>(null) }
+    var dayDocsDay by rememberSaveable { mutableStateOf<String?>(null) }   // «Документы дня» на выбранную дату (из поиска)
     var section by rememberSaveable { mutableStateOf<String?>(null) }
     val startDocScan = rememberDocScanner()
     var browseQuery by rememberSaveable { mutableStateOf<String?>(null) }   // «Файлы» с подставленным запросом из главного поиска
@@ -210,6 +212,13 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
         }
         return
     }
+    val ddd = dayDocsDay
+    if (ddd != null) {
+        // имя принимающего — как в накладных этого дня (по нему отбирается журнал сканов)
+        val rcv = DayDocs.items.firstOrNull { it.day == ddd && it.receiver.isNotBlank() }?.receiver ?: userName
+        DayDocsScreen(rcv, onBack = { dayDocsDay = null }, initialDay = ddd)
+        return
+    }
     val rid = openReceiptId
     if (rid != null) {
         ReceiptCardScreen(rid) {
@@ -298,6 +307,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
                 receiptHits = receiptHits,
                 fileHits = fileHits,
                 scanHits = scanHits,
+                onOpenDayDocs = { dayDocsDay = it },
                 onOpenProduct = { openProductId = it },
                 site = siteSug.items,
                 siteBusy = siteSug.busy,
@@ -400,6 +410,7 @@ private fun SearchResultsList(
     receiptHits: List<ReceiptHit>,
     fileHits: List<FolderFile>,
     scanHits: List<ScanLog.DayHit>,
+    onOpenDayDocs: (String) -> Unit,
     onOpenProduct: (String) -> Unit,
     site: List<Suggest>,
     siteBusy: Boolean,
@@ -435,6 +446,13 @@ private fun SearchResultsList(
                         listOf(DayDocs.dayTitle(h.day), h.times.ifBlank { "—" }, fmtNum(h.total) + " шт").joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    val nd = DayDocs.items.count { it.day == h.day }
+                    if (nd > 0) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Накладных за этот день: $nd", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { onOpenDayDocs(h.day) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Открыть") }
+                        }
+                    }
                 }
                 HorizontalDivider()
             }

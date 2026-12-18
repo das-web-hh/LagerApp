@@ -455,7 +455,9 @@ fun CountWheelList(
     /** «Приём вручную»: кнопка свайпа «Другой срок» — отделить товары с другим сроком годности в новую строку */
     onSplit: ((ItemRow) -> Unit)? = null,
     /** true — барабан (бесконечная прокрутка), но все строки одного размера: без увеличения середины, наклона и затухания */
-    uniformRows: Boolean = false
+    uniformRows: Boolean = false,
+    /** true («Приём вручную»): барабан показывает и задаёт ОБЩЕЕ количество товара, а не прибавку к нему */
+    drumTotal: Boolean = false
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val scanBurst = remember { longArrayOf(0L, 0L) } // [время последнего символа, символов подряд «быстро»]
@@ -896,7 +898,8 @@ fun CountWheelList(
     picking?.let { (row, isFact) ->
         // «Приём по имени», факт: барабан прибавляет к количеству. Выбранное на барабане можно менять 30 секунд,
         // потом барабан снова на нуле, а количество остаётся в строке (ещё 10 на барабане = +10).
-        val drumAdd = nameMode && !bware && isFact
+        val drumAdd = nameMode && !bware && isFact && !drumTotal
+        val totalMode = drumTotal && nameMode && !bware && isFact
         val drumInfo = remember(row) {
             val ds = drumSession
             val live = drumAdd && ds != null && ds.row === row &&
@@ -908,10 +911,17 @@ fun CountWheelList(
         // «Приём вручную»: сколько уже посчитано в других строках этого же товара (другие сроки годности)
         val othersFact = if (planFactOf != null && isFact) (planFactOf(row) - parseQ(row.fact)).coerceAtLeast(0.0) else 0.0
         CountPickerDialog(
-            title = (if (isFact) (if (bware) "Количество: " else if (drumAdd && drumBase + othersFact > 0) "Всего ${fmtQ(drumBase + othersFact)} + " else "Факт: ") else "Брак: ") + row.name,
-            initial = if (drumAdd) drumInfo.second else parseQ(if (isFact) row.fact else row.defect).roundToInt().coerceIn(0, 9999),
+            title = (if (isFact) (if (bware) "Количество: " else if (totalMode) "Всего: " else if (drumAdd && drumBase + othersFact > 0) "Всего ${fmtQ(drumBase + othersFact)} + " else "Факт: ") else "Брак: ") + row.name,
+            initial = if (drumAdd) drumInfo.second
+                else if (totalMode) (parseQ(row.fact) + othersFact).roundToInt().coerceIn(0, 9999)
+                else parseQ(if (isFact) row.fact else row.defect).roundToInt().coerceIn(0, 9999),
             onApply = { v ->
-                if (drumAdd) {
+                if (totalMode) {
+                    // общее количество товара; из него вычитаем остальные строки этого же товара
+                    row.fact = fmtQ((v - othersFact).coerceAtLeast(0.0))
+                    drumSession = null
+                    CountAnnouncer.picked(appCtx, fmtQ(v.toDouble()), fmtQ(v.toDouble()))
+                } else if (drumAdd) {
                     val total = drumBase + v
                     row.fact = fmtQ(total)
                     drumSession = DrumSession(row, drumBase, total, System.currentTimeMillis())

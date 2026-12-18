@@ -393,6 +393,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             addTick = addTick,
             emptyText = "",
             uniformRows = true,
+            drumTotal = true,
             showSearch = false,
             nameMode = true, // тот же барабан, что и в «Приём по имени» (распознавание, Excel, «Поделиться»)
             focusTarget = focusTarget,

@@ -3,7 +3,11 @@ package ru.storage.app
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import android.app.Activity
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -57,10 +61,82 @@ object ProblemReasons {
         MORE -> "Ware in größerer Menge geliefert (Mehrmenge)"
         WRONG -> "Falsche Ware geliefert"
         BARCODE -> "Barcode-Problem: Der Absender hat die Ware mit einem neuen Barcode geliefert"
-        else -> r
+        else -> CustomReasons.deOf(r) ?: r
     }
 
     fun sorted(list: List<String>): List<String> = list.sortedBy { all.indexOf(it).let { i -> if (i < 0) 99 else i } }
+}
+
+
+/**
+ * Свои причины: работник пишет по-русски, ИИ исправляет ошибки и переводит на немецкий; пара «русский — немецкий» хранится на телефоне
+ * и предлагается в следующих приёмах (отмечается галочкой, как готовые причины). В PDF идёт немецкий.
+ */
+object CustomReasons {
+    class Item(val ru: String, val de: String)
+    val items = mutableStateListOf<Item>()
+    private var loaded = false
+
+    private fun sp(c: Context) = c.applicationContext.getSharedPreferences("problem_reasons", Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun load(c: Context) {
+        if (loaded) return
+        loaded = true
+        try {
+            val a = JSONArray(sp(c).getString("list", "[]") ?: "[]")
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                if (o.optString("ru").isNotBlank()) items.add(Item(o.getString("ru"), o.optString("de")))
+            }
+        } catch (e: Exception) { }
+    }
+
+    private fun save(c: Context) {
+        val a = JSONArray()
+        items.toList().forEach { a.put(JSONObject().put("ru", it.ru).put("de", it.de)) }
+        sp(c).edit().putString("list", a.toString()).apply()
+    }
+
+    fun deOf(ru: String): String? = items.firstOrNull { it.ru == ru }?.de?.takeIf { it.isNotBlank() }
+
+    /** Добавляет (или обновляет перевод у такой же причины) и сохраняет. */
+    fun add(c: Context, ru: String, de: String): Item {
+        val ex = items.indexOfFirst { it.ru.equals(ru, ignoreCase = true) }
+        val it = Item(ru, de)
+        if (ex >= 0) items[ex] = it else items.add(it)
+        save(c)
+        return it
+    }
+
+    fun remove(c: Context, ru: String) {
+        items.removeAll { it.ru == ru }
+        save(c)
+    }
+}
+
+/** Причина по-русски → исправленный русский текст и немецкий перевод (ИИ). Не в главном потоке. */
+object ReasonAi {
+    class Result(val ru: String, val de: String)
+
+    private fun prompt(text: String) =
+        "A warehouse worker wrote a short reason in Russian why delivered goods are a problem. " +
+            "1) Correct spelling, typos and punctuation of the Russian text; keep the meaning and wording, do not add facts. " +
+            "2) Translate the corrected text into clear, polite, business German for a note to the office; keep numbers, product names and codes unchanged.\n" +
+            "Answer with JSON only (no markdown): {\"ru\":\"...\",\"de\":\"...\"}\nText: " + text
+
+    fun fix(ctx: Context, text: String): Result {
+        val t = text.trim()
+        val answer = Ai.task(ctx, "reason_de", JSONObject().put("text", t), null) { prompt(t) }
+        val s = answer.indexOf('{')
+        val e = answer.lastIndexOf('}')
+        if (s < 0 || e <= s) throw RuntimeException("ИИ вернул ответ без JSON")
+        val o = JSONObject(answer.substring(s, e + 1))
+        val ru = o.optString("ru").trim().ifBlank { t }
+        val de = o.optString("de").trim()
+        if (de.isEmpty()) throw RuntimeException("ИИ не вернул перевод")
+        return Result(ru, de)
+    }
 }
 
 /** Одна сессия «Проблемных товаров»: свои товары, отправитель, номер заказа и скан документа. Создаётся кнопкой «Добавить». */
@@ -330,6 +406,28 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
     var mGtin by remember { mutableStateOf("") }
     var pdfBusy by remember { mutableStateOf(false) }
     var reasonRow by remember { mutableStateOf<ItemRow?>(null) }       // окно «Причина» для этой строки
+    var customText by remember { mutableStateOf("") }                  // своя причина (по-русски) — ИИ исправит и переведёт
+    var customBusy by remember { mutableStateOf(false) }
+    var customErr by remember { mutableStateOf("") }
+    remember { CustomReasons.load(ctx); 0 }
+    // голосовой ввод причины: системное окно распознавания речи (по-русски), текст добавляется в поле
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val s = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+            if (s.isNotBlank()) { customText = (customText.trim() + " " + s.trim()).trim(); customErr = "" }
+        }
+    }
+    fun startVoice() {
+        try {
+            voiceLauncher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите причину")
+            })
+        } catch (e: Exception) {
+            customErr = "Голосовой ввод недоступен на этом телефоне"
+        }
+    }
     var scanTarget by remember { mutableStateOf<ItemRow?>(null) }       // сканируем новый штрихкод для этой строки
     var docBusy by remember { mutableStateOf(false) }
     var docNote by remember { mutableStateOf("") }
@@ -477,30 +575,40 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
         }
     }
 
+    /** Код со сканера (камера телефона или внешний Bluetooth): новый штрихкод для строки или поиск товара. */
+    fun onCode(code: String) {
+        scanning = false
+        val t = scanTarget
+        scanTarget = null
+        if (t != null) {
+            // новый штрихкод от отправителя: старый (системный) остаётся в строке, новый уходит в документ
+            if (code.trim() == t.barcode.trim()) {
+                note = "Этот штрихкод уже записан у товара. Причина «штрихкод» не добавлена."
+            } else {
+                t.newBarcode = code.trim()
+                if (ProblemReasons.BARCODE !in t.reasons) {
+                    val l = ProblemReasons.sorted(t.reasons.toList() + ProblemReasons.BARCODE)
+                    t.reasons.clear(); t.reasons.addAll(l)
+                }
+                note = "Новый штрихкод записан: ${t.newBarcode}"
+            }
+        } else {
+            query = code
+            lookup(code)
+        }
+    }
+
+    // внешний Bluetooth-сканер: коды идут прямо в поисковик (пока открыто это окно)
+    DisposableEffect(Unit) {
+        val h: (String) -> Unit = { c -> onCode(c) }
+        BtScan.handler = h
+        onDispose { if (BtScan.handler === h) BtScan.handler = null }
+    }
+
     if (scanning) {
         ScannerScreen(
             prefs = prefs,
-            onResult = { code ->
-                scanning = false
-                val t = scanTarget
-                scanTarget = null
-                if (t != null) {
-                    // новый штрихкод от отправителя: старый (системный) остаётся в строке, новый уходит в документ
-                    if (code.trim() == t.barcode.trim()) {
-                        note = "Этот штрихкод уже записан у товара. Причина «штрихкод» не добавлена."
-                    } else {
-                        t.newBarcode = code.trim()
-                        if (ProblemReasons.BARCODE !in t.reasons) {
-                            val l = ProblemReasons.sorted(t.reasons.toList() + ProblemReasons.BARCODE)
-                            t.reasons.clear(); t.reasons.addAll(l)
-                        }
-                        note = "Новый штрихкод записан: ${t.newBarcode}"
-                    }
-                } else {
-                    query = code
-                    lookup(code)
-                }
-            },
+            onResult = { code -> onCode(code) },
             onClose = { scanning = false; scanTarget = null }
         )
         return
@@ -568,6 +676,54 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                             }
                         }
                     }
+                    // свои причины: сохранены с прошлых приёмов
+                    CustomReasons.items.toList().forEach { c ->
+                        val on = c.ru in r.reasons
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable {
+                                if (on) r.reasons.remove(c.ru)
+                                else { val l = ProblemReasons.sorted(r.reasons.toList() + c.ru); r.reasons.clear(); r.reasons.addAll(l) }
+                            }.padding(vertical = 4.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = on, onCheckedChange = null)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.ru, style = MaterialTheme.typography.bodyMedium)
+                                Text(c.de, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { r.reasons.remove(c.ru); CustomReasons.remove(ctx, c.ru) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("✕") }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = customText, onValueChange = { customText = it; customErr = "" },
+                        label = { Text("Своя причина (по-русски)") }, modifier = Modifier.fillMaxWidth(), minLines = 2,
+                        trailingIcon = { TextButton(onClick = { startVoice() }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("🎤", style = MaterialTheme.typography.titleLarge) } }
+                    )
+                    if (customErr.isNotBlank()) Text(customErr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        enabled = customText.isNotBlank() && !customBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            val txt = customText.trim()
+                            customBusy = true; customErr = ""
+                            scope.launch {
+                                try {
+                                    val res = withContext(Dispatchers.IO) { ReasonAi.fix(ctx, txt) }
+                                    CustomReasons.add(ctx, res.ru, res.de)
+                                    if (res.ru !in r.reasons) {
+                                        val l = ProblemReasons.sorted(r.reasons.toList() + res.ru)
+                                        r.reasons.clear(); r.reasons.addAll(l)
+                                    }
+                                    customText = ""
+                                } catch (e: Exception) {
+                                    customErr = "Не получилось перевести: " + (e.message ?: e.javaClass.simpleName)
+                                } finally { customBusy = false }
+                            }
+                        }
+                    ) { Text(if (customBusy) "Перевожу…" else "Добавить причину") }
                 }
             },
             confirmButton = { Button(onClick = { reasonRow = null }) { Text("Готово") } }
