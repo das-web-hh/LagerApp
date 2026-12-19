@@ -215,7 +215,8 @@ fun InfoScreen(onBack: () -> Unit) {
             val from = iAddDays(anchor, -(periodDays[period] - 1))
             val to = iAddDays(anchor, 1)
             val prevFrom = iAddDays(from, -periodDays[period])
-            val prev = db.receiptsBetween(prevFrom, from)
+            val live = ManualLive.receipts()   // идущие сеансы «Приёма вручную» (ещё не сохранены)
+            val prev = db.receiptsBetween(prevFrom, from) + live.filter { it.receivedAt >= prevFrom && it.receivedAt < from }
             // новые товары: название, которое за этот период встретилось в истории впервые (по всем приёмкам из базы)
             val firstSeen = HashMap<String, Long>()
             db.allReceipts().forEach { r ->
@@ -229,7 +230,8 @@ fun InfoScreen(onBack: () -> Unit) {
             }
             val journal = try { Journal.entries(ctx).filter { it.t >= from && it.t < to } } catch (e: Exception) { emptyList() }
             InfoData(
-                db.receiptsBetween(from, to), sdb.paketsBetween(from, to), sdb.wagenBetween(from, to),
+                (db.receiptsBetween(from, to) + live.filter { it.receivedAt >= from && it.receivedAt < to }).sortedByDescending { it.receivedAt },
+                sdb.paketsBetween(from, to), sdb.wagenBetween(from, to),
                 prev.size, prev.sumOf { iUnits(it) },
                 firstSeen.values.count { it >= from && it < to }, journal
             )
@@ -471,7 +473,10 @@ fun InfoScreen(onBack: () -> Unit) {
             val shown = if (showAll) d.receipts else d.receipts.take(30)
             items(shown, key = { it.id }) { r ->
                 Row(
-                    Modifier.fillMaxWidth().clickable { openReceipt = r.id }.padding(vertical = 5.dp),
+                    Modifier.fillMaxWidth().clickable {
+                        if (ManualLive.isLive(r.id)) android.widget.Toast.makeText(ctx, "Этот приём ещё идёт и не сохранён: Работа → Ручной", android.widget.Toast.LENGTH_LONG).show()
+                        else openReceipt = r.id
+                    }.padding(vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {

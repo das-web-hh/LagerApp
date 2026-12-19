@@ -65,3 +65,41 @@ object ManualSearch {
         return out.sortedByDescending { it.last }.take(50)
     }
 }
+
+/**
+ * Незавершённые сеансы «Приёма вручную» как приёмки — чтобы «Инфо» и Главная считали принятое сразу, не дожидаясь «Сохранить приём».
+ * После сохранения сеанс исчезает из списка, а приёмка попадает в базу — один раз, без двойного счёта.
+ */
+object ManualLive {
+    const val PREFIX = "manual:"
+
+    fun isLive(id: String) = id.startsWith(PREFIX)
+    fun sessionId(id: String) = id.removePrefix(PREFIX)
+
+    fun receipts(): List<Receipt> {
+        val out = ArrayList<Receipt>()
+        for (s in ManualHolder.sessions.toList()) {
+            if (s.removed) continue
+            fun q(x: String) = normalizeQty(x).ifEmpty { "0" }
+            val items = s.rows.toList()
+                .filter { (normalizeQty(it.fact).toDoubleOrNull() ?: 0.0) > 0.0 || (normalizeQty(it.defect).toDoubleOrNull() ?: 0.0) > 0.0 }
+                .map {
+                    ReceiptItem(
+                        it.productId, it.name.trim().let { n -> if (ManualPlan.isPlaceholder(n)) it.barcode.trim() else n }, q(it.fact),
+                        if (it.extra) "" else q(it.qty),
+                        normalizeQty(it.defect).let { dft -> if ((dft.toDoubleOrNull() ?: 0.0) > 0.0) dft else "" },
+                        it.expiry.trim(), it.barcode.trim()
+                    )
+                }
+            if (items.isEmpty()) continue
+            val at = s.counter.scans.maxOfOrNull { it.t } ?: s.createdAt
+            out.add(
+                Receipt(
+                    id = PREFIX + s.id, sender = s.sender.ifBlank { "Ручной приём (идёт)" }, orderNo = s.order, receivedAt = at,
+                    receiver = s.receiver, items = items, photos = emptyList(), invoices = emptyList(), updatedAt = at, stamp = s.stamp
+                )
+            )
+        }
+        return out
+    }
+}

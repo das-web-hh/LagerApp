@@ -317,9 +317,14 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
         } else {
             Dashboard(
                 userName = userName,
-                all = all,
+                // сегодняшние незавершённые сеансы «Приёма вручную» тоже идут в счётчики
+                all = (ManualLive.receipts() + all).sortedByDescending { it.receivedAt },
                 productCount = productCount,
-                onOpenReceipt = { openReceiptId = it },
+                onOpenReceipt = { id ->
+                    if (ManualLive.isLive(id)) {
+                        ManualHolder.openId = ManualLive.sessionId(id); TabNav.jobAction = "manual"; onOpenTab(1)
+                    } else openReceiptId = id
+                },
                 onOpenTab = onOpenTab,
                 onSection = { section = it }
             )
