@@ -58,8 +58,17 @@ fun qtyValid(q: String): Boolean = (q.trim().replace(',', '.').toDoubleOrNull() 
  */
 @Composable
 fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
+    // открытие сеанса: сеанс выезжает справа, список уходит влево; «‹ Список» — наоборот
+    SlidePages(page = ManualHolder.openId, depth = { if (it == null) 0 else 1 }) { id ->
+        val session = id?.let { ManualHolder.get(it) }
+        if (id != null && session == null) Box(Modifier.fillMaxSize())
+        else ManualReceiveBody(prefs, receiver, session, onBack)
+    }
+}
+
+@Composable
+private fun ManualReceiveBody(prefs: Prefs, receiver: String, open: ManualSession?, onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val open = ManualHolder.openId?.let { ManualHolder.get(it) }
     if (open != null) {
         ManualCountScreen(open, prefs, receiver, onBack = { ManualHolder.openId = null })
         return
@@ -85,10 +94,6 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
         ) { Text("Сегодня · " + ScanLog.dayTitle(System.currentTimeMillis()), style = MaterialTheme.typography.titleMedium) }
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = { journal = true }, modifier = Modifier.fillMaxWidth()) { Text("Журнал: что и когда принято") }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { dayDocs = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Документы дня (${DayDocs.items.count { it.day == DayDocs.today() }}) · PDF")
-        }
         Spacer(Modifier.height(12.dp))
         if (ManualHolder.sessions.isEmpty()) {
         }
@@ -100,6 +105,7 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
                             Text(s.title(), style = MaterialTheme.typography.titleMedium, maxLines = 2)
                             val flags = buildList {
                                 add(fmtTime(s.createdAt))
+                                if (ScanLog.dayKey(s.createdAt) != ScanLog.dayKey(System.currentTimeMillis())) add("день закрыт")
                                 add("позиций ${s.rows.size}")
                                 add("посчитано ${fmtQ(s.countedUnits())}")
                                 if (s.counter.unresolved > 0) add("без названия/не в системе ${s.counter.unresolved}")
@@ -123,6 +129,13 @@ fun ManualReceiveScreen(prefs: Prefs, receiver: String, onBack: () -> Unit) {
     }
 }
 
+/** Сколько позиций держим обычным списком; барабан включается, когда позиций больше. */
+private const val MANUAL_DRUM_FROM = 10
+/** Кнопка «Накладные N» (окно документов дня) в сеансе пока скрыта: вместо неё «Скан накладной». */
+private const val SHOW_DAYDOCS_BUTTON = false
+/** Кнопка «Документ» (скан накладной в сеансе) пока скрыта. */
+private const val SHOW_DOC_BUTTON = false
+
 /** Окно подсчёта одного сеанса. */
 @Composable
 private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: String, onBack: () -> Unit) {
@@ -135,6 +148,9 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     var suggestions by remember { mutableStateOf(emptyList<Product>()) }
     // строки списка: qty — план (из вставки), fact — посчитано, defect — испорченные, expiry — срок годности
     val rows = session.rows
+    // день сеанса закончился — сеанс закрыт: новые товары в него добавлять нельзя (сканировать, искать, вставлять, считать)
+    fun lockedNow() = ScanLog.dayKey(session.createdAt) != ScanLog.dayKey(System.currentTimeMillis())
+    val locked = lockedNow()
     LaunchedEffect(receiver) { session.receiver = receiver }
     var addTick by remember { mutableIntStateOf(0) }
     var focusTarget by remember { mutableStateOf<ItemRow?>(null) }
@@ -167,6 +183,23 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     val counter = session.counter
     // «Фото документа»: скан накладной → ИИ → плановые количества (скрыты до скана товара)
     val startDoc = rememberDocScannerFor { uri -> session.recognizeDoc(ctx, uri) }
+    // «Скан накладной»: сразу камера документа; после «Далее» скан сохраняется в документы дня и показывается уведомление
+    val startInvoiceScan = rememberDocScannerFor { uri ->
+        kotlin.concurrent.thread {
+            val saved = try {
+                val pdf = ScanFix.fix(ctx, uri)
+                val db = ProductDb.get(ctx)
+                val name = Media.importUri(ctx, pdf, db, "IN")
+                Media.uploadPending(ctx, db)
+                if (name != null) { DayDocs.add(ctx, name, receiver); true } else false
+            } catch (e: Exception) { false }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    ctx.applicationContext, if (saved) "Документ сохранён" else "Документ не сохранён", android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
     // плановые количества (накладная / сайт) подставляются в строки при скане, при появлении названия и при загрузке плана
     LaunchedEffect(rows.size, session.docPlan.size, session.sitePlan.size, counter.searching.size) { session.refreshPlans() }
     // пока окно открыто, страница сайта (через неё идут запросы по штрих-коду) не должна «засыпать» или отсутствовать
@@ -192,7 +225,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     }
     // внешний Bluetooth-сканер: коды идут прямо в подсчёт (пока открыто это окно)
     DisposableEffect(Unit) {
-        val h: (String) -> Unit = { c -> counter.onScan(c, external = true) }
+        val h: (String) -> Unit = { c -> if (!lockedNow()) counter.onScan(c, external = true) }
         BtScan.handler = h
         BtScan.lenient = true
         onDispose { if (BtScan.handler === h) { BtScan.handler = null; BtScan.lenient = false } }
@@ -302,22 +335,39 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
         ManualCheckScreen(session, receiver, onBack = { showCheck = false }, onRecon = { showRecon = true }, onSave = { showDialog = true })
     } else Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.focusProperties { canFocus = false }) { Text("‹ Список") }
+            // кнопки «Назад» сверху нет: назад — системной кнопкой телефона (BackHandler ниже)
             Text(session.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
-            OutlinedButton(
+            if (SHOW_DAYDOCS_BUTTON) OutlinedButton(
                 onClick = { showDayDocs = true },
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                 modifier = Modifier.height(34.dp)
             ) { Text("Накладные " + DayDocs.items.count { it.day == DayDocs.today() }, style = MaterialTheme.typography.labelMedium) }
-            Spacer(Modifier.width(6.dp))
-            FilledTonalButton(
-                onClick = { showDoc = true },
+            if (!locked) FilledTonalButton(
+                onClick = startInvoiceScan,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.height(34.dp)
-            ) { Text("Документ", style = MaterialTheme.typography.labelMedium) }
+            ) { Text("Скан накладной", style = MaterialTheme.typography.labelMedium) }
+            if (SHOW_DOC_BUTTON && !locked) {
+                Spacer(Modifier.width(6.dp))
+                FilledTonalButton(
+                    onClick = { showDoc = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(34.dp)
+                ) { Text("Документ", style = MaterialTheme.typography.labelMedium) }
+            }
         }
         Spacer(Modifier.height(8.dp))
-        SearchBar(
+        if (locked) {
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+            ) {
+                Text(
+                    "День закончился — приём закрыт. Добавлять товары нельзя: откройте «Сегодня».",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else SearchBar(
             query = query,
             onChange = { v ->
                 if (AiImport.looksLike(v)) {
@@ -335,6 +385,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
                 }
             },
             onScan = { scanning = true },
+            placeholder = "Поиск",
             multilinePaste = true
         )
         if (message.isNotBlank()) {
@@ -389,7 +440,9 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
         // обычный список (без барабана): тап +1, тап по числу — барабан с вибрацией, голосом и числом на экране
         CountWheelList(
             rows = rows,
-            editable = true,
+            editable = !locked,
+            // до 10 позиций — обычный список без повторов; с 11-й позиции включается барабан (бесконечная прокрутка)
+            plain = rows.size <= MANUAL_DRUM_FROM,
             modifier = Modifier.weight(1f),
             addTick = addTick,
             emptyText = "",

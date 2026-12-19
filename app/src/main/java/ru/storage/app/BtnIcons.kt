@@ -19,7 +19,7 @@ object BtnIcons {
         }.build()
 
     val Problem: ImageVector by lazy { make("Problem", "M3 7l5-2.5L13 7v6l-5 2.5L3 13z M3 7l5 2.5L13 7 M8 9.5v6 M16.5 11.5L22 21H11z M16.5 15v3 M16.5 19.6v.01") }
-    val Receive: ImageVector by lazy { make("Receive", "M8 3h8v7H8z M11 3v3l1-.6 1 .6V3 M2.5 14.5h3v6h-3z M5.5 15.5l3-1h5.5a1.4 1.4 0 010 2.8h-3.5 M14 14.5l4.5-1.8a1.4 1.4 0 011.2 2.5L13 19.5 5.5 20.5") }
+    val Receive: ImageVector by lazy { make("Receive", "M3 8l9-4 9 4v9l-9 4-9-4z M3 8l9 4 9-4 M12 12v9 M15.15 5.4l-9 4 M17.85 6.6l-9 4") }
     val ByInvoice: ImageVector by lazy { make("ByInvoice", "M6 3h8l4 4v14H6z M14 3v4h4 M9 11l1 1 2-2 M9 16l1 1 2-2 M14 11.5h2 M14 16.5h2") }
     val Clock: ImageVector by lazy { make("Clock", "M12 3a9 9 0 100 18 9 9 0 000-18z M12 7v5l3 2") }
     val Pin: ImageVector by lazy { make("Pin", "M12 21s-6-5.6-6-10.5a6 6 0 0112 0C18 15.4 12 21 12 21z M12 8.5a2.2 2.2 0 100 4.4 2.2 2.2 0 000-4.4z") }

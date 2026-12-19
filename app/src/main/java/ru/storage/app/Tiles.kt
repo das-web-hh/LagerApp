@@ -95,7 +95,7 @@ object TileStyle {
     }
 }
 
-/** Кнопка окна в виде обычной строки: крупная серая иконка, название, число (если есть), стрелка. */
+/** Кнопка окна в виде обычной строки: крупная серая иконка, название, число (если есть); без стрелки. */
 @Composable
 private fun TileListRow(t: TileSpec) {
     Row(
@@ -118,7 +118,6 @@ private fun TileListRow(t: TileSpec) {
             }
             Spacer(Modifier.width(10.dp))
         }
-        Text("›", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
