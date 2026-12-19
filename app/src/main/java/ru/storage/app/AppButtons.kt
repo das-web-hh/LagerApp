@@ -1,24 +1,6 @@
 package ru.storage.app
 
 import android.content.Context
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Create
-import androidx.compose.material.icons.outlined.DateRange
-import androidx.compose.material.icons.outlined.Done
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.Place
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.ShoppingCart
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,37 +19,37 @@ class AppButton(
 object AppButtons {
     /** Порядок кнопок по умолчанию — как в этом списке; свой порядок задаётся перетаскиванием в Настройки → Кнопки окон. */
     val all: List<AppButton> = listOf(
-        AppButton("problem", "Товары с проблемами", Icons.Outlined.Warning, "sec", "Проблемные товары", 0),
-        AppButton("manual", "Приём товаров", Icons.Outlined.Edit, "sec", "Ручной", 0),
-        AppButton("byname", "По накладной", Icons.Outlined.Search, "old", "По наименованию", 0,
+        AppButton("problem", "Товары с проблемами", BtnIcons.Problem, "sec", "Проблемные товары", 0),
+        AppButton("manual", "Приём товаров", BtnIcons.Receive, "sec", "Ручной", 0),
+        AppButton("byname", "По накладной", BtnIcons.ByInvoice, "old", "По наименованию", 0,
             count = { AutoReceiveHolder.jobs.count { it.nameMode && !it.saved } }),
-        AppButton("worktime", "Рабочее время", Icons.Outlined.DateRange, "sec", "Рабочее время", 0),
-        AppButton("coglas", "COGLAS", Icons.Outlined.Place, "sec", "COGLAS", 1, pre = { CoglasWeb.pendingMenu = null }),
-        AppButton("orders", "Заказы", Icons.Outlined.ShoppingCart, "sec", "Заказы", 1),
-        AppButton("notes", "Накладные", Icons.Outlined.Done, "sec", "Накладные", 1),
-        AppButton("auto", "Автоприём", Icons.Outlined.Refresh, "old", "Автоприём", 1,
+        AppButton("worktime", "Рабочее время", BtnIcons.Clock, "sec", "Рабочее время", 0),
+        AppButton("coglas", "COGLAS", BtnIcons.Pin, "sec", "COGLAS", 1, pre = { CoglasWeb.pendingMenu = null }),
+        AppButton("orders", "Заказы", BtnIcons.Bag, "sec", "Заказы", 1),
+        AppButton("notes", "Накладные", BtnIcons.Doc, "sec", "Накладные", 1),
+        AppButton("auto", "Автоприём", BtnIcons.Auto, "old", "Автоприём", 1,
             count = { AutoReceiveHolder.jobs.count { !it.nameMode && !it.saved } }),
-        AppButton("invbw", "Инвентарь B-Ware", Icons.Outlined.Warning, "old", "Инвентарь B-Ware", 1),
-        AppButton("recbw", "Приём B-Ware", Icons.Outlined.Add, "old", "Приём B-Ware", 1),
-        AppButton("coglasapp", "COGLAS App", Icons.Outlined.Menu, "old", "CoglasApp", 1, admin = true),
-        AppButton("inv", "Инвентаризация", Icons.Outlined.Done, "old", "Инвентаризация", 1),
-        AppButton("send", "Отправка", Icons.AutoMirrored.Outlined.Send, "old", "Отправка", 1),
-        AppButton("unload", "Выгрузка", Icons.Outlined.ShoppingCart, "old", "Выгрузка", 1),
-        AppButton("batches", "Партии", Icons.Outlined.Add, "sec", "Партии", 1),
-        AppButton("assembly", "Сборка", Icons.Outlined.ShoppingCart, "sec", "Сборка", 1),
-        AppButton("ios", "Списки с iPhone", Icons.Outlined.Share, "sec", "Списки с iPhone", 1),
-        AppButton("invreport", "Отчёт инвентаризации", Icons.Outlined.Done, "sec", "Отчёт инвентаризации", 1, admin = true),
-        AppButton("templates", "Шаблоны накладных", Icons.Outlined.Edit, "sec", "Шаблоны накладных", 1, count = { InvoiceProfiles.newCount }),
-        AppButton("catalog", "Каталог товаров", Icons.Outlined.Menu, "sec", "Каталог товаров", 1),
-        AppButton("ean", "EAN", Icons.Outlined.Search, "sec", "EAN", 1),
-        AppButton("history", "История", Icons.Outlined.DateRange, "sec", "История", 1),
-        AppButton("info", "Инфо", Icons.Outlined.Info, "sec", "Инфо", 1),
-        AppButton("journal", "Журнал", Icons.AutoMirrored.Outlined.List, "sec", "Журнал", 1),
-        AppButton("docs", "Документы", Icons.Outlined.Create, "sec", "Документы", 1),
-        AppButton("files", "Файлы", Icons.Outlined.Share, "sec", "Файлы", 1),
-        AppButton("bluetooth", "Bluetooth", Icons.Outlined.Settings, "sec", "Bluetooth", 1),
-        AppButton("qrphoto", "Фото по QR", Icons.Outlined.Info, "sec", "Фото по QR", 1),
-        AppButton("total", "Итог приёма", Icons.Outlined.Check, "sec", "Итог приёма", 1)
+        AppButton("invbw", "Инвентарь B-Ware", BtnIcons.Shelf, "old", "Инвентарь B-Ware", 1),
+        AppButton("recbw", "Приём B-Ware", BtnIcons.ReceiveBW, "old", "Приём B-Ware", 1),
+        AppButton("coglasapp", "COGLAS App", BtnIcons.PhonePin, "old", "CoglasApp", 1, admin = true),
+        AppButton("inv", "Инвентаризация", BtnIcons.Clipboard, "old", "Инвентаризация", 1),
+        AppButton("send", "Отправка", BtnIcons.Truck, "old", "Отправка", 1),
+        AppButton("unload", "Выгрузка", BtnIcons.Unload, "old", "Выгрузка", 1),
+        AppButton("batches", "Партии", BtnIcons.Layers, "sec", "Партии", 1),
+        AppButton("assembly", "Сборка", BtnIcons.CartBox, "sec", "Сборка", 1),
+        AppButton("ios", "Списки с iPhone", BtnIcons.PhoneList, "sec", "Списки с iPhone", 1),
+        AppButton("invreport", "Отчёт инвентаризации", BtnIcons.Report, "sec", "Отчёт инвентаризации", 1, admin = true),
+        AppButton("templates", "Шаблоны накладных", BtnIcons.Template, "sec", "Шаблоны накладных", 1, count = { InvoiceProfiles.newCount }),
+        AppButton("catalog", "Каталог товаров", BtnIcons.Grid, "sec", "Каталог товаров", 1),
+        AppButton("ean", "EAN", BtnIcons.Barcode, "sec", "EAN", 1),
+        AppButton("history", "История", BtnIcons.History, "sec", "История", 1),
+        AppButton("info", "Инфо", BtnIcons.Info, "sec", "Инфо", 1),
+        AppButton("journal", "Журнал", BtnIcons.Journal, "sec", "Журнал", 1),
+        AppButton("docs", "Документы", BtnIcons.Docs, "sec", "Документы", 1),
+        AppButton("files", "Файлы", BtnIcons.Folder, "sec", "Файлы", 1),
+        AppButton("bluetooth", "Bluetooth", BtnIcons.Bluetooth, "sec", "Bluetooth", 1),
+        AppButton("qrphoto", "Фото по QR", BtnIcons.Qr, "sec", "Фото по QR", 1),
+        AppButton("total", "Итог приёма", BtnIcons.Total, "sec", "Итог приёма", 1)
     )
 
     /** id кнопки → окно (0 — «Работа», 1 — «Прочее»); только то, что отличается от умолчания. */
