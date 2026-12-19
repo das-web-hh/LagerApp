@@ -77,8 +77,6 @@ fun Placeholder(title: String) {
     }
 }
 
-/** Окно «Прочее»: всё прежнее содержимое «Работы» (приём, Coglas…), шаблоны накладных, каталог товаров, инфо. */
-@Composable
 /**
  * Окно раздела по его имени — общее для «Работа» и «Прочее»: кнопки можно переносить между окнами (Настройки → Кнопки окон).
  * Возвращает false, если такого раздела нет.
@@ -112,6 +110,8 @@ fun SectionDestination(name: String, prefs: Prefs, receiver: String, onBack: () 
     return true
 }
 
+/** Окно «Прочее»: всё прежнее содержимое «Работы» (приём, Coglas…), шаблоны накладных, каталог товаров, инфо. */
+@Composable
 fun OtherScreen(prefs: Prefs, receiver: String = "") {
     var section by NavVar({ TabNav.other }, { TabNav.other = it })
     var oldMode by NavVar({ TabNav.work }, { TabNav.work = it })
