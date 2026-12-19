@@ -530,7 +530,12 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                 Box(
                     Modifier.fillMaxSize().then(
                         if (accent == null) Modifier else Modifier.background(
-                            Brush.verticalGradient(listOf(accent.copy(alpha = 0.18f), Color.Transparent), endY = 900f)
+                            // цвет вкладки сверху и снизу, к середине экрана плавно гаснет
+                            Brush.verticalGradient(
+                                0f to accent.copy(alpha = 0.18f),
+                                0.5f to Color.Transparent,
+                                1f to accent.copy(alpha = 0.18f)
+                            )
                         )
                     )
                 ) {

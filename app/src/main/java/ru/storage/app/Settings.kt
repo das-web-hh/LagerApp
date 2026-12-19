@@ -3,6 +3,16 @@ package ru.storage.app
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -226,7 +236,7 @@ private fun SettingsHome(onBack: () -> Unit, onOpen: (String) -> Unit) {
     }
 }
 
-/** Настройки → Кнопки окон: для каждой кнопки выбирается окно — «Работа» или «Прочее». Применяется сразу. */
+/** Настройки → Кнопки окон: у каждого окна свой список; кнопки переставляются перетаскиванием за значок ≡ и переносятся в другое окно. */
 @Composable
 private fun ButtonHomesSettings(onBack: () -> Unit) {
     val ctx = LocalContext.current
@@ -236,23 +246,65 @@ private fun ButtonHomesSettings(onBack: () -> Unit) {
         Text("Кнопки окон", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "В каком окне стоит каждая кнопка. Порядок кнопок в окне фиксированный. Применяется сразу.",
+            "Порядок кнопок меняется перетаскиванием: потяните значок ≡ вверх или вниз. Справа — перенос кнопки в другое окно. Применяется сразу.",
             style = MaterialTheme.typography.bodySmall
         )
-        Spacer(Modifier.height(12.dp))
-        AppButtons.all.filter { !it.admin || Session.isAdmin }.forEach { b ->
-            val home = AppButtons.homeOf(b)
-            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(b.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 2)
-                if (home == 0) FilledTonalButton(onClick = { }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Работа") }
-                else OutlinedButton(onClick = { AppButtons.setHome(ctx, b, 0) }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Работа") }
-                Spacer(Modifier.width(6.dp))
-                if (home == 1) FilledTonalButton(onClick = { }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Прочее") }
-                else OutlinedButton(onClick = { AppButtons.setHome(ctx, b, 1) }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Прочее") }
-            }
+        listOf(0 to "Работа", 1 to "Прочее").forEach { (home, label) ->
+            Spacer(Modifier.height(16.dp))
+            Text(label, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(4.dp))
+            val list = AppButtons.inWindow(ctx, home)
+            if (list.isEmpty()) Text("Кнопок нет", style = MaterialTheme.typography.bodySmall)
+            list.forEach { b -> key(b.id) { DragButtonRow(b, home) } }
         }
         Spacer(Modifier.height(12.dp))
         TextButton(onClick = { AppButtons.reset(ctx) }) { Text("Вернуть как было") }
+    }
+}
+
+/** Строка кнопки в настройках: значок ≡ — тянуть вверх-вниз, справа — перенос в другое окно. */
+@Composable
+private fun DragButtonRow(b: AppButton, home: Int) {
+    val ctx = LocalContext.current
+    val rowH = 56.dp
+    val rowPx = with(LocalDensity.current) { rowH.toPx() }
+    var dragY by remember { mutableStateOf(0f) }
+    var dragging by remember { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier.fillMaxWidth().height(rowH).zIndex(if (dragging) 1f else 0f).graphicsLayer { translationY = dragY },
+        shape = RoundedCornerShape(12.dp),
+        color = if (dragging) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+        tonalElevation = if (dragging) 6.dp else 0.dp
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Default.Menu, contentDescription = "Перетащить",
+                modifier = Modifier.size(52.dp).padding(14.dp).pointerInput(b.id) {
+                    detectDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragEnd = { dragging = false; dragY = 0f },
+                        onDragCancel = { dragging = false; dragY = 0f },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            dragY += amount.y
+                            val list = AppButtons.inWindow(ctx, home)
+                            val i = list.indexOfFirst { it.id == b.id }
+                            if (i >= 0) {
+                                val target = (i + (dragY / rowPx).roundToInt()).coerceIn(0, list.lastIndex)
+                                if (target != i) {
+                                    AppButtons.move(ctx, home, i, target)
+                                    dragY -= (target - i) * rowPx
+                                }
+                            }
+                        }
+                    )
+                }
+            )
+            Text(b.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+            OutlinedButton(onClick = { AppButtons.setHome(ctx, b, 1 - home) }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                Text(if (home == 0) "В «Прочее»" else "В «Работу»")
+            }
+        }
     }
 }
 
@@ -1017,7 +1069,7 @@ private fun PrintSettings(prefs: Prefs, onBack: () -> Unit) {
         var problemPhotos by remember { mutableStateOf(ProblemDocCfg.photosOn(ctx)) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Фото в документе «Проблемные товары»", style = MaterialTheme.typography.titleMedium)
+                Text("Фото в документе «Товары с проблемами»", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "Цветные фото товаров печатаются на последних листах PDF: одно фото на лист, оно занимает больше 80% листа. " +
                         "Сколько товаров с фото, столько и листов; нет фото — листов нет. " +

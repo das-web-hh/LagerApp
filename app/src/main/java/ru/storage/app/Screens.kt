@@ -468,7 +468,7 @@ fun NameReceiveHub(onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text("По наименованию", style = MaterialTheme.typography.headlineMedium)
+        Text("По накладной", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(12.dp))
         var addMenu by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxWidth()) {

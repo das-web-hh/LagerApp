@@ -474,7 +474,7 @@ fun InfoScreen(onBack: () -> Unit) {
             items(shown, key = { it.id }) { r ->
                 Row(
                     Modifier.fillMaxWidth().clickable {
-                        if (ManualLive.isLive(r.id)) android.widget.Toast.makeText(ctx, "Этот приём ещё идёт и не сохранён: Работа → Ручной", android.widget.Toast.LENGTH_LONG).show()
+                        if (ManualLive.isLive(r.id)) android.widget.Toast.makeText(ctx, "Этот приём ещё идёт и не сохранён: Работа → Приём товаров", android.widget.Toast.LENGTH_LONG).show()
                         else openReceipt = r.id
                     }.padding(vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically

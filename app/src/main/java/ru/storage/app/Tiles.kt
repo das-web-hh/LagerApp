@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,9 +75,9 @@ private fun Tile(t: TileSpec, modifier: Modifier) {
     }
 }
 
-/** Как показывать кнопки окон «Работа» и «Прочее»: плитками (по умолчанию) или обычными строками. Переключается в Настройки → Вид кнопок. */
+/** Как показывать кнопки окон «Работа» и «Прочее»: обычными строками (по умолчанию) или плитками. Переключается в Настройки → Вид кнопок. */
 object TileStyle {
-    var asList by mutableStateOf(false)
+    var asList by mutableStateOf(true)
     private var loaded = false
 
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -84,7 +85,7 @@ object TileStyle {
     fun load(c: Context) {
         if (loaded) return
         loaded = true
-        asList = sp(c).getBoolean("tilesAsList", false)
+        asList = sp(c).getBoolean("tilesAsList", true)
     }
 
     fun set(c: Context, v: Boolean) {
@@ -94,34 +95,30 @@ object TileStyle {
     }
 }
 
-/** Кнопка окна в виде обычной строки: круглая иконка, название, число (если есть), стрелка. */
+/** Кнопка окна в виде обычной строки: крупная серая иконка, название, число (если есть), стрелка. */
 @Composable
 private fun TileListRow(t: TileSpec) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = t.onClick).padding(horizontal = 4.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = t.onClick).padding(horizontal = 4.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(42.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(t.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
-            }
-        }
-        Spacer(Modifier.width(13.dp))
+        Icon(t.icon, contentDescription = null, tint = Color(0xFF7D838C), modifier = Modifier.size(44.dp))
+        Spacer(Modifier.width(22.dp))
         Text(
             t.title, Modifier.weight(1f),
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp), maxLines = 2, overflow = TextOverflow.Ellipsis
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp), maxLines = 2, overflow = TextOverflow.Ellipsis
         )
         if (t.count > 0) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)) {
                 Text(
                     t.count.toString(), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp)
                 )
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
         }
-        Text("›", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("›", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

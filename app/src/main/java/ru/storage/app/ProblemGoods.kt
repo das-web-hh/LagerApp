@@ -315,7 +315,7 @@ fun ProblemGoodsScreen(prefs: Prefs, onBack: () -> Unit) {
     val fmt = remember { SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.GERMANY) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         TextButton(onClick = onBack) { Text("‹ Назад") }
-        Text("Проблемные товары", style = MaterialTheme.typography.headlineSmall)
+        Text("Товары с проблемами", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(10.dp))
         Button(
             onClick = {

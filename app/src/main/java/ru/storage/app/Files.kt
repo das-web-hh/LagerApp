@@ -409,7 +409,7 @@ fun FilesScreen(
                     Button(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { choiceFile = null; scope.launch(Dispatchers.IO) { openFolderFileByName(ctx, f) } }
-                    ) { Text("Открыть «По наименованию»") }
+                    ) { Text("Открыть «По накладной»") }
                     OutlinedButton(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
@@ -443,7 +443,7 @@ fun FilesScreen(
                         OutlinedButton(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = { choiceJob = null; j.openInNameMode(); Incoming.openPath = j.file.path }
-                        ) { Text("Открыть «По наименованию»") }
+                        ) { Text("Открыть «По накладной»") }
                         if (Session.isAdmin) {
                             OutlinedButton(
                                 modifier = Modifier.fillMaxWidth(),
@@ -548,7 +548,7 @@ fun FilesScreen(
         if (showSettings && part != "list") {
             item {
                 Text(
-                    "PDF, картинки и Excel из выбранных папок (можно несколько; папка может быть и на Google Диске). Новые файлы по очереди уходят в автоприём: ИИ читает накладную, приём сохраняется в базу, а файл — на Google Диск. Нажмите на файл — он откроется в «По наименованию».",
+                    "PDF, картинки и Excel из выбранных папок (можно несколько; папка может быть и на Google Диске). Новые файлы по очереди уходят в автоприём: ИИ читает накладную, приём сохраняется в базу, а файл — на Google Диск. Нажмите на файл — он откроется в «По накладной».",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
@@ -583,7 +583,7 @@ fun FilesScreen(
                 Text("Партии в работе: ${loose.size}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
                 Text(
-                    "Не сохранены. Нажмите на партию: открыть, сохранить как есть (админ), открыть «По наименованию» или удалить.",
+                    "Не сохранены. Нажмите на партию: открыть, сохранить как есть (админ), открыть «По накладной» или удалить.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
                 )

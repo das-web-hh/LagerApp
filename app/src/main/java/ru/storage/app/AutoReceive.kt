@@ -366,7 +366,7 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         if (items.isEmpty()) return "Нет распознанных товаров"
         if (hasFailed) return "Не все листы распознаны — сначала повторите распознавание, иначе часть товаров потеряется"
         if (nameMode) {
-            if (items.any { it.fact.isNotBlank() }) return "В «По наименованию» уже введено количество — завершите приём там"
+            if (items.any { it.fact.isNotBlank() }) return "В «По накладной» уже введено количество — завершите приём там"
             setMode(false)
         }
         blocked = ""
