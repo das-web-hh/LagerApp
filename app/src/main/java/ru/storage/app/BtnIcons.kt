@@ -46,5 +46,6 @@ object BtnIcons {
     val Folder: ImageVector by lazy { make("Folder", "M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z") }
     val Bluetooth: ImageVector by lazy { make("Bluetooth", "M7 7.5l10 9-5 4.5V3l5 4.5-10 9") }
     val Qr: ImageVector by lazy { make("Qr", "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M6.5 6.5v1 M16.5 6.5v1 M6.5 16.5v1 M14 14h2v2 M20 14v2 M14 20h2 M18 18h2v2") }
+    val Scales: ImageVector by lazy { make("Scales", "M12 3v17 M8 21h8 M5 6.5h14 M5 6.5l-3 7a3 3 0 006 0z M19 6.5l-3 7a3 3 0 006 0z") }
     val Total: ImageVector by lazy { make("Total", "M5 3h14a2 2 0 012 2v14a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2z M16 7.5H8.5l4 4.5-4 4.5H16") }
 }

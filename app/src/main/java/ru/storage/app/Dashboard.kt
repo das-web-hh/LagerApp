@@ -318,7 +318,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             Dashboard(
                 userName = userName,
                 // сегодняшние незавершённые сеансы «Приёма вручную» тоже идут в счётчики
-                all = (ManualLive.receipts() + all).sortedByDescending { it.receivedAt },
+                all = ManualLive.merge(ManualLive.receipts(), all).sortedByDescending { it.receivedAt },
                 productCount = productCount,
                 onOpenReceipt = { id ->
                     if (ManualLive.isLive(id)) {

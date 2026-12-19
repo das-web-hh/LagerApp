@@ -216,7 +216,7 @@ fun InfoScreen(onBack: () -> Unit) {
             val to = iAddDays(anchor, 1)
             val prevFrom = iAddDays(from, -periodDays[period])
             val live = ManualLive.receipts()   // идущие сеансы «Приёма вручную» (ещё не сохранены)
-            val prev = db.receiptsBetween(prevFrom, from) + live.filter { it.receivedAt >= prevFrom && it.receivedAt < from }
+            val prev = ManualLive.merge(live.filter { it.receivedAt >= prevFrom && it.receivedAt < from }, db.receiptsBetween(prevFrom, from))
             // новые товары: название, которое за этот период встретилось в истории впервые (по всем приёмкам из базы)
             val firstSeen = HashMap<String, Long>()
             db.allReceipts().forEach { r ->
@@ -230,7 +230,7 @@ fun InfoScreen(onBack: () -> Unit) {
             }
             val journal = try { Journal.entries(ctx).filter { it.t >= from && it.t < to } } catch (e: Exception) { emptyList() }
             InfoData(
-                (db.receiptsBetween(from, to) + live.filter { it.receivedAt >= from && it.receivedAt < to }).sortedByDescending { it.receivedAt },
+                ManualLive.merge(live.filter { it.receivedAt >= from && it.receivedAt < to }, db.receiptsBetween(from, to)).sortedByDescending { it.receivedAt },
                 sdb.paketsBetween(from, to), sdb.wagenBetween(from, to),
                 prev.size, prev.sumOf { iUnits(it) },
                 firstSeen.values.count { it >= from && it < to }, journal

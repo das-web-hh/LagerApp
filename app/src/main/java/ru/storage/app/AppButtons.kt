@@ -49,6 +49,7 @@ object AppButtons {
         AppButton("files", "Файлы", BtnIcons.Folder, "sec", "Файлы", 1),
         AppButton("bluetooth", "Bluetooth", BtnIcons.Bluetooth, "sec", "Bluetooth", 1),
         AppButton("qrphoto", "Фото по QR", BtnIcons.Qr, "sec", "Фото по QR", 1),
+        AppButton("check", "Сверка товаров", BtnIcons.Scales, "sec", "Сверка товаров", 1),
         AppButton("total", "Итог приёма", BtnIcons.Total, "sec", "Итог приёма", 1)
     )
 

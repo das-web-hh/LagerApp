@@ -527,16 +527,10 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                 label = "tabs"
             ) { tab ->
                 val accent = accents[tab]
+                androidx.compose.runtime.CompositionLocalProvider(LocalTabAccent provides accent) {
                 Box(
                     Modifier.fillMaxSize().then(
-                        if (accent == null) Modifier else Modifier.background(
-                            // цвет вкладки сверху и снизу, к середине экрана плавно гаснет
-                            Brush.verticalGradient(
-                                0f to accent.copy(alpha = 0.18f),
-                                0.5f to Color.Transparent,
-                                1f to accent.copy(alpha = 0.18f)
-                            )
-                        )
+                        if (accent == null) Modifier else Modifier.background(tabBackdrop(accent))
                     )
                 ) {
                     key(resets[tab]) {
@@ -566,6 +560,7 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
                                 .background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
+                }
                 }
             }
             if (landscape && !hideBar) {

@@ -100,6 +100,7 @@ fun SectionDestination(name: String, prefs: Prefs, receiver: String, onBack: () 
         "Bluetooth" -> BluetoothScreen { onBack() }
         "Файлы" -> FileBrowserScreen(onBack = { onBack() })
         "Фото по QR" -> BWarePhotoLookupScreen(prefs) { onBack() }
+        "Сверка товаров" -> ManualCheckWindow(receiver) { onBack() }
         "Итог приёма" -> ReceiveTotalScreen { onBack() }
         "Партии" -> BatchesScreen(prefs) { onBack() }
         "Сборка" -> AssemblyScreen(prefs, receiver.ifBlank { Session.user?.name.orEmpty() }) { onBack() }

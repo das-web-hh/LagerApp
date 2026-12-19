@@ -76,6 +76,31 @@ object ManualLive {
     fun isLive(id: String) = id.startsWith(PREFIX)
     fun sessionId(id: String) = id.removePrefix(PREFIX)
 
+    /** Идущие сеансы + сохранённые приёмки: автосохранённый приём (id сеанса) не считается дважды — берётся живой. */
+    fun merge(live: List<Receipt>, saved: List<Receipt>): List<Receipt> =
+        live + saved.filter { r -> live.none { it.id == PREFIX + r.id } }
+
+    /** Приёмка сеанса для базы (автосохранение): id = id сеанса; null — считать нечего. */
+    fun autoReceipt(s: ManualSession): Receipt? {
+        fun q(x: String) = normalizeQty(x).ifEmpty { "0" }
+        val items = s.rows.toList()
+            .filter { (normalizeQty(it.fact).toDoubleOrNull() ?: 0.0) > 0.0 || (normalizeQty(it.defect).toDoubleOrNull() ?: 0.0) > 0.0 }
+            .map {
+                ReceiptItem(
+                    it.productId, it.name.trim().let { n -> if (ManualPlan.isPlaceholder(n)) it.barcode.trim() else n }, q(it.fact),
+                    if (it.extra) "" else q(it.qty),
+                    normalizeQty(it.defect).let { dft -> if ((dft.toDoubleOrNull() ?: 0.0) > 0.0) dft else "" },
+                    it.expiry.trim(), it.barcode.trim()
+                )
+            }
+        if (items.isEmpty()) return null
+        return Receipt(
+            id = s.id, sender = s.sender.trim(), orderNo = s.order.trim(), receivedAt = s.metaAt ?: s.createdAt,
+            receiver = s.receiver, items = items, photos = s.rows.flatMap { it.defectPhotos }.distinct(), invoices = emptyList(),
+            updatedAt = System.currentTimeMillis(), stamp = s.stamp
+        )
+    }
+
     fun receipts(): List<Receipt> {
         val out = ArrayList<Receipt>()
         for (s in ManualHolder.sessions.toList()) {

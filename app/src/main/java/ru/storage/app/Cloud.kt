@@ -169,11 +169,12 @@ object Cloud {
         "deleted" to false
     )
 
-    fun saveReceipt(db: ProductDb, r: Receipt): Receipt {
+    /** auto = true: автосохранение приёма вручную (или его итоговое сохранение): обновляет уже записанную приёмку того же сеанса, в журнал не пишет. */
+    fun saveReceipt(db: ProductDb, r: Receipt, auto: Boolean = false): Receipt {
         val existing = db.getReceipt(r.id)
         val isNew = existing == null
         // уже записанную в базу приёмку сотрудник изменить не может — только администратор
-        if (existing != null && !Session.isAdmin) return existing
+        if (existing != null && !Session.isAdmin && !auto) return existing
         // номер заказа всегда пишется латиницей: «ЕБ1234567» (кириллица) → «EB1234567»
         val nr = r.copy(orderNo = Ai.latinOrder(r.orderNo), updatedAt = System.currentTimeMillis())
         db.upsertReceipts(listOf(nr))
@@ -182,7 +183,7 @@ object Cloud {
         if (isNew) Tasks.onAction("receive")
         val who = listOf(nr.sender, if (nr.orderNo.isNotBlank() && nr.orderNo != "none") "заказ ${nr.orderNo}" else "")
             .filter { it.isNotBlank() }.joinToString(" · ")
-        Journal.log(
+        if (!auto || isNew) Journal.log(
             "Приём",
             (if (isNew) "Принята партия" else "Изменена партия") +
                 (if (who.isNotEmpty()) ": $who" else "") + " · позиций ${nr.items.size}"

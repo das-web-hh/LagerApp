@@ -34,6 +34,8 @@ class ManualSession(val id: String, val createdAt: Long, ctx: Context) {
     /** Кто принимает (для журнала в базе) и сколько событий журнала уже ушло в Firebase. */
     var receiver by mutableStateOf("")
     @Volatile var scanSent = 0
+    /** Отпечаток последнего автосохранённого состояния приёма: не меняется — в базу не пишем. */
+    @Volatile var autoHash = 0
 
     /** Плановые количества: накладная (из «Фото документа») и заказ с сайта. В списке видны только у отсканированных товаров. */
     val docPlan = mutableStateListOf<PlanLine>()
@@ -135,6 +137,31 @@ object ManualHolder {
             while (true) {
                 delay(5 * 60 * 1000L)
                 syncScans()
+                autoSave()
+            }
+        }
+    }
+
+    private var appCtx: Context? = null
+
+    /**
+     * Автосохранение: раз в 5 минут (и когда приложение уходит в фон) посчитанное в сеансе записывается в базу как приёмка.
+     * Не изменилось с прошлого раза — не пишем. Кнопки «Сохранить» для этого не нужно.
+     */
+    fun autoSave() {
+        val ctx = appCtx ?: return
+        scope.launch(Dispatchers.IO) {
+            val db = ProductDb.get(ctx)
+            for (s in sessions.toList()) {
+                if (s.removed) continue
+                try {
+                    val r = ManualLive.autoReceipt(s) ?: continue
+                    val h = listOf(r.items, r.sender, r.orderNo, r.receivedAt, r.photos).hashCode()
+                    if (h == s.autoHash) continue
+                    Cloud.saveReceipt(db, r, auto = true)
+                    Media.uploadPending(ctx, db)
+                    s.autoHash = h
+                } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
             }
         }
     }
@@ -162,6 +189,7 @@ object ManualHolder {
     }
 
     fun create(ctx: Context): ManualSession {
+        appCtx = ctx.applicationContext
         val s = ManualSession(UUID.randomUUID().toString(), System.currentTimeMillis(), ctx)
         sessions.add(0, s)
         track(ctx, s)
@@ -209,6 +237,7 @@ object ManualHolder {
     /** Вернуть сеансы с телефона (один раз при запуске). */
     fun restore(ctx: Context) {
         DayDocs.load(ctx)
+        appCtx = ctx.applicationContext
         startSync()
         if (sessions.isNotEmpty()) return
         val found = (dir(ctx).listFiles() ?: emptyArray()).filter { it.name.endsWith(".json") }.mapNotNull {
@@ -227,6 +256,7 @@ object ManualHolder {
     /** Приложение уходит в фон: записать всё сейчас. */
     fun flushAll(ctx: Context) {
         syncScans()
+        autoSave()
         scope.launch {
             val list = sessions.toList().map { it.id to it.toJson() }
             withContext(Dispatchers.IO) { list.forEach { writeText(ctx, it.first, it.second) } }

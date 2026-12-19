@@ -86,7 +86,7 @@ private fun ManualReceiveBody(prefs: Prefs, receiver: String, open: ManualSessio
     BackHandler(onBack = onBack)
     var askDelete by remember { mutableStateOf<ManualSession?>(null) }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Приём вручную", style = MaterialTheme.typography.headlineSmall)
+        Text("Приём товаров", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
         Button(
             onClick = { ManualHolder.openId = ManualHolder.today(ctx).id },
@@ -112,7 +112,10 @@ private fun ManualReceiveBody(prefs: Prefs, receiver: String, open: ManualSessio
                             }
                             Text(flags.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
                         }
-                        TextButton(onClick = { askDelete = s }) { Text("✕") }
+                        // сеанс прошлого дня закрыт: удалить его нельзя
+                        if (ScanLog.dayKey(s.createdAt) == ScanLog.dayKey(System.currentTimeMillis())) {
+                            TextButton(onClick = { askDelete = s }) { Text("✕") }
+                        }
                     }
                 }
             }
@@ -131,8 +134,6 @@ private fun ManualReceiveBody(prefs: Prefs, receiver: String, open: ManualSessio
 
 /** Сколько позиций держим обычным списком; барабан включается, когда позиций больше. */
 private const val MANUAL_DRUM_FROM = 10
-/** Кнопка «Накладные N» (окно документов дня) в сеансе пока скрыта: вместо неё «Скан накладной». */
-private const val SHOW_DAYDOCS_BUTTON = false
 /** Кнопка «Документ» (скан накладной в сеансе) пока скрыта. */
 private const val SHOW_DOC_BUTTON = false
 
@@ -337,16 +338,6 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
         Row(verticalAlignment = Alignment.CenterVertically) {
             // кнопки «Назад» сверху нет: назад — системной кнопкой телефона (BackHandler ниже)
             Text(session.title(), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
-            if (SHOW_DAYDOCS_BUTTON) OutlinedButton(
-                onClick = { showDayDocs = true },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
-            ) { Text("Накладные " + DayDocs.items.count { it.day == DayDocs.today() }, style = MaterialTheme.typography.labelMedium) }
-            if (!locked) FilledTonalButton(
-                onClick = startInvoiceScan,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(34.dp)
-            ) { Text("Скан накладной", style = MaterialTheme.typography.labelMedium) }
             if (SHOW_DOC_BUTTON && !locked) {
                 Spacer(Modifier.width(6.dp))
                 FilledTonalButton(
@@ -357,13 +348,26 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             }
         }
         Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!locked) FilledTonalButton(
+                onClick = startInvoiceScan,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.weight(1f).height(40.dp)
+            ) { Text("Скан накладной", maxLines = 1) }
+            OutlinedButton(
+                onClick = { showDayDocs = true },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.weight(1f).height(40.dp)
+            ) { Text("Документы дня " + DayDocs.items.count { it.day == DayDocs.today() }, maxLines = 1) }
+        }
+        Spacer(Modifier.height(8.dp))
         if (locked) {
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
             ) {
                 Text(
-                    "День закончился — приём закрыт. Добавлять товары нельзя: откройте «Сегодня».",
+                    "День закончился — приём закрыт. Это только список: ничего добавить, изменить и удалить нельзя.",
                     style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp)
                 )
             }
@@ -442,7 +446,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             rows = rows,
             editable = !locked,
             // до 10 позиций — обычный список без повторов; с 11-й позиции включается барабан (бесконечная прокрутка)
-            plain = rows.size <= MANUAL_DRUM_FROM,
+            plain = locked || rows.size <= MANUAL_DRUM_FROM,
             modifier = Modifier.weight(1f),
             addTick = addTick,
             emptyText = "",
@@ -458,22 +462,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             planFactOf = { r -> counter.productRows(r).sumOf { parseQ(it.fact) } },
             onSplit = { r -> counter.splitRow = r }
         )
-        if (rows.isNotEmpty()) {
-            fun d(x: String) = normalizeQty(x).toDoubleOrNull() ?: 0.0
-            val counted = rows.count { d(it.fact) > 0.0 }
-            val badDefect = rows.firstOrNull { d(it.defect) > d(it.fact) }
-            val err = when {
-                counted == 0 -> "Посчитайте хотя бы один товар"
-                counter.pendingNames > 0 -> "Идёт поиск названий на сайте: ${counter.pendingNames}…"
-                badDefect != null -> "Брак больше количества: ${badDefect.name.trim()}"
-                else -> ""
-            }
-            if (err.isNotEmpty()) Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            // «Далее»: полный список таблицей (накладная / сайт / посчитано), оттуда — сверка с сайтом и сохранение приёма
-            Button(onClick = { showCheck = true }, enabled = err.isEmpty(), modifier = Modifier.fillMaxWidth()) {
-                Text("Далее")
-            }
-        }
+        // «Далее» убрано: приём сам уходит в базу раз в 5 минут (ManualHolder.autoSave), а сверка и итоговое сохранение — в «Прочее → Сверка товаров»
     }
 
     ManualCounterUi(counter, rows)
@@ -550,6 +539,86 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             }
         )
     }
+}
+
+/**
+ * «Прочее → Сверка товаров»: сегодняшний приём вручную — таблица «накладная / сайт / посчитано», PDF, сверка с сайтом
+ * и итоговое сохранение (закрывает сеанс; обычно хватает автосохранения, оно идёт само раз в 5 минут).
+ */
+@Composable
+fun ManualCheckWindow(receiver: String, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    BackHandler(onBack = onBack)
+    remember { UnloadStore.load(ctx); 0 }
+    val todayKey = ScanLog.dayKey(System.currentTimeMillis())
+    val s = ManualHolder.sessions.firstOrNull { !it.removed && ScanLog.dayKey(it.createdAt) == todayKey }
+    if (s == null) {
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            Text("Сверка товаров", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(12.dp))
+            Text("Сегодня приём ещё не начат: откройте «Приём товаров» и начните считать.", style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+    var showRecon by remember { mutableStateOf(false) }
+    var showDialog by remember { mutableStateOf(false) }
+    ManualCheckScreen(s, receiver, onBack = onBack, onRecon = { showRecon = true }, onSave = { showDialog = true })
+    if (showRecon) {
+        ReconcileDialog(
+            rows = s.rows,
+            initialEb = s.order.ifBlank { s.linkedUnload?.let { UnloadStore.get(it)?.eb }.orEmpty() },
+            onDismiss = { showRecon = false },
+            onOrder = { n -> if (s.order.isBlank()) s.order = n }
+        )
+    }
+    if (showDialog) {
+        SaveReceiptDialog(
+            initialSender = s.sender,
+            initialOrder = s.order,
+            onDismiss = { showDialog = false },
+            onSave = { sender, order, photos, invoices ->
+                showDialog = false
+                saveManualSession(ctx, s, receiver, sender, order, photos, invoices)
+                onBack()
+            }
+        )
+    }
+}
+
+/** Итоговое сохранение приёма: id приёмки = id сеанса (та же запись, что и автосохранение), сеанс закрывается. */
+private fun saveManualSession(
+    ctx: android.content.Context, session: ManualSession, receiver: String,
+    sender: String, order: String, photos: List<String>, invoices: List<String>
+) {
+    val app = ctx.applicationContext
+    val db = ProductDb.get(app)
+    val now = System.currentTimeMillis()
+    fun q(x: String) = normalizeQty(x).ifEmpty { "0" }
+    val rows = session.rows.toList()
+    val items = rows
+        .filter { !(it.extra && (normalizeQty(it.fact).toDoubleOrNull() ?: 0.0) <= 0.0) }
+        .map {
+            ReceiptItem(
+                it.productId, it.name.trim(), q(it.fact),
+                if (it.extra) "" else q(it.qty),
+                normalizeQty(it.defect).let { dft -> if ((dft.toDoubleOrNull() ?: 0.0) > 0.0) dft else "" },
+                it.expiry.trim(), it.barcode.trim()
+            )
+        }
+    val r = Receipt(
+        id = session.id,
+        sender = sender.trim(), orderNo = order.trim(), receivedAt = session.metaAt ?: session.createdAt, receiver = receiver,
+        items = items,
+        photos = (photos + rows.flatMap { it.defectPhotos }).distinct(), invoices = invoices, updatedAt = now, stamp = session.stamp
+    )
+    ManualHolder.scope.launch(Dispatchers.IO) {
+        Cloud.saveReceipt(db, r, auto = true)
+        Media.uploadPending(app, db)
+    }
+    session.linkedUnload?.let { UnloadStore.linkReceipt(app, it, r.id) }
+    session.linkedUnload = null
+    android.widget.Toast.makeText(app, "Приём сохранён: ${fmtTime(now)}", android.widget.Toast.LENGTH_LONG).show()
+    ManualHolder.remove(app, session)
 }
 
 @Composable

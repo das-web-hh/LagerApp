@@ -123,10 +123,22 @@ private fun workDepth(p: WorkPage) = if (p.live != null) 2 else if (p.section !=
  * depth — «глубина» окна: больше — открылось, меньше — закрылось. Содержимое рисуется по значению page, а не по текущему состоянию,
  * поэтому уходящее окно во время анимации остаётся таким, каким было.
  */
+/** Цвет текущей вкладки (задаётся в MainActivity): окна с анимацией рисуют тот же фон, чтобы он не пропадал на время перехода. */
+val LocalTabAccent = androidx.compose.runtime.compositionLocalOf<androidx.compose.ui.graphics.Color?> { null }
+
+/** Фон вкладки: цвет сверху и снизу, к середине экрана плавно гаснет. */
+fun tabBackdrop(accent: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Brush =
+    androidx.compose.ui.graphics.Brush.verticalGradient(
+        0f to accent.copy(alpha = 0.18f),
+        0.5f to androidx.compose.ui.graphics.Color.Transparent,
+        1f to accent.copy(alpha = 0.18f)
+    )
+
 @OptIn(ExperimentalAnimationApi::class)
 @Composable
 fun <T> SlidePages(page: T, depth: (T) -> Int, content: @Composable (T) -> Unit) {
     val bg = MaterialTheme.colorScheme.background
+    val accent = LocalTabAccent.current
     AnimatedContent(
         targetState = page,
         transitionSpec = {
@@ -145,7 +157,9 @@ fun <T> SlidePages(page: T, depth: (T) -> Int, content: @Composable (T) -> Unit)
     ) { p ->
         // пока идёт анимация, окно непрозрачное — иначе под ним просвечивало бы прежнее
         val animating = transition.currentState != transition.targetState
-        Box(Modifier.fillMaxSize().then(if (animating) Modifier.background(bg) else Modifier)) { content(p) }
+        // и фон вкладки (градиент) рисуется поверх непрозрачного — иначе на время перехода он пропадал бы
+        val backdrop = if (accent == null) Modifier.background(bg) else Modifier.background(bg).background(tabBackdrop(accent))
+        Box(Modifier.fillMaxSize().then(if (animating) backdrop else Modifier)) { content(p) }
     }
 }
 

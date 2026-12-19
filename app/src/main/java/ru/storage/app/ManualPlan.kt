@@ -496,7 +496,7 @@ fun ManualCheckScreen(s: ManualSession, receiver: String, onBack: () -> Unit, on
     val green = Color(0xFF2E7D32)
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹ Счёт") }
+            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("‹ Назад") }
             Text("Сверка товаров", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
         }
         Text(
