@@ -499,16 +499,36 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
         }
     }
 
-    fun lookup(raw: String) {
+    // коды, пришедшие со сканера, пока идёт поиск предыдущего: ждут очереди (раньше они терялись)
+    val scanQueue = remember { kotlin.collections.ArrayDeque<String>() }
+
+    /**
+     * Поиск товара по коду/тексту. Штрихкод (камера, внешний сканер, ввод): если на сайте ровно один товар — он сразу попадает в список;
+     * тот же штрихкод ещё раз — количество +1 (без запроса на сайт). Несколько вариантов (поиск по названию) — выбор нажатием.
+     */
+    fun lookup(raw: String, fromScan: Boolean = false) {
         val c = raw.trim()
-        if (c.isEmpty() || busy) return
+        if (c.isEmpty()) return
+        val isCode = c.length >= 8 && c.all { it.isDigit() }
+        if (isCode) {
+            val ex = rows.firstOrNull { it.barcode.isNotBlank() && ManualPlan.zeroless(it.barcode) == ManualPlan.zeroless(c) }
+            if (ex != null) {
+                note = addItem(ex.article, ex.name, ex.barcode)
+                query = ""; candidates = emptyList(); manual = false
+                try { ScanFeedback.beep(true) } catch (e: Exception) { }
+                return
+            }
+        }
+        if (busy) {
+            if (fromScan || isCode) scanQueue.addLast(c)
+            return
+        }
         busy = true
         note = ""
         manual = false
         candidates = emptyList()
         scope.launch {
             try {
-                val isCode = c.length >= 8 && c.all { it.isDigit() }
                 var found: List<CgArticle> = emptyList()
                 var searchErr: String? = null
                 if (isCode) found = listOfNotNull(CoglasData.articleByBarcode(c))
@@ -521,9 +541,16 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                     }
                 }
                 if (found.isNotEmpty()) {
-                    candidates = found
-                    note = if (found.size == 1) "Найден товар. Нажмите на него, чтобы добавить в список."
-                    else "Найдено: ${found.size}. Нажмите на нужный товар, чтобы добавить в список."
+                    if (isCode && found.size == 1) {
+                        val a = found[0]
+                        note = addItem(a.number, a.name, a.gtin.ifEmpty { c })
+                        query = ""
+                        try { ScanFeedback.beep(true) } catch (e: Exception) { }
+                    } else {
+                        candidates = found
+                        note = if (found.size == 1) "Найден товар. Нажмите на него, чтобы добавить в список."
+                        else "Найдено: ${found.size}. Нажмите на нужный товар, чтобы добавить в список."
+                    }
                 } else {
                     manual = true
                     mGtin = if (isCode) c else ""
@@ -531,6 +558,7 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                     mName = ""
                     note = "На сайте товар не найден. Введите название вручную." +
                         (if (!isCode && searchErr != null) "\n$searchErr" else "")
+                    try { ScanFeedback.beep(false) } catch (e: Exception) { }
                 }
             } catch (e: CgError) {
                 note = e.message ?: "Ошибка"
@@ -538,6 +566,9 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                 note = e.message ?: "Ошибка"
             } finally {
                 busy = false
+                // следующий код из очереди сканера
+                val next = scanQueue.removeFirstOrNull()
+                if (next != null) lookup(next, true)
             }
         }
     }
@@ -614,7 +645,7 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
             }
         } else {
             query = code
-            lookup(code)
+            lookup(code, fromScan = true)
         }
     }
 
