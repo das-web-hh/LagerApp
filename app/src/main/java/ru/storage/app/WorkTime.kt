@@ -194,6 +194,13 @@ object WorkStore {
         return sum
     }
 
+    /** Для таймера: «0 мин», «25 мин», «1 ч 05 мин» (по минутам). */
+    fun fmtMin(ms: Long): String {
+        val m = (ms / 60000L).coerceAtLeast(0L)
+        val h = m / 60
+        return if (h == 0L) "$m мин" else String.format(Locale.getDefault(), "%d ч %02d мин", h, m % 60)
+    }
+
     fun fmt(ms: Long): String {
         val m = ms / 60000L
         if (m <= 0L) return "—"
@@ -207,6 +214,9 @@ object WorkStore {
 }
 
 object WorkTracker {
+    /** Автоучёт по геолокации пока скрыт и выключен: рабочее время считается кнопками «Старт» / «Стоп». Вернуть — поставить true. */
+    const val AUTO_TRACKING = false
+
     fun hasFine(ctx: Context) =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
@@ -356,6 +366,7 @@ object WorkTracker {
     }
 
     fun ensureService(ctx: Context) {
+        if (!AUTO_TRACKING) { stopService(ctx); return }
         try {
             val c = WorkStore.cfg(ctx)
             if (!c.enabled || !c.hasPoint || !hasFine(ctx)) return

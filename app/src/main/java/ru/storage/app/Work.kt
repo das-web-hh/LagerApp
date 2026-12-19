@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Place
@@ -173,6 +174,7 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                     else ReceiveScreen(prefs, receiver, fromWork = true)
                 }
                 l == "problem_goods" -> ProblemGoodsScreen(prefs) { live = null }
+                l == "worktime" -> WorkTimeScreen { live = null }
                 l == "assembly" -> AssemblyScreen(prefs, receiver) { live = null }
                 l == "send" -> SendHubScreen { live = null }
                 l == "inventory" -> InventoryScreen(receiver) { live = null }
@@ -202,7 +204,8 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                     listOf(
                         TileSpec("Проблемные товары", Icons.Default.Warning) { live = "problem_goods" },
                         TileSpec("Ручной", Icons.Default.Edit) { live = "manual" },
-                        TileSpec("По наименованию", Icons.Default.Search, nameCount) { TabNav.oldJob = "По наименованию"; live = "old" }
+                        TileSpec("По наименованию", Icons.Default.Search, nameCount) { TabNav.oldJob = "По наименованию"; live = "old" },
+                        TileSpec("Рабочее время", Icons.Default.DateRange) { live = "worktime" }
                     )
                 )
             }

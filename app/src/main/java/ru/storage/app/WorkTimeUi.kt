@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,7 +50,7 @@ fun WorkTimeScreen(onBack: () -> Unit) {
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(15_000L)
+            delay(10_000L)
             tick++
         }
     }
@@ -62,6 +63,7 @@ fun WorkTimeScreen(onBack: () -> Unit) {
             "Рабочее время", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
+        StartStopCard(tick) { tick++ }
         TabRow(selectedTabIndex = tab) {
             listOf("Месяц", "Год", "Период").forEachIndexed { i, t ->
                 androidx.compose.material3.Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
@@ -71,6 +73,54 @@ fun WorkTimeScreen(onBack: () -> Unit) {
             0 -> MonthTab(tick)
             1 -> YearTab(tick)
             else -> PeriodTab(tick)
+        }
+    }
+}
+
+/**
+ * Ручной учёт: «Старт» — приехал на работу, «Стоп» — перед отъездом. Идущее время показывается по минутам, запись попадает в те же
+ * «Месяц», «Год», «Период». Хранится только на этом телефоне.
+ */
+@Composable
+private fun StartStopCard(tick: Int, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    val now = System.currentTimeMillis()
+    val open = remember(tick, refresh) { WorkStore.open(ctx) }
+    val today = WorkStore.dayStart(now)
+    val todayMs = remember(tick, refresh) { WorkStore.overlap(WorkStore.sessions(ctx), today, WorkStore.plusDays(today, 1), System.currentTimeMillis()) }
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (open != null) {
+                Text(WorkStore.fmtMin(now - open.start), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                Text("с " + WorkStore.hhmm(open.start), style = MaterialTheme.typography.bodyMedium)
+                if (open.start < today) {
+                    Text(
+                        "Таймер запущен ещё вчера — проверьте время",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
+                    )
+                }
+            } else {
+                Text("Таймер остановлен", style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text("Сегодня: " + WorkStore.fmtMin(todayMs), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            if (open == null) {
+                Button(
+                    onClick = { WorkStore.startSession(ctx, System.currentTimeMillis()); refresh++; onChanged() },
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) { Text("▶  Старт", style = MaterialTheme.typography.titleMedium) }
+            } else {
+                Button(
+                    onClick = { WorkStore.closeOpen(ctx, System.currentTimeMillis()); refresh++; onChanged() },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) { Text("■  Стоп", style = MaterialTheme.typography.titleMedium) }
+            }
         }
     }
 }

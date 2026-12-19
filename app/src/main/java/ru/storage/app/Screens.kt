@@ -149,7 +149,6 @@ fun OtherScreen(prefs: Prefs, receiver: String = "") {
                     TileSpec("Документы", Icons.Default.Create) { section = "Документы" },
                     TileSpec("Файлы", Icons.Default.Share) { section = "Файлы" },
                     TileSpec("Bluetooth", Icons.Default.Settings) { section = "Bluetooth" },
-                    TileSpec("Рабочее время", Icons.Default.LocationOn) { section = "Рабочее время" },
                     TileSpec("Фото по QR", Icons.Default.Info) { section = "Фото по QR" },
                     TileSpec("Итог приёма", Icons.Default.Check) { section = "Итог приёма" }
                 )

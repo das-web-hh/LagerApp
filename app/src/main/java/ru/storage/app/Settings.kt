@@ -200,7 +200,8 @@ private fun SettingsHome(onBack: () -> Unit, onOpen: (String) -> Unit) {
         "Доступ по месту и времени" to "Рабочая точка, радиус (5 км) и часы, вне которых у сотрудников приложение закрыто",
         "Настройки COGLAS" to "Язык сайта, справка Info, перевод и вид сайта COGLAS"
     ).filter {
-        Session.isAdmin || it.first !in setOf("Google Диск", "Распознавание документов", "Подключения", "Доступ по месту и времени", "Порядок данных", "Контроль каталога")
+        (WorkTracker.AUTO_TRACKING || it.first != "Рабочее время") &&
+            (Session.isAdmin || it.first !in setOf("Google Диск", "Распознавание документов", "Подключения", "Доступ по месту и времени", "Порядок данных", "Контроль каталога"))
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Text("Настройки", style = MaterialTheme.typography.headlineMedium)
