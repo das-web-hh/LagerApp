@@ -154,6 +154,8 @@ fun SettingsScreen(prefs: Prefs, onBack: () -> Unit) {
     var section by rememberSaveable { mutableStateOf<String?>(null) }
     when (section) {
         "Оформление" -> ThemeSettings(prefs) { section = null }
+        "Вид кнопок" -> TileStyleSettings { section = null }
+        "Кнопки окон" -> ButtonHomesSettings { section = null }
         "Печать" -> PrintSettings(prefs) { section = null }
         "Экран" -> ScreenSettings(prefs) { section = null }
         "Сканер" -> ScannerSettings(prefs) { section = null }
@@ -181,6 +183,8 @@ private fun SettingsHome(onBack: () -> Unit, onOpen: (String) -> Unit) {
     BackHandler(onBack = onBack)
     val sections = listOf(
         "Оформление" to "Светлая, тёмная или как в системе",
+        "Вид кнопок" to "Окна «Работа» и «Прочее»: плитки или обычные строки",
+        "Кнопки окон" to "Какая кнопка в «Работе», какая в «Прочее»: переносите куда удобно",
         "Печать" to "Языки документа, автоподпись, адрес в шапке документов",
         "Экран" to "Не выключать экран при подсчёте: вкл/выкл и сколько минут",
         "Сканер" to "Камера, типы штрих-кодов",
@@ -218,6 +222,58 @@ private fun SettingsHome(onBack: () -> Unit, onOpen: (String) -> Unit) {
                 Text("›", style = MaterialTheme.typography.headlineSmall)
             }
             HorizontalDivider()
+        }
+    }
+}
+
+/** Настройки → Кнопки окон: для каждой кнопки выбирается окно — «Работа» или «Прочее». Применяется сразу. */
+@Composable
+private fun ButtonHomesSettings(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    remember { AppButtons.load(ctx); 0 }
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Кнопки окон", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "В каком окне стоит каждая кнопка. Порядок кнопок в окне фиксированный. Применяется сразу.",
+            style = MaterialTheme.typography.bodySmall
+        )
+        Spacer(Modifier.height(12.dp))
+        AppButtons.all.filter { !it.admin || Session.isAdmin }.forEach { b ->
+            val home = AppButtons.homeOf(b)
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(b.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 2)
+                if (home == 0) FilledTonalButton(onClick = { }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Работа") }
+                else OutlinedButton(onClick = { AppButtons.setHome(ctx, b, 0) }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Работа") }
+                Spacer(Modifier.width(6.dp))
+                if (home == 1) FilledTonalButton(onClick = { }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Прочее") }
+                else OutlinedButton(onClick = { AppButtons.setHome(ctx, b, 1) }, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Прочее") }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = { AppButtons.reset(ctx) }) { Text("Вернуть как было") }
+    }
+}
+
+/** Настройки → Вид кнопок: плитки (по умолчанию) или обычные строки в окнах «Работа» и «Прочее». Применяется сразу. */
+@Composable
+private fun TileStyleSettings(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    remember { TileStyle.load(ctx); 0 }
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("Вид кнопок", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text("Как выглядят кнопки в окнах «Работа» и «Прочее». Применяется сразу.", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().clickable { TileStyle.set(ctx, false) }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = !TileStyle.asList, onClick = { TileStyle.set(ctx, false) })
+            Text("Плитки (по две в ряд)")
+        }
+        Row(Modifier.fillMaxWidth().clickable { TileStyle.set(ctx, true) }, verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = TileStyle.asList, onClick = { TileStyle.set(ctx, true) })
+            Text("Обычные строки (одна под другой)")
         }
     }
 }

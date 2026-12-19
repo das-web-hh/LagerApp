@@ -178,6 +178,11 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
                 l == "assembly" -> AssemblyScreen(prefs, receiver) { live = null }
                 l == "send" -> SendHubScreen { live = null }
                 l == "inventory" -> InventoryScreen(receiver) { live = null }
+                l.startsWith("sec:") -> {
+                    // кнопка, перенесённая сюда из «Прочее» (Настройки → Кнопки окон)
+                    val name = l.removePrefix("sec:")
+                    if (!SectionDestination(name, prefs, receiver) { live = null }) SectionScreen(name) { live = null }
+                }
                 l.startsWith("stub:") -> SectionScreen(l.removePrefix("stub:")) { live = null }
                 else -> Box(Modifier.fillMaxSize())
             }
@@ -199,15 +204,8 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text("Работа", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(12.dp))
-                // на главной «Работы» три кнопки; остальные окна (COGLAS, Заказы, Накладные, Автоприём, Инвентарь B-Ware) — в «Прочее»
-                TileGrid(
-                    listOf(
-                        TileSpec("Проблемные товары", Icons.Default.Warning) { live = "problem_goods" },
-                        TileSpec("Ручной", Icons.Default.Edit) { live = "manual" },
-                        TileSpec("По наименованию", Icons.Default.Search, nameCount) { TabNav.oldJob = "По наименованию"; live = "old" },
-                        TileSpec("Рабочее время", Icons.Default.DateRange) { live = "worktime" }
-                    )
-                )
+                // какие кнопки стоят в «Работе» — выбирается в Настройки → Кнопки окон
+                TileGrid(AppButtons.tiles(androidx.compose.ui.platform.LocalContext.current, 0) { AppButtons.openInWork(it) })
             }
         }
     }

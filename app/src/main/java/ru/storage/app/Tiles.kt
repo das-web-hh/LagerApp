@@ -8,7 +8,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
+import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,9 +74,69 @@ private fun Tile(t: TileSpec, modifier: Modifier) {
     }
 }
 
-/** Плитки по две в ряд. */
+/** Как показывать кнопки окон «Работа» и «Прочее»: плитками (по умолчанию) или обычными строками. Переключается в Настройки → Вид кнопок. */
+object TileStyle {
+    var asList by mutableStateOf(false)
+    private var loaded = false
+
+    private fun sp(c: Context) = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    fun load(c: Context) {
+        if (loaded) return
+        loaded = true
+        asList = sp(c).getBoolean("tilesAsList", false)
+    }
+
+    fun set(c: Context, v: Boolean) {
+        loaded = true
+        asList = v
+        sp(c).edit().putBoolean("tilesAsList", v).apply()
+    }
+}
+
+/** Кнопка окна в виде обычной строки: круглая иконка, название, число (если есть), стрелка. */
+@Composable
+private fun TileListRow(t: TileSpec) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = t.onClick).padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(42.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(t.icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+            }
+        }
+        Spacer(Modifier.width(13.dp))
+        Text(
+            t.title, Modifier.weight(1f),
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp), maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
+        if (t.count > 0) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)) {
+                Text(
+                    t.count.toString(), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        Text("›", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Кнопки окна: плитки по две в ряд или обычные строки — по настройке. */
 @Composable
 fun TileGrid(tiles: List<TileSpec>) {
+    val ctx = LocalContext.current
+    remember { TileStyle.load(ctx); 0 }
+    if (TileStyle.asList) {
+        tiles.forEachIndexed { i, tile ->
+            TileListRow(tile)
+            if (i < tiles.size - 1) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        }
+        return
+    }
     tiles.chunked(2).forEach { row ->
         Row(
             Modifier.fillMaxWidth().padding(bottom = 12.dp),

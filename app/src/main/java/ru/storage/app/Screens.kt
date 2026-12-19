@@ -79,6 +79,39 @@ fun Placeholder(title: String) {
 
 /** Окно «Прочее»: всё прежнее содержимое «Работы» (приём, Coglas…), шаблоны накладных, каталог товаров, инфо. */
 @Composable
+/**
+ * Окно раздела по его имени — общее для «Работа» и «Прочее»: кнопки можно переносить между окнами (Настройки → Кнопки окон).
+ * Возвращает false, если такого раздела нет.
+ */
+@Composable
+fun SectionDestination(name: String, prefs: Prefs, receiver: String, onBack: () -> Unit): Boolean {
+    when (name) {
+        "Проблемные товары" -> ProblemGoodsScreen(prefs) { onBack() }
+        "Ручной" -> ManualReceiveScreen(prefs, receiver) { onBack() }
+        "Рабочее время" -> WorkTimeScreen { onBack() }
+        "COGLAS" -> CoglasScreen(prefs) { onBack() }
+        "Заказы" -> CoglasScreen(prefs, "orders") { onBack() }
+        "Накладные" -> CoglasScreen(prefs, "notes") { onBack() }
+        "Каталог товаров" -> CatalogScreen(prefs) { onBack() }
+        "EAN" -> EanScreen(prefs) { onBack() }
+        "Шаблоны накладных" -> InvoiceProfilesScreen { onBack() }
+        "История" -> HistoryScreen { onBack() }
+        "Инфо" -> InfoScreen { onBack() }
+        "Журнал" -> JournalScreen { onBack() }
+        "Документы" -> DocsScreen { onBack() }
+        "Bluetooth" -> BluetoothScreen { onBack() }
+        "Файлы" -> FileBrowserScreen(onBack = { onBack() })
+        "Фото по QR" -> BWarePhotoLookupScreen(prefs) { onBack() }
+        "Итог приёма" -> ReceiveTotalScreen { onBack() }
+        "Партии" -> BatchesScreen(prefs) { onBack() }
+        "Сборка" -> AssemblyScreen(prefs, receiver.ifBlank { Session.user?.name.orEmpty() }) { onBack() }
+        "Отчёт инвентаризации" -> InvReportScreen { onBack() }
+        "Списки с iPhone" -> IosListsScreen { onBack() }
+        else -> return false
+    }
+    return true
+}
+
 fun OtherScreen(prefs: Prefs, receiver: String = "") {
     var section by NavVar({ TabNav.other }, { TabNav.other = it })
     var oldMode by NavVar({ TabNav.work }, { TabNav.work = it })
@@ -101,58 +134,14 @@ fun OtherScreen(prefs: Prefs, receiver: String = "") {
     val autoCount = AutoReceiveHolder.jobs.count { !it.nameMode && !it.saved }
     val nameCount = AutoReceiveHolder.jobs.count { it.nameMode && !it.saved }
     when {
-        current == "COGLAS" -> CoglasScreen(prefs) { section = null }
-        current == "Заказы" -> CoglasScreen(prefs, "orders") { section = null }
-        current == "Накладные" -> CoglasScreen(prefs, "notes") { section = null }
-        current == "Каталог товаров" -> CatalogScreen(prefs) { section = null }
-        current == "EAN" -> EanScreen(prefs) { section = null }
-        current == "Шаблоны накладных" -> InvoiceProfilesScreen { section = null }
-        current == "История" -> HistoryScreen { section = null }
-        current == "Инфо" -> InfoScreen { section = null }
-        current == "Журнал" -> JournalScreen { section = null }
-        current == "Документы" -> DocsScreen { section = null }
-        current == "Bluetooth" -> BluetoothScreen { section = null }
-        current == "Файлы" -> FileBrowserScreen(onBack = { section = null })
-        current == "Рабочее время" -> WorkTimeScreen { section = null }
-        current == "Фото по QR" -> BWarePhotoLookupScreen(prefs) { section = null }
-        current == "Итог приёма" -> ReceiveTotalScreen { section = null }
-        current == "Партии" -> BatchesScreen(prefs) { section = null }
-        current == "Сборка" -> AssemblyScreen(prefs, Session.user?.name.orEmpty()) { section = null }
-        current == "Отчёт инвентаризации" -> InvReportScreen { section = null }
-        current == "Списки с iPhone" -> IosListsScreen { section = null }
-        current != null -> SectionScreen(current) { section = null }
+        current != null -> {
+            if (!SectionDestination(current, prefs, receiver) { section = null }) SectionScreen(current) { section = null }
+        }
         else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Прочее", style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(16.dp))
-            TileGrid(
-                listOf(
-                    TileSpec("COGLAS", Icons.Default.Place) { CoglasWeb.pendingMenu = null; section = "COGLAS" },
-                    TileSpec("Заказы", Icons.Default.ShoppingCart) { section = "Заказы" },
-                    TileSpec("Накладные", Icons.Default.Done) { section = "Накладные" },
-                    TileSpec("Автоприём", Icons.Default.Refresh, autoCount) { oldMode = "Автоприём" },
-                    TileSpec("Инвентарь B-Ware", Icons.Default.Warning) { oldMode = "Инвентарь B-Ware" },
-                    TileSpec("Приём B-Ware", Icons.Default.Add) { oldMode = "Приём B-Ware" },
-                    *(if (Session.isAdmin) arrayOf(TileSpec("COGLAS App", Icons.Default.Menu) { oldMode = "CoglasApp" }) else emptyArray<TileSpec>()),
-                    TileSpec("Инвентаризация", Icons.Default.Done) { oldMode = "Инвентаризация" },
-                    TileSpec("Отправка", Icons.AutoMirrored.Filled.Send) { oldMode = "Отправка" },
-                    TileSpec("Выгрузка", Icons.Default.ShoppingCart) { oldMode = "Выгрузка" },
-                    TileSpec("Партии", Icons.Default.Add) { section = "Партии" },
-                    TileSpec("Сборка", Icons.Default.ShoppingCart) { section = "Сборка" },
-                    TileSpec("Списки с iPhone", Icons.Default.Share) { section = "Списки с iPhone" },
-                    *(if (Session.isAdmin) arrayOf(TileSpec("Отчёт инвентаризации", Icons.Default.Done) { section = "Отчёт инвентаризации" }) else emptyArray<TileSpec>()),
-                    TileSpec("Шаблоны накладных", Icons.Default.Edit, InvoiceProfiles.newCount) { section = "Шаблоны накладных" },
-                    TileSpec("Каталог товаров", Icons.Default.Menu) { section = "Каталог товаров" },
-                    TileSpec("EAN", Icons.Default.Search) { section = "EAN" },
-                    TileSpec("История", Icons.Default.DateRange) { section = "История" },
-                    TileSpec("Инфо", Icons.Default.Info) { section = "Инфо" },
-                    TileSpec("Журнал", Icons.AutoMirrored.Filled.List) { section = "Журнал" },
-                    TileSpec("Документы", Icons.Default.Create) { section = "Документы" },
-                    TileSpec("Файлы", Icons.Default.Share) { section = "Файлы" },
-                    TileSpec("Bluetooth", Icons.Default.Settings) { section = "Bluetooth" },
-                    TileSpec("Фото по QR", Icons.Default.Info) { section = "Фото по QR" },
-                    TileSpec("Итог приёма", Icons.Default.Check) { section = "Итог приёма" }
-                )
-            )
+            // какие кнопки стоят в «Прочее» — выбирается в Настройки → Кнопки окон
+            TileGrid(AppButtons.tiles(ctx, 1) { AppButtons.openInOther(it) })
 
             if (!Session.isAdmin) {
                 ReceivedGoodsList { viewReceipt = it }
