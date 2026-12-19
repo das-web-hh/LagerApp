@@ -155,7 +155,6 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
     // нижнее меню видно только на корне вкладки
     SideEffect { TabRoot.set(1, section == null && live == null) }
     val nameCount = AutoReceiveHolder.jobs.count { it.nameMode && !it.saved }
-    val autoCount = AutoReceiveHolder.jobs.count { !it.nameMode && !it.saved }
 
     SlidePages(WorkPage(section, live), ::workDepth) { p ->
         val l = p.live
@@ -198,17 +197,12 @@ fun WorkScreen(prefs: Prefs, receiver: String) {
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                 Text("Работа", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(12.dp))
-                // на главной «Работы» только три кнопки: COGLAS и сразу окна сайта «Заказы» и «Накладные»
+                // на главной «Работы» три кнопки; остальные окна (COGLAS, Заказы, Накладные, Автоприём, Инвентарь B-Ware) — в «Прочее»
                 TileGrid(
                     listOf(
-                        TileSpec("COGLAS", Icons.Default.Place) { CoglasWeb.pendingMenu = null; live = "coglas" },
-                        TileSpec("Заказы", Icons.Default.ShoppingCart) { live = "wl_orders" },
-                        TileSpec("Накладные", Icons.Default.Done) { live = "wl_notes" },
                         TileSpec("Проблемные товары", Icons.Default.Warning) { live = "problem_goods" },
                         TileSpec("Ручной", Icons.Default.Edit) { live = "manual" },
-                        TileSpec("По наименованию", Icons.Default.Search, nameCount) { TabNav.oldJob = "По наименованию"; live = "old" },
-                        TileSpec("Автоприём", Icons.Default.Refresh, autoCount) { TabNav.oldJob = "Автоприём"; live = "old" },
-                        TileSpec("Инвентарь B-Ware", Icons.Default.Warning) { TabNav.oldJob = "Инвентарь B-Ware"; live = "old" }
+                        TileSpec("По наименованию", Icons.Default.Search, nameCount) { TabNav.oldJob = "По наименованию"; live = "old" }
                     )
                 )
             }

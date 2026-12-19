@@ -44,11 +44,11 @@ import java.util.Date
 import java.util.Locale
 
 /** Один скан: время, штрих-код, сколько штук (+1; при ручной правке количества — разница), название на момент записи. */
-class ScanEvent(val t: Long, val code: String, val n: Double, var name: String = "", val manual: Boolean = false) {
-    fun toJson(): JSONObject = JSONObject().put("t", t).put("c", code).put("n", n).put("q", name).put("m", manual)
+class ScanEvent(val t: Long, val code: String, val n: Double, var name: String = "", val manual: Boolean = false, var article: String = "") {
+    fun toJson(): JSONObject = JSONObject().put("t", t).put("c", code).put("n", n).put("q", name).put("m", manual).put("a", article)
 
     companion object {
-        fun fromJson(j: JSONObject) = ScanEvent(j.optLong("t"), j.optString("c"), j.optDouble("n", 1.0), j.optString("q"), j.optBoolean("m"))
+        fun fromJson(j: JSONObject) = ScanEvent(j.optLong("t"), j.optString("c"), j.optDouble("n", 1.0), j.optString("q"), j.optBoolean("m"), j.optString("a"))
     }
 }
 
@@ -56,6 +56,13 @@ class ScanEvent(val t: Long, val code: String, val n: Double, var name: String =
 object ScanLog {
     private const val CHUNK = 100
     private const val GAP_MS = 15 * 60 * 1000L
+
+    /** Артикул для сравнения: без пробелов, дефисов и точек, строчными. */
+    fun normArt(s: String): String = s.lowercase().filter { it.isLetterOrDigit() }
+
+    /** Слова названия для поиска в базе (строчные, от 3 символов). */
+    fun terms(name: String): List<String> =
+        name.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.distinct()
 
     fun dayKey(t: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(t))
     fun dayTitle(t: Long): String = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY).format(Date(t))
@@ -87,13 +94,14 @@ object ScanLog {
             val diff = f - (logged[k] ?: 0.0)
             if (Math.abs(diff) < 0.0005) continue
             val r = sample[k] ?: continue
-            s.counter.scans.add(ScanEvent(now, r.barcode.trim(), diff, nameOf(r), manual = true))
+            s.counter.scans.add(ScanEvent(now, r.barcode.trim(), diff, nameOf(r), manual = true, article = r.article.trim()))
         }
         // имя, которое подтянулось позже скана
         for (e in s.counter.scans.toList()) {
-            if (e.name.isNotBlank()) continue
+            if (e.name.isNotBlank() && e.article.isNotBlank()) continue
             val r = s.rows.firstOrNull { keyOf(it) == keyOf(e) && !ManualPlan.isPlaceholder(it.name) } ?: continue
-            e.name = nameOf(r)
+            if (e.name.isBlank()) e.name = nameOf(r)
+            if (e.article.isBlank()) e.article = r.article.trim()
         }
     }
 
@@ -115,12 +123,14 @@ object ScanLog {
             for (i in first..last) {
                 val part = all.subList(i * CHUNK, minOf(all.size, (i + 1) * CHUNK))
                 val arr = part.map { e ->
-                    hashMapOf<String, Any>("t" to e.t, "c" to e.code, "n" to e.n, "q" to e.name, "m" to e.manual)
+                    hashMapOf<String, Any>("t" to e.t, "c" to e.code, "n" to e.n, "q" to e.name, "m" to e.manual, "a" to e.article)
                 }
                 val doc = hashMapOf<String, Any>(
                     "session" to s.id, "chunk" to i, "day" to dayKey(s.createdAt), "receiver" to s.receiver,
                     "events" to arr, "updatedAt" to System.currentTimeMillis(),
-                    "codes" to part.map { it.code }.filter { it.isNotBlank() }.map { ManualPlan.zeroless(it) }.distinct()
+                    "codes" to part.map { it.code }.filter { it.isNotBlank() }.map { ManualPlan.zeroless(it) }.distinct(),
+                    "articles" to part.map { normArt(it.article) }.filter { it.isNotBlank() }.distinct(),
+                    "terms" to part.flatMap { terms(it.name) }.distinct().take(80)
                 )
                 withTimeout(25_000) { fs().collection("scanlog").document("${s.id}_$i").set(doc).awaitIt() }
             }
@@ -146,7 +156,7 @@ object ScanLog {
                 for (x in ev) {
                     val m = x as? Map<*, *> ?: continue
                     out.add(ScanEvent((m["t"] as? Number)?.toLong() ?: 0L, m["c"]?.toString().orEmpty(),
-                        (m["n"] as? Number)?.toDouble() ?: 1.0, m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false))
+                        (m["n"] as? Number)?.toDouble() ?: 1.0, m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false, m["a"]?.toString().orEmpty()))
                 }
             }
         } catch (e: Exception) {
@@ -222,6 +232,46 @@ object ScanLog {
             for (e in tail) if (e.code.isNotBlank() && ManualPlan.zeroless(e.code) in want) out.add(e)
         }
         return out.sortedByDescending { it.t }
+    }
+
+    /**
+     * События по любому из признаков — штрих-код, артикул, слово названия: из Firebase (поля codes / articles / terms)
+     * плюс свои, ещё не ушедшие (они проверяются по match целиком). Для поиска на Главной.
+     */
+    suspend fun findAny(local: List<ManualSession>, codes: Set<String>, articles: Set<String>, term: String, match: (ScanEvent) -> Boolean): List<ScanEvent> {
+        val out = ArrayList<ScanEvent>()
+        val seenSessions = HashSet<String>()
+        suspend fun run(field: String, values: List<String>, any: Boolean) {
+            if (values.isEmpty()) return
+            try {
+                val col = fs().collection("scanlog")
+                val q = if (any) col.whereArrayContainsAny(field, values.take(30)) else col.whereArrayContains(field, values[0])
+                val docs = withTimeout(15_000) { q.limit(300).get().awaitIt().documents }
+                for (d in docs) {
+                    seenSessions.add(d.getString("session").orEmpty())
+                    val ev = d.get("events") as? List<*> ?: continue
+                    for (x in ev) {
+                        val m = x as? Map<*, *> ?: continue
+                        val e = ScanEvent((m["t"] as? Number)?.toLong() ?: 0L, m["c"]?.toString().orEmpty(), (m["n"] as? Number)?.toDouble() ?: 1.0,
+                            m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false, m["a"]?.toString().orEmpty())
+                        if (match(e)) out.add(e)
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+        }
+        run("codes", codes.map { ManualPlan.zeroless(it) }.filter { it.isNotBlank() }.distinct(), true)
+        run("articles", articles.filter { it.isNotBlank() }.distinct(), true)
+        if (term.isNotBlank()) run("terms", listOf(term), false)
+        for (s in local) {
+            if (s.removed) continue
+            reconcile(s)
+            val all = s.counter.scans.toList()
+            val tail = if (s.id in seenSessions) all.drop(s.scanSent) else all
+            for (e in tail) if (match(e)) out.add(e)
+        }
+        return out.distinctBy { "${it.t}|${it.code}|${it.n}|${it.manual}" }.sortedByDescending { it.t }
     }
 
     /** События, у которых название содержит все слова запроса (для сегодняшних сканов товаров без штрих-кода в каталоге). */

@@ -101,6 +101,9 @@ fun OtherScreen(prefs: Prefs, receiver: String = "") {
     val autoCount = AutoReceiveHolder.jobs.count { !it.nameMode && !it.saved }
     val nameCount = AutoReceiveHolder.jobs.count { it.nameMode && !it.saved }
     when {
+        current == "COGLAS" -> CoglasScreen(prefs) { section = null }
+        current == "Заказы" -> CoglasScreen(prefs, "orders") { section = null }
+        current == "Накладные" -> CoglasScreen(prefs, "notes") { section = null }
         current == "Каталог товаров" -> CatalogScreen(prefs) { section = null }
         current == "EAN" -> EanScreen(prefs) { section = null }
         current == "Шаблоны накладных" -> InvoiceProfilesScreen { section = null }
@@ -123,6 +126,11 @@ fun OtherScreen(prefs: Prefs, receiver: String = "") {
             Spacer(Modifier.height(16.dp))
             TileGrid(
                 listOf(
+                    TileSpec("COGLAS", Icons.Default.Place) { CoglasWeb.pendingMenu = null; section = "COGLAS" },
+                    TileSpec("Заказы", Icons.Default.ShoppingCart) { section = "Заказы" },
+                    TileSpec("Накладные", Icons.Default.Done) { section = "Накладные" },
+                    TileSpec("Автоприём", Icons.Default.Refresh, autoCount) { oldMode = "Автоприём" },
+                    TileSpec("Инвентарь B-Ware", Icons.Default.Warning) { oldMode = "Инвентарь B-Ware" },
                     TileSpec("Приём B-Ware", Icons.Default.Add) { oldMode = "Приём B-Ware" },
                     *(if (Session.isAdmin) arrayOf(TileSpec("COGLAS App", Icons.Default.Menu) { oldMode = "CoglasApp" }) else emptyArray<TileSpec>()),
                     TileSpec("Инвентаризация", Icons.Default.Done) { oldMode = "Инвентаризация" },

@@ -120,7 +120,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     var browseQuery by rememberSaveable { mutableStateOf<String?>(null) }   // «Файлы» с подставленным запросом из главного поиска
     var receiptHits by remember { mutableStateOf(emptyList<ReceiptHit>()) } // приёмки: по номеру заказа, дате, файлу, отправителю
     var fileHits by remember { mutableStateOf(emptyList<FolderFile>()) }    // файлы из папок: по дате и названию
-    var scanHits by remember { mutableStateOf(emptyList<ScanLog.DayHit>()) } // «Приём вручную»: что и в какое время отсканировано
+    var manualHits by remember { mutableStateOf(emptyList<ManualHit>()) }   // «Приём вручную»: что и когда принято (ищется первым)
     var all by remember { mutableStateOf(emptyList<Receipt>()) }
     var productCount by remember { mutableIntStateOf(0) }
     val enough = query.trim().length >= MIN_SEARCH_CHARS
@@ -149,23 +149,21 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     // товары, принятые без карточки в каталоге, показываются отдельным списком ниже
     LaunchedEffect(query, sync.version, all) {
         if (query.trim().length < MIN_SEARCH_CHARS) {
-            prodHits = emptyList(); results = emptyList(); receiptHits = emptyList(); fileHits = emptyList(); scanHits = emptyList()
+            prodHits = emptyList(); results = emptyList(); receiptHits = emptyList(); fileHits = emptyList(); manualHits = emptyList()
         } else withContext(Dispatchers.IO) {
             prodHits = searchProducts(db, all, query)
             val ids = db.allProducts().map { it.id }.toSet()
             results = searchHistory(db, all, query).filter { it.item.productId !in ids }
             receiptHits = searchReceipts(all, query)
-            // отсканированное в «Приёме вручную»: по штрих-кодам найденных товаров (и по введённому коду) — с днём и временем
-            val q = query.trim()
+            // «Приём вручную»: открытые сеансы и журнал сканов — по штрих-коду, артикулу и названию (в том числе найденных товаров каталога)
             val codes = HashSet<String>()
-            if (q.length >= 8 && q.all { it.isDigit() }) codes.add(q)
-            prodHits.forEach { h -> h.members.forEach { m -> Regex("\\d{8,14}").findAll(m.barcode).forEach { codes.add(it.value) } } }
-            val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-            scanHits = try {
-                val local = ManualHolder.sessions.toList()
-                val ev = ScanLog.findEvents(codes, local) + ScanLog.localByName(words, local)
-                ScanLog.dayHits(ev.distinctBy { "${it.t}|${it.code}|${it.n}|${it.manual}" }).take(100)
-            } catch (e: Exception) { emptyList() }
+            val arts = HashSet<String>()
+            prodHits.forEach { h -> h.members.forEach { m ->
+                Regex("\\d{8,14}").findAll(m.barcode).forEach { codes.add(it.value) }
+                if (m.article.isNotBlank()) arts.add(m.article)
+                if (m.webArticle.isNotBlank()) arts.add(m.webArticle)
+            } }
+            manualHits = try { ManualSearch.search(query, codes, arts) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; emptyList() }
         }
     }
     // файлы из папок — по дате и названию (как в окне «Файлы»); список папок читаем один раз на запрос
@@ -306,7 +304,8 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
                 results = results,
                 receiptHits = receiptHits,
                 fileHits = fileHits,
-                scanHits = scanHits,
+                manualHits = manualHits,
+                onOpenManual = { id -> ManualHolder.openId = id; TabNav.jobAction = "manual"; onOpenTab(1) },
                 onOpenDayDocs = { dayDocsDay = it },
                 onOpenProduct = { openProductId = it },
                 site = siteSug.items,
@@ -401,6 +400,24 @@ private fun searchProducts(db: ProductDb, all: List<Receipt>, query: String): Li
     return out.sortedWith(compareByDescending<ProdHit> { it.last?.receivedAt ?: Long.MIN_VALUE }.thenBy { it.product.name.lowercase() })
 }
 
+/** Ищет для товара «Приёма вручную» тот же товар среди подсказок сайта / каталога: по названию, артикулу или штрих-коду. */
+private fun matchSuggest(h: ManualHit, site: List<Suggest>, prod: List<ProdHit>): Suggest? {
+    val hn = ManualPlan.nameKey(h.name)
+    val ha = ScanLog.normArt(h.article)
+    val hb = ManualPlan.zeroless(h.barcode)
+    fun same(s: Suggest): Boolean =
+        (hn.isNotEmpty() && ManualPlan.nameKey(s.name) == hn) ||
+            (ha.isNotEmpty() && ScanLog.normArt(s.article) == ha) ||
+            (hb.isNotEmpty() && s.members.any { ManualPlan.zeroless(it.barcode) == hb })
+    site.firstOrNull { same(it) }?.let { return it }
+    val p = prod.firstOrNull { ph ->
+        (hn.isNotEmpty() && ph.members.any { ManualPlan.nameKey(it.name) == hn }) ||
+            (ha.isNotEmpty() && ph.members.any { ScanLog.normArt(it.article) == ha || ScanLog.normArt(it.webArticle) == ha }) ||
+            (hb.isNotEmpty() && ph.members.any { ManualPlan.zeroless(it.barcode) == hb })
+    } ?: return null
+    return site.firstOrNull { it.product?.id == p.product.id } ?: Suggest(p.product, p.members, null, null)
+}
+
 @Composable
 private fun SearchResultsList(
     enough: Boolean,
@@ -409,7 +426,8 @@ private fun SearchResultsList(
     results: List<HistoryHit>,
     receiptHits: List<ReceiptHit>,
     fileHits: List<FolderFile>,
-    scanHits: List<ScanLog.DayHit>,
+    manualHits: List<ManualHit>,
+    onOpenManual: (String) -> Unit,
     onOpenDayDocs: (String) -> Unit,
     onOpenProduct: (String) -> Unit,
     site: List<Suggest>,
@@ -423,34 +441,49 @@ private fun SearchResultsList(
             "Введите минимум $MIN_SEARCH_CHARS символа: название, артикул, штрих-код, номер заказа (EB…) или дату",
             style = MaterialTheme.typography.bodySmall
         )
-        prodHits.isEmpty() && results.isEmpty() && receiptHits.isEmpty() && fileHits.isEmpty() && scanHits.isEmpty() -> Text(
+        prodHits.isEmpty() && results.isEmpty() && receiptHits.isEmpty() && fileHits.isEmpty() && manualHits.isEmpty() -> Text(
             if (busy) "Загрузка…" else "Ничего не найдено",
             style = MaterialTheme.typography.bodySmall
         )
         else -> Text(
-            "Товаров: ${prodHits.size} · приёмок: ${receiptHits.size} · файлов: ${fileHits.size}",
+            "Ручной приём: ${manualHits.size} · товаров: ${prodHits.size} · приёмок: ${receiptHits.size} · файлов: ${fileHits.size}",
             style = MaterialTheme.typography.bodySmall
         )
     }
     Spacer(Modifier.height(4.dp))
     LazyColumn(Modifier.fillMaxSize()) {
-        if (scanHits.isNotEmpty()) {
-            item(key = "scan_hdr") {
-                Text("Принято сканером (день · время)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+        if (manualHits.isNotEmpty()) {
+            item(key = "manual_hdr") {
+                Text("Ручной приём (день · время · количество)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
             }
-            items(scanHits.size, key = { "scan_$it" }) { i ->
-                val h = scanHits[i]
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Text(h.name.ifBlank { h.code }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        listOf(DayDocs.dayTitle(h.day), h.times.ifBlank { "—" }, fmtNum(h.total) + " шт").joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    val nd = DayDocs.items.count { it.day == h.day }
-                    if (nd > 0) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Накладных за этот день: $nd", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { onOpenDayDocs(h.day) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Открыть") }
+            items(manualHits.size, key = { "manual_$it" }) { i ->
+                val h = manualHits[i]
+                // тот же товар на сайте или в каталоге (совпало название, артикул или штрих-код) — одна строка с именем сайта и фото по свайпу
+                val sg = matchSuggest(h, site, prodHits)
+                PhotoSwipeBox(sg, Modifier.fillMaxWidth()) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .clickable { PhotoMark.mark(sg); h.sessionId?.let { onOpenManual(it) } }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text((sg?.name ?: h.name).ifBlank { h.barcode.ifBlank { h.article } }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val sub = listOf(sg?.article?.takeIf { it.isNotBlank() } ?: h.article, sg?.barcode?.takeIf { it.isNotBlank() } ?: h.barcode, if (sg?.linked == true) "🔗 связан с сайтом" else "")
+                            .filter { it.isNotBlank() }.joinToString(" · ")
+                        if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall)
+                        h.days.take(3).forEach { d ->
+                            Text(
+                                listOf(DayDocs.dayTitle(d.day), d.times.ifBlank { "—" }, fmtNum(d.qty) + " шт").joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (h.days.size > 3) Text("…и ещё дней: ${h.days.size - 3}", style = MaterialTheme.typography.bodySmall)
+                        if (h.sessionId != null) Text("Идёт сегодня — нажмите, чтобы открыть сеанс", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                        val nd = DayDocs.items.count { it.day == h.days.first().day }
+                        if (nd > 0) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Накладных за ${DayDocs.dayTitle(h.days.first().day)}: $nd", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { onOpenDayDocs(h.days.first().day) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Открыть") }
+                            }
                         }
                     }
                 }
@@ -494,7 +527,8 @@ private fun SearchResultsList(
                 HorizontalDivider()
             }
         }
-        items(prodHits.distinctBy { it.product.id }, key = { "prod_" + it.product.id }) { h ->
+        val usedKeys = manualHits.mapNotNull { matchSuggest(it, site, prodHits)?.key }.toSet()
+        items(prodHits.distinctBy { it.product.id }.filter { "p" + it.product.id !in usedKeys }, key = { "prod_" + it.product.id }) { h ->
             // тот же товар на сайте (совпал артикул) — одна строка с одним именем; свайп вправо — фото
             val sg = site.firstOrNull { it.product?.id == h.product.id } ?: Suggest(h.product, h.members, null, null)
             PhotoSwipeBox(sg, Modifier.fillMaxWidth()) {
@@ -519,7 +553,7 @@ private fun SearchResultsList(
             }
             HorizontalDivider()
         }
-        val siteOnly = site.filter { it.product == null }
+        val siteOnly = site.filter { it.product == null && it.key !in usedKeys }
         if (siteOnly.isNotEmpty() || siteBusy) {
             item(key = "site_hdr") {
                 Text(

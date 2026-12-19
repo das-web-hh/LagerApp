@@ -119,7 +119,7 @@ class ManualCounter(
             val row = active[k]?.takeIf { it in same } ?: same.last()
             active[k] = row
             count(row, external)
-            scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ScanLog.nameOf(row)))
+            scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ScanLog.nameOf(row), article = row.article.trim()))
             ManualHolder.syncSoon()
             return
         }
