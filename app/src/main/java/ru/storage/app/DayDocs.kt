@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -40,7 +41,8 @@ import kotlin.concurrent.thread
  * Документ дня: скан накладной, снятый в рабочий день. Партия документов — на весь день, отправители в ней могут быть разные.
  * file — имя файла в медиа-папке (он же имя на Google Диске); sent — запись уже ушла в базу (Firebase).
  */
-class DayDoc(val id: String, val file: String, val addedAt: Long, val receiver: String, var sent: Boolean = false) {
+class DayDoc(val id: String, val file: String, val addedAt: Long, val receiver: String, var sent: Boolean = false,
+    var order: String = "", var sender: String = "") {
     val day: String get() = ScanLog.dayKey(addedAt)
 }
 
@@ -78,7 +80,7 @@ object DayDocs {
             val list = ArrayList<DayDoc>()
             for (i in 0 until a.length()) {
                 val j = a.getJSONObject(i)
-                list.add(DayDoc(j.getString("id"), j.getString("f"), j.optLong("t"), j.optString("r"), j.optBoolean("s")))
+                list.add(DayDoc(j.getString("id"), j.getString("f"), j.optLong("t"), j.optString("r"), j.optBoolean("s"), j.optString("o"), j.optString("n")))
             }
             val g = o.optJSONArray("gone") ?: JSONArray()
             for (i in 0 until g.length()) gone.add(g.getString(i))
@@ -91,7 +93,7 @@ object DayDocs {
         val ctx = app ?: return
         try {
             val a = JSONArray()
-            items.toList().forEach { d -> a.put(JSONObject().put("id", d.id).put("f", d.file).put("t", d.addedAt).put("r", d.receiver).put("s", d.sent)) }
+            items.toList().forEach { d -> a.put(JSONObject().put("id", d.id).put("f", d.file).put("t", d.addedAt).put("r", d.receiver).put("s", d.sent).put("o", d.order).put("n", d.sender)) }
             val o = JSONObject().put("docs", a).put("gone", JSONArray(gone.toList()))
             file(ctx).writeText(o.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
@@ -107,6 +109,27 @@ object DayDocs {
                 items.add(0, d)
                 save()
                 syncSoon()
+                recognize(ctx.applicationContext, d)
+            }
+        }
+    }
+
+    /** Сразу после скана: номер заказа EB и отправитель. Не нашлось — в списке просто «Документ · время». */
+    private fun recognize(ctx: Context, d: DayDoc) {
+        scope.launch {
+            try {
+                val f = Media.load(ctx, d.file) ?: return@launch
+                val h = recognizeDocHeader(ctx, android.net.Uri.fromFile(f))
+                if (h.order.isBlank() && h.sender.isBlank()) return@launch
+                main.post {
+                    d.order = h.order; d.sender = h.sender
+                    val i = items.indexOf(d)
+                    if (i >= 0) items[i] = DayDoc(d.id, d.file, d.addedAt, d.receiver, false, h.order, h.sender)
+                    save()
+                    syncSoon()
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
             }
         }
     }
@@ -145,7 +168,7 @@ object DayDocs {
             val fs = FirebaseFirestore.getInstance()
             for (d in items.toList().filter { !it.sent }) {
                 val doc = hashMapOf<String, Any>(
-                    "day" to d.day, "file" to d.file, "addedAt" to d.addedAt, "receiver" to d.receiver,
+                    "day" to d.day, "file" to d.file, "addedAt" to d.addedAt, "receiver" to d.receiver, "order" to d.order, "sender" to d.sender,
                     "deleted" to false, "updatedAt" to System.currentTimeMillis()
                 )
                 withTimeout(25_000) { fs.collection("daydocs").document(d.id).set(doc, SetOptions.merge()).awaitIt() }
@@ -275,34 +298,26 @@ fun DayDocsScreen(receiver: String, onBack: () -> Unit, initialDay: String? = nu
                 else OutlinedButton(onClick = { day = k }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)) { Text(label) }
             }
         }
-        Text(
-            "Документов: ${docs.size}. Удалять можно только в день скана — на следующий день документ остаётся в базе.",
-            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)
-        )
-        if (day == todayKey) {
+                if (day == todayKey) {
             Button(onClick = startScan, modifier = Modifier.fillMaxWidth()) { Text("Сканировать документ") }
             Spacer(Modifier.height(8.dp))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(docs) { i, d ->
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Документ ${i + 1} · ${tf.format(Date(d.addedAt))}", fontWeight = FontWeight.Medium)
-                            Text(
-                                (if (d.sent) "в базе" else "уйдёт в базу в течение 5–10 минут") + (if (d.receiver.isNotBlank()) " · " + d.receiver else ""),
-                                style = MaterialTheme.typography.bodySmall
-                            )
+            itemsIndexed(docs) { _, d ->
+                val title = listOf(d.order, d.sender).filter { it.isNotBlank() }.joinToString(" · ")
+                    .ifBlank { "Документ · ${tf.format(Date(d.addedAt))}" }
+                Card(
+                    Modifier.fillMaxWidth().clickable {
+                        scope.launch {
+                            val f = Media.load(ctx, d.file)
+                            if (f != null) Media.open(ctx, d.file)
+                            else Toast.makeText(ctx, "Файл не найден на телефоне и на Диске", Toast.LENGTH_LONG).show()
                         }
-                        TextButton(onClick = {
-                            scope.launch {
-                                val f = Media.load(ctx, d.file)
-                                if (f != null) Media.open(ctx, d.file)
-                                else Toast.makeText(ctx, "Файл не найден на телефоне и на Диске", Toast.LENGTH_LONG).show()
-                            }
-                        }) { Text("Открыть") }
+                    }
+                ) {
+                    Row(Modifier.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp).heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         if (DayDocs.canDelete(d)) TextButton(onClick = { askDelete = d }) { Text("✕") }
-                        else Text("🔒", Modifier.padding(horizontal = 12.dp))
                     }
                 }
             }

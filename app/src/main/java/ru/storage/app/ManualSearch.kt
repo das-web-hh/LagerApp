@@ -120,7 +120,7 @@ object ManualLive {
             val at = s.counter.scans.maxOfOrNull { it.t } ?: s.createdAt
             out.add(
                 Receipt(
-                    id = PREFIX + s.id, sender = s.sender.ifBlank { "Ручной приём (идёт)" }, orderNo = s.order, receivedAt = at,
+                    id = PREFIX + s.id, sender = s.sender.ifBlank { if (ScanLog.dayKey(s.createdAt) == ScanLog.dayKey(System.currentTimeMillis())) "Приём товаров (идёт)" else "Приём товаров" }, orderNo = s.order, receivedAt = at,
                     receiver = s.receiver, items = items, photos = emptyList(), invoices = emptyList(), updatedAt = at, stamp = s.stamp
                 )
             )

@@ -326,10 +326,13 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
         return
     }
 
+    val sessionDay = ScanLog.dayKey(session.createdAt)
+    val dayInvoices = DayDocs.items.count { it.day == sessionDay }
     BackHandler(onBack = onBack)
     BackHandler(enabled = showCheck) { showCheck = false }
     if (showDayDocs) {
-        DayDocsScreen(receiver, onBack = { showDayDocs = false })
+        // накладные дня одним документом: все листы подряд, пролистывание сверху вниз (направление меняется в шапке просмотра)
+        DocViewerScreen(DayDocs.items.filter { it.day == sessionDay }.sortedBy { it.addedAt }.map { it.file }) { showDayDocs = false }
         return
     }
     if (showCheck) {
@@ -348,30 +351,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!locked) FilledTonalButton(
-                onClick = startInvoiceScan,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.weight(1f).height(40.dp)
-            ) { Text("Скан накладной", maxLines = 1) }
-            OutlinedButton(
-                onClick = { showDayDocs = true },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.weight(1f).height(40.dp)
-            ) { Text("Документы дня " + DayDocs.items.count { it.day == DayDocs.today() }, maxLines = 1) }
-        }
-        Spacer(Modifier.height(8.dp))
-        if (locked) {
-            Card(
-                Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Text(
-                    "День закончился — приём закрыт. Это только список: ничего добавить, изменить и удалить нельзя.",
-                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp)
-                )
-            }
-        } else SearchBar(
+        if (!locked) SearchBar(
             query = query,
             onChange = { v ->
                 if (AiImport.looksLike(v)) {
@@ -462,6 +442,23 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             planFactOf = { r -> counter.productRows(r).sumOf { parseQ(it.fact) } },
             onSplit = { r -> counter.splitRow = r }
         )
+        // накладные, отсканированные в день этого приёма: кнопки внизу экрана, список над ними просто прокручивается
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!locked) FilledTonalButton(
+                onClick = startInvoiceScan,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) { Text("Скан накладной", maxLines = 1) }
+            OutlinedButton(
+                onClick = {
+                    if (dayInvoices == 0) android.widget.Toast.makeText(ctx, "Накладных за этот день нет", android.widget.Toast.LENGTH_SHORT).show()
+                    else showDayDocs = true
+                },
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                modifier = Modifier.weight(1f).height(44.dp)
+            ) { Text(when (dayInvoices) { 0 -> "Накладные"; 1 -> "Накладная"; else -> "Накладные · $dayInvoices" }, maxLines = 1) }
+        }
         // «Далее» убрано: приём сам уходит в базу раз в 5 минут (ManualHolder.autoSave), а сверка и итоговое сохранение — в «Прочее → Сверка товаров»
     }
 

@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -112,6 +113,10 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     var results by remember { mutableStateOf(emptyList<HistoryHit>()) }   // строки истории для товаров, которых нет в каталоге
     var prodHits by remember { mutableStateOf(emptyList<ProdHit>()) }      // подсказки из каталога
     var openProductId by rememberSaveable { mutableStateOf<String?>(null) }
+    var infoHit by remember { mutableStateOf<ProdHit?>(null) }                     // информационная карточка товара
+    var autoKey by remember { mutableStateOf("") }                                  // по какому запросу карточка уже открывалась
+    var focusIn by remember { mutableStateOf<((ReceiptItem) -> Boolean)?>(null) }  // строки товара, которые мигают в окне партии
+    var cardId by remember { mutableStateOf<String?>(null) }                        // полная карточка товара (из информационной)
     var siteHit by remember { mutableStateOf<DriveApi.StrohHit?>(null) }          // открыта карточка товара с сайта
     var openReceiptId by rememberSaveable { mutableStateOf<String?>(null) }
     var dayDocsDay by rememberSaveable { mutableStateOf<String?>(null) }   // «Документы дня» на выбранную дату (из поиска)
@@ -166,6 +171,16 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             manualHits = try { ManualSearch.search(query, codes, arts) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; emptyList() }
         }
     }
+    // набрали или отсканировали штрих-код товара из каталога — информационная карточка открывается сразу
+    LaunchedEffect(prodHits) {
+        val q = query.trim()
+        if (q == autoKey || !Regex("\\d{8,14}").matches(q)) return@LaunchedEffect
+        val z = ManualPlan.zeroless(q)
+        val h = prodHits.firstOrNull { ph -> ph.members.any { m -> Regex("\\d{8,14}").findAll(m.barcode).any { ManualPlan.zeroless(it.value) == z } } }
+            ?: return@LaunchedEffect
+        autoKey = q
+        infoHit = h
+    }
     // файлы из папок — по дате и названию (как в окне «Файлы»); список папок читаем один раз на запрос
     LaunchedEffect(query) {
         if (query.trim().length < MIN_SEARCH_CHARS) fileHits = emptyList()
@@ -201,6 +216,14 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
         }
         return
     }
+    val cid = cardId
+    if (cid != null) {
+        ProductCardScreen(cid, prefs) {
+            cardId = null
+            sync.version++
+        }
+        return
+    }
     val pid = openProductId
     if (pid != null) {
         // в поиске — только история приёма товара, без правки
@@ -219,8 +242,9 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     }
     val rid = openReceiptId
     if (rid != null) {
-        ReceiptCardScreen(rid) {
+        ReceiptCardScreen(rid, focus = focusIn) {
             openReceiptId = null
+            focusIn = null
             sync.version++
         }
         return
@@ -265,7 +289,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             )
         )
     ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 12.dp)) {
+    Column(Modifier.fillMaxSize().then(if (infoHit != null) Modifier.blur(12.dp) else Modifier).padding(horizontal = 16.dp).padding(top = 12.dp)) {
         SearchBar(
             query = query,
             onChange = { query = it },
@@ -307,7 +331,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
                 manualHits = manualHits,
                 onOpenManual = { id -> ManualHolder.openId = id; TabNav.jobAction = "manual"; onOpenTab(1) },
                 onOpenDayDocs = { dayDocsDay = it },
-                onOpenProduct = { openProductId = it },
+                onOpenProduct = { id -> infoHit = prodHits.firstOrNull { it.product.id == id } ?: run { openProductId = id; null } },
                 site = siteSug.items,
                 siteBusy = siteSug.busy,
                 onOpenSite = { siteHit = it.hit },
@@ -330,7 +354,38 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             )
         }
     }
+    infoHit?.let { h ->
+        val entries = remember(h, all) { productEntries(h, ManualLive.merge(ManualLive.receipts(), all)) }
+        ProductInfoSheet(
+            h.product, h.members, entries,
+            onOpenCard = { id -> infoHit = null; cardId = id },
+            onOpenEntry = { e ->
+                infoHit = null
+                if (e.live) { ManualHolder.openId = ManualLive.sessionId(e.receiptId); TabNav.jobAction = "manual"; onOpenTab(1) }
+                else {
+                    val ids = h.members.map { it.id }.toSet()
+                    val names = h.members.map { it.name.trim().lowercase() }.toSet()
+                    focusIn = { it.productId in ids || (it.productId.isEmpty() && it.name.trim().lowercase() in names) }
+                    openReceiptId = e.receiptId
+                }
+            },
+            onClose = { infoHit = null }
+        )
     }
+    }
+}
+
+/** Приёмы товара для графика в информационной карточке: время и количество (новые сверху). */
+private fun productEntries(h: ProdHit, rs: List<Receipt>): List<InfoEntry> {
+    val ids = h.members.map { it.id }.toSet()
+    val names = h.members.map { it.name.trim().lowercase() }.toSet()
+    return rs.mapNotNull { r ->
+        val lines = r.items.filter { it.productId in ids || (it.productId.isEmpty() && it.name.trim().lowercase() in names) }
+        if (lines.isEmpty()) return@mapNotNull null
+        val q = lines.sumOf { parseQ(it.qty) }
+        val t = if (q == Math.floor(q)) q.toLong().toString() else q.toString()
+        InfoEntry(r.id, r.receivedAt, q, t, ManualLive.isLive(r.id))
+    }.sortedByDescending { it.at }.take(60)
 }
 
 /** Строка истории: товар в конкретной приёмке. */

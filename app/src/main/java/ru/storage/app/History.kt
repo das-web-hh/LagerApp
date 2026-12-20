@@ -1,7 +1,11 @@
 package ru.storage.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -318,8 +322,9 @@ private fun cardFmt(d: Double): String =
  * Окно партии: сверху главные данные (когда, кто принял, номер заказа, отправитель), ниже простой список «товар — количество»
  * (серым — плановое), под чертой — только товары с расхождениями. Кнопка «Изменить» — только у администратора.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ReceiptCardScreen(id: String, onClose: () -> Unit) {
+fun ReceiptCardScreen(id: String, focus: ((ReceiptItem) -> Boolean)? = null, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val db = remember { ProductDb.get(ctx) }
     val scope = rememberCoroutineScope()
@@ -397,8 +402,28 @@ fun ReceiptCardScreen(id: String, onClose: () -> Unit) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         // простой список: слева товар, справа количество, серым — план
-        r.items.forEach { l ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val hit = focus != null
+        val flash = remember { androidx.compose.animation.core.Animatable(0f) }
+        val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val firstFocus = if (focus != null) r.items.indexOfFirst(focus) else -1
+        LaunchedEffect(r.id, hit) {
+            if (!hit) return@LaunchedEffect
+            kotlinx.coroutines.delay(350)
+            try { bring.bringIntoView() } catch (e: Exception) { }
+            repeat(2) {
+                flash.animateTo(1f, androidx.compose.animation.core.tween(220))
+                flash.animateTo(0f, androidx.compose.animation.core.tween(220))
+            }
+        }
+        r.items.forEachIndexed { idx, l ->
+            val isFocus = focus != null && focus(l)
+            Row(
+                Modifier.fillMaxWidth()
+                    .then(if (idx == firstFocus) Modifier.bringIntoViewRequester(bring) else Modifier)
+                    .background(if (isFocus) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f * flash.value) else Color.Transparent)
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(Modifier.weight(1f).clickable {
                     scope.launch {
                         val pid = l.productId.ifEmpty { withContext(Dispatchers.IO) { db.findByName(l.name)?.id ?: "" } }
