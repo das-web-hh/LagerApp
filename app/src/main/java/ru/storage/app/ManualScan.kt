@@ -117,7 +117,7 @@ class ManualCounter(
      * palletOnly — номер набран руками и подтверждён Enter: проверяем палету/коробку; если такой нет на сайте, строку товара не заводим.
      * done(true) — код принят (строка поиска очищается), done(false) — не найден (поиск остаётся как был).
      */
-    fun onScan(raw: String, external: Boolean = false, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null, quiet: Boolean = false) {
+    fun onScan(raw: String, external: Boolean = false, palletOnly: Boolean = false, quiet: Boolean = false, done: ((Boolean) -> Unit)? = null) {
         val code = raw.trim()
         if (code.isEmpty()) return
         val k = keyOf(code)
