@@ -43,7 +43,7 @@ fun HistoryScreen(onBack: () -> Unit) {
         DriveSync.start(ctx, false)
         Cloud.runReceipts(db, sync, false)
     }
-    LaunchedEffect(sync.version, Media.version) {
+    LaunchedEffect(sync.version, Media.version, SendState.version) {
         withContext(Dispatchers.IO) {
             list = db.allReceipts()
             pending = db.pendingUploads().toSet()

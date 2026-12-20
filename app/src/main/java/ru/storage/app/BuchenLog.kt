@@ -16,7 +16,7 @@ object BuchenLog {
     private const val MAX = 300
     private const val SNAP_TTL = 10L * 60L * 1000L
 
-    private class Snap(val at: Long, val positions: Int, val pieces: Double, val ref: String)
+    private class Snap(val at: Long, val positions: Int, val pieces: Double, val ref: String, val sender: String = "", val order: String = "", val items: List<ReceiptItem> = emptyList(), val arts: Map<String, String> = emptyMap())
 
     @Volatile private var snap: Snap? = null
     private var lastPostedAt = 0L
@@ -27,8 +27,20 @@ object BuchenLog {
         var pos = 0
         var pcs = 0.0
         var ref = ""
+        var sender = ""
+        var order = ""
+        var items: List<ReceiptItem> = emptyList()
+        val arts = HashMap<String, String>()   // штрих-код → артикул из окна приёма
         val job = CoglasAuto.lastJob
         if (job != null) {
+            sender = job.supplier.trim()
+            order = job.orderNumber.trim()
+            // что приняли: название, количество, срок годности, штрих-код (одинаковые строки складываются)
+            items = job.rows.filter { parseQ(it.fact) > 0 }.groupBy { Triple(it.name.trim().lowercase(), it.expiry.trim(), it.barcode.trim()) }.map { (_, g) ->
+                val f = g.first()
+                ReceiptItem(f.productId, f.name.trim().ifBlank { f.barcode.trim() }, fmtQ(g.sumOf { parseQ(it.fact) }), "", fmtQ(g.sumOf { parseQ(it.defect) }).takeIf { g.sumOf { x -> parseQ(x.defect) } > 0 }.orEmpty(), f.expiry.trim(), f.barcode.trim())
+            }
+            job.rows.forEach { if (it.barcode.isNotBlank() && it.article.isNotBlank()) arts[it.barcode.trim()] = it.article.trim() }
             val counted = job.rows.filter { parseQ(it.fact) > 0 }
             pos = counted.size
             pcs = counted.sumOf { parseQ(it.fact) }
@@ -38,9 +50,10 @@ object BuchenLog {
         if (pos == 0 && ScanSession.items.isNotEmpty()) {
             pos = ScanSession.items.size
             pcs = ScanSession.totalScans().toDouble()
+            items = ScanSession.items.toList().map { ReceiptItem("", it.name.trim().ifBlank { it.code }, it.count.toString(), "", "", "", it.code) }
         }
         if (pos == 0 && pageRows > 0) pos = pageRows
-        return Snap(System.currentTimeMillis(), pos, pcs, ref)
+        return Snap(System.currentTimeMillis(), pos, pcs, ref, sender, order, items, arts)
     }
 
     /** Нажата кнопка «Провести» / Buchen: запоминаем, сколько товаров в партии. Главный поток. */
@@ -76,6 +89,37 @@ object BuchenLog {
                 }
             }
         }.start()
+        // товары партии сразу попадают в историю приёмов (и в базу); повторное «проведено» того же заказа в тот же день не дублирует запись
+        val its = s?.items.orEmpty()
+        if (its.isNotEmpty()) {
+            val sender = s?.sender.orEmpty()
+            val order = s?.order.orEmpty()
+            val arts = s?.arts.orEmpty()
+            Thread {
+                try {
+                    val db = ProductDb.get(app)
+                    // новый товар сразу попадает в каталог с названием, штрих-кодом и артикулом — тогда его находит главный поиск
+                    its.forEach { i ->
+                        val code = i.barcode.trim()
+                        val art = arts[code].orEmpty()
+                        val p = (if (code.isNotEmpty()) db.findByBarcode(code) else null) ?: db.findByName(i.name.trim())
+                        if (p == null && i.name.isNotBlank()) {
+                            Cloud.saveProduct(db, Product(id = java.util.UUID.randomUUID().toString(), name = i.name.trim(), article = art, barcode = code, weight = "", unit = "", pack = "", manufacturer = "", photos = emptyList(), updatedAt = now), source = "receipt")
+                        } else if (p != null && art.isNotEmpty() && p.article.isBlank() && p.webArticle.isBlank()) {
+                            Cloud.saveProduct(db, p.copy(article = art), log = false)
+                        }
+                    }
+                    val day = ScanLog.dayKey(now)
+                    val id = "site-" + (if (order.isNotBlank()) order else ref).ifBlank { now.toString() }.replace(Regex("[^A-Za-z0-9А-Яа-я_-]"), "") + "-" + day
+                    Cloud.saveReceipt(
+                        db,
+                        Receipt(id = id, sender = sender, orderNo = order, receivedAt = now, receiver = Session.displayName, items = its, photos = emptyList(), invoices = emptyList(), updatedAt = now),
+                        auto = true
+                    )
+                } catch (e: Exception) {
+                }
+            }.start()
+        }
         try { Toast.makeText(app, "Записано: $pos поз." + (if (pcs > 0) ", " + fmtQ(pcs) + " шт" else ""), Toast.LENGTH_SHORT).show() } catch (e: Exception) { }
     }
 }

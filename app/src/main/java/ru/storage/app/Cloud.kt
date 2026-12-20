@@ -202,13 +202,15 @@ object Cloud {
             if (name.isEmpty() || (item.productId.isNotEmpty() && db.getProduct(item.productId) != null)) {
                 item
             } else {
-                val found = db.findByName(name)
+                val code = item.barcode.trim()
+                val found = (if (code.isNotEmpty()) db.findByBarcode(code) else null) ?: db.findByName(name)
                 changed = true
                 if (found != null) {
+                    if (code.isNotEmpty() && found.barcode.isBlank()) saveProduct(db, found.copy(barcode = code), log = false)
                     item.copy(productId = found.id)
                 } else {
                     val p = Product(
-                        id = java.util.UUID.randomUUID().toString(), name = name, article = "", barcode = "",
+                        id = java.util.UUID.randomUUID().toString(), name = name, article = "", barcode = code,
                         weight = "", unit = "", pack = "", manufacturer = "", photos = emptyList(),
                         updatedAt = System.currentTimeMillis()
                     )

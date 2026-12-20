@@ -350,7 +350,7 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
         Tab("Работа", Icons.Default.Add),
         Tab("Прочее", Icons.Default.Menu),
         Tab("Еще", Icons.Default.Settings),
-        Tab("COGLAS", Icons.Default.Place)
+        Tab("Сайт", Icons.Default.Place)
     )
     // порядок кнопок внизу: Главная, Работа, COGLAS, Прочее, Еще (внутренние номера вкладок прежние, COGLAS — 4)
     val order = listOf(0, 1, 4, 2, 3)

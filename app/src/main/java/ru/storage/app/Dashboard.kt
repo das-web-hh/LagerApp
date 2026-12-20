@@ -144,7 +144,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             if (Cloud.migrateOrdersToLatin(db) > 0) sync.version++
         } catch (e: Exception) { }
     }
-    LaunchedEffect(sync.version, Media.version) {
+    LaunchedEffect(sync.version, Media.version, SendState.version) {
         withContext(Dispatchers.IO) {
             all = db.allReceipts()
             productCount = db.countProducts()
@@ -399,7 +399,7 @@ private fun searchHistory(db: ProductDb, all: List<Receipt>, query: String): Lis
     for (r in all) {
         r.items.forEachIndexed { i, item ->
             val p = products[item.productId]
-            val hay = listOf(item.name, p?.name ?: "", p?.article ?: "", p?.barcode ?: "", r.sender, r.orderNo)
+            val hay = listOf(item.name, item.barcode, item.expiry, p?.name ?: "", p?.article ?: "", p?.webArticle ?: "", p?.barcode ?: "", r.sender, r.orderNo)
                 .joinToString(" ").lowercase()
             if (words.all { w -> hay.contains(w) }) out.add(HistoryHit(r, item, r.id + "#" + i))
         }

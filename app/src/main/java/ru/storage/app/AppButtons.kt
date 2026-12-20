@@ -24,7 +24,7 @@ object AppButtons {
         AppButton("byname", "По накладной", BtnIcons.ByInvoice, "old", "По наименованию", 0,
             count = { AutoReceiveHolder.jobs.count { it.nameMode && !it.saved } }),
         AppButton("worktime", "Рабочее время", BtnIcons.Clock, "sec", "Рабочее время", 0),
-        AppButton("coglas", "COGLAS", BtnIcons.Pin, "sec", "COGLAS", 1, pre = { CoglasWeb.pendingMenu = null }),
+        AppButton("coglas", "Сайт", BtnIcons.Pin, "sec", "COGLAS", 1, pre = { CoglasWeb.pendingMenu = null }),
         AppButton("orders", "Заказы", BtnIcons.Bag, "sec", "Заказы", 1),
         AppButton("notes", "Накладные", BtnIcons.Doc, "sec", "Накладные", 1),
         AppButton("auto", "Автоприём", BtnIcons.Auto, "old", "Автоприём", 1,

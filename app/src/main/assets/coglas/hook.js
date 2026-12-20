@@ -1134,13 +1134,18 @@
           if (g) { var c = g.querySelectorAll('input'); if (c.length === 1) inp = c[0]; }
         }
         if (!inp || inp.disabled || !/^(text|date|datetime-local|)$/i.test(inp.type || '')) return null;
+        // поле Infoscan, сканера и поиска — это не дата: там набирают код или текст, календарь не нужен
+        if (inp.closest('[class*=nfoscan],[id*=nfoscan],[class*=InfoScan]')) return null;
+        if (/scan|barcode|such|search|infoscan|code|nummer|number|username|password/i.test((inp.id || '') + ' ' + (inp.name || '') + ' ' + (inp.placeholder || '') + ' ' + (inp.getAttribute('aria-label') || ''))) return null;
         if (inp.type === 'date' || inp.type === 'datetime-local') return inp;
         var ig = inp.closest('.input-group');
         var cls = (inp.className || '') + ' ' + ((inp.parentElement && inp.parentElement.className) || '') + ' ' + (inp.id || '') + ' ' + (inp.name || '');
         if (/date|datum|picker|calendar/i.test(cls)) return inp;
         if (ig && ig.querySelector('.fa-calendar,.fa-calendar-alt,.fa-calendar-days,.glyphicon-calendar,[class*=calendar]')) return inp;
         if (/^\d{2}\.\d{2}\.\d{4}/.test(inp.value || '')) return inp;
-        return RX_DL.test(ctxText(inp)) ? inp : null;
+        // последний признак — подпись рядом с полем: только короткая, и слово «дата/срок годности» целиком
+        var ctx = ctxText(inp);
+        return ctx.length <= 40 && /(^|[^a-zа-яäöü])(дата|срок годности|datum|mhd|haltbarkeit|ablaufdatum|date)([^a-zа-яäöü]|$)/i.test(ctx) ? inp : null;
       } catch (x) { return null; }
     };
     var dateTap = function(e){
@@ -1334,7 +1339,10 @@
       'html[data-cglv] [data-cgrow] br{display:none!important;}' +
       'html[data-cglv="2"] [data-cgrow]:not([data-cgopen]) *:not([data-cgk]){display:none!important;}' +
       'html[data-cglv="2"] [data-cgrow]:not([data-cgopen]) [data-cgmain],html[data-cglv="2"] [data-cgrow]:not([data-cgopen]) [data-cgmain] *{font-size:15px!important;line-height:1.25!important;}' +
-      'html[data-cglv="2"] [data-cgrow]{border-bottom:1px solid rgba(128,128,128,.35)!important;}';
+      'html[data-cglv="2"] [data-cgrow]{border-bottom:1px solid rgba(128,128,128,.35)!important;}' +
+      // окно палеты (LE-Details): данные палеты и лишние кнопки скрыты, пока не нажата маленькая кнопка «Палета …»
+      'html[data-cglv]:not([data-cgpal-open]) [data-cghide]{display:none!important;}' +
+      'html[data-cglv] .cg-pal-toggle{display:inline-flex!important;align-items:center;gap:6px;margin:6px 0!important;padding:5px 12px!important;border:1px solid rgba(128,128,128,.5);border-radius:16px;background:rgba(128,128,128,.12);color:inherit;font-size:13px;line-height:1.2;cursor:pointer;max-width:100%;}';
     var mode = 0, timer = 0, obs = null;
     function css(on){
       var old = document.getElementById(ID);
@@ -1406,14 +1414,106 @@
         WmsBridge.log('rowdump:\n' + out.join('\n'));
       } catch (x) {}
     }
-    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) mark(); }, 250); }
+    // ---- окно палеты: сверху одна маленькая кнопка с номером палеты, остальное раскрывается ею ----
+    var PAL_LABELS = ['barcode', 'ladehilfsmittel', 'mandant', 'we-datum', 'lagerplatz', 'dimensionen', 'bruttogewicht'];
+    var PAL_HIDE_BTN = ['le umlagern', 'festplatz anlegen', 'le sperren', 'nachdruck nve-etikett', 'ausgewählte le umlagern'];
+    function ntext(e){ return String((e && (e.textContent || '')) || '').replace(/[\u00AD\u200B]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+    function palClear(){
+      try {
+        var t = document.querySelector('.cg-pal-toggle'); if (t) t.remove();
+        [].forEach.call(document.querySelectorAll('[data-cghide]'), function(e){ e.removeAttribute('data-cghide'); });
+        document.documentElement.removeAttribute('data-cgpal-open');
+      } catch (x) {}
+    }
+    function pal(){
+      try {
+        var btns = [].slice.call(document.querySelectorAll('button,a.btn,.btn,[role=button]'));
+        var hasTotal = btns.some(function(b){ return ntext(b) === 'gesamten bestand umlagern'; });
+        if (!hasTotal) { palClear(); return; }
+        // подписи полей: элементы без вложенных элементов, текст которых — название поля
+        var labels = {}, all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
+        for (var i = 0; i < all.length; i++) {
+          var e = all[i];
+          if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],.modal')) continue;
+          var t = ntext(e);
+          if (!t || t.length > 40) continue;
+          for (var k = 0; k < PAL_LABELS.length; k++) {
+            var L = PAL_LABELS[k];
+            if ((t === L || (L === 'dimensionen' && t.indexOf('dimensionen') === 0)) && !labels[L]) labels[L] = e;
+          }
+        }
+        if (!labels['barcode'] || !labels['bruttogewicht']) { palClear(); return; }
+        var els = PAL_LABELS.map(function(l){ return labels[l]; }).filter(Boolean);
+        var rows = [];
+        els.forEach(function(L){
+          var e = L;
+          while (e.parentElement && !els.some(function(o){ return o !== L && e.parentElement.contains(o); })) e = e.parentElement;
+          rows.push(e);
+        });
+        rows.forEach(function(r){ r.setAttribute('data-cghide', '1'); });
+        var bc = labels['barcode'];
+        // фото палеты (картинка перед полями) — тоже скрыто
+        var top = rows[0];
+        var imgs = document.querySelectorAll('img');
+        var pic = null;
+        for (var j = 0; j < imgs.length; j++) {
+          var im = imgs[j];
+          if (im.closest('.navbar,.topbar,[data-cgrow],.modal')) continue;
+          if (im.compareDocumentPosition(bc) & Node.DOCUMENT_POSITION_FOLLOWING) pic = im;
+        }
+        if (pic) {
+          var b = pic;
+          while (b.parentElement && !b.parentElement.contains(bc)) b = b.parentElement;
+          if (!b.contains(bc)) { b.setAttribute('data-cghide', '1'); top = b; }
+        }
+        // лишние кнопки: остаются только «Gesamten Bestand umlagern», «Gewählten Bestand umlagern» и «Alle auswählen auf aktueller Seite»
+        btns.forEach(function(bt){
+          var tx = ntext(bt);
+          if (PAL_HIDE_BTN.indexOf(tx) < 0) return;
+          var h = bt;
+          var g = bt.closest('.btn-group,.dropdown,.p-splitbutton,.split-button');
+          if (g && ntext(g).indexOf('gesamten') < 0) h = g;
+          h.setAttribute('data-cghide', '1');
+        });
+        // маленькая кнопка с номером палеты
+        function val(row, lab){
+          var parts = [], w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, null), n;
+          while ((n = w.nextNode())) parts.push(n.nodeValue);
+          var t = parts.join(' ').replace(/\s+/g, ' ').trim();
+          var i = t.toLowerCase().indexOf(lab.toLowerCase());
+          return i === 0 ? t.slice(lab.length).trim() : t;
+        }
+        var code = val(rows[0], 'Barcode');
+        var lhi = els.indexOf(labels['ladehilfsmittel']);
+        var lh = lhi >= 0 ? val(rows[lhi], 'Ladehilfsmittel') : '';
+        var txt = 'Палета ' + code + (lh ? ' · ' + lh : '');
+        var tg = document.querySelector('.cg-pal-toggle');
+        if (!tg || !tg.isConnected) {
+          tg = document.createElement('button');
+          tg.type = 'button';
+          tg.className = 'cg-pal-toggle';
+          tg.addEventListener('click', function(ev){
+            ev.preventDefault(); ev.stopPropagation();
+            var d = document.documentElement;
+            if (d.hasAttribute('data-cgpal-open')) d.removeAttribute('data-cgpal-open'); else d.setAttribute('data-cgpal-open', '1');
+            tg.setAttribute('data-open', d.hasAttribute('data-cgpal-open') ? '1' : '');
+            tg.textContent = (d.hasAttribute('data-cgpal-open') ? '▴ ' : '▾ ') + tg.getAttribute('data-txt');
+          });
+          top.parentElement.insertBefore(tg, top);
+        }
+        tg.setAttribute('data-txt', txt);
+        var want = (document.documentElement.hasAttribute('data-cgpal-open') ? '▴ ' : '▾ ') + txt;
+        if (tg.textContent !== want) tg.textContent = want;   // без лишних правок, чтобы не зациклить наблюдатель
+      } catch (x) {}
+    }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); pal(); } }, 250); }
     window.__cgSetListView = function(m){
       mode = +m || 0;
       window.__cgListMode = mode;
-      if (!mode) { document.documentElement.removeAttribute('data-cglv'); css(false); if (obs) { try { obs.disconnect(); } catch (x) {} obs = null; } return; }
+      if (!mode) { document.documentElement.removeAttribute('data-cglv'); palClear(); css(false); if (obs) { try { obs.disconnect(); } catch (x) {} obs = null; } return; }
       css(true);
       document.documentElement.setAttribute('data-cglv', String(mode));
-      mark();
+      mark(); pal();
       if (!obs) { try { obs = new MutationObserver(schedule); obs.observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {} }
       setTimeout(dump, 600);
     };
