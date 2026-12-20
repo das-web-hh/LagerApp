@@ -1431,17 +1431,31 @@
         var hasTotal = btns.some(function(b){ return ntext(b) === 'gesamten bestand umlagern'; });
         if (!hasTotal) { palClear(); return; }
         // подписи полей: элементы без вложенных элементов, текст которых — название поля
-        var labels = {}, all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
+        var labels = {}, cands = {}, all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
         for (var i = 0; i < all.length; i++) {
           var e = all[i];
-          if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],.modal')) continue;
+          if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],.modal,script,style,template')) continue;
           var t = ntext(e);
           if (!t || t.length > 40) continue;
           for (var k = 0; k < PAL_LABELS.length; k++) {
             var L = PAL_LABELS[k];
-            if ((t === L || (L === 'dimensionen' && t.indexOf('dimensionen') === 0)) && !labels[L]) labels[L] = e;
+            if (t === L || (L === 'dimensionen' && t.indexOf('dimensionen') === 0)) (cands[L] = cands[L] || []).push(e);
           }
         }
+        if (!cands['bruttogewicht'] || !cands['barcode']) { palClear(); return; }
+        // «Barcode» встречается и в панели сканера выше — берём тот, что в одном блоке с «Bruttogewicht» (самый тесный общий предок)
+        var anchor = cands['bruttogewicht'][0];
+        function lcaSize(a, b){
+          var x = a;
+          while (x && !x.contains(b)) x = x.parentElement;
+          return x ? (x.getElementsByTagName('*').length) : 1e9;
+        }
+        PAL_LABELS.forEach(function(L){
+          var list = cands[L]; if (!list) return;
+          var best = null, bs = 1e9;
+          list.forEach(function(c){ var z = lcaSize(c, anchor); if (z < bs) { bs = z; best = c; } });
+          if (best) labels[L] = best;
+        });
         if (!labels['barcode'] || !labels['bruttogewicht']) { palClear(); return; }
         var els = PAL_LABELS.map(function(l){ return labels[l]; }).filter(Boolean);
         var rows = [];
@@ -1477,16 +1491,24 @@
         });
         // маленькая кнопка с номером палеты
         function val(row, lab){
-          var parts = [], w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, null), n;
+          var parts = [], n;
+          var w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, { acceptNode: function(x){
+            var p = x.parentElement;
+            if (!p || p.closest('script,style,template,noscript,textarea')) return NodeFilter.FILTER_REJECT;
+            return NodeFilter.FILTER_ACCEPT;
+          } });
           while ((n = w.nextNode())) parts.push(n.nodeValue);
-          var t = parts.join(' ').replace(/\s+/g, ' ').trim();
+          var t = parts.join(' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s+/g, ' ').trim();
           var i = t.toLowerCase().indexOf(lab.toLowerCase());
-          return i === 0 ? t.slice(lab.length).trim() : t;
+          var r = i === 0 ? t.slice(lab.length).trim() : t;
+          // длинный текст или остатки разметки — это не значение поля: кнопка остаётся короткой
+          if (r.length > 40 || /[<>{}]|ko\s+(if|foreach)|data-bind/i.test(r)) return '';
+          return r;
         }
         var code = val(rows[0], 'Barcode');
         var lhi = els.indexOf(labels['ladehilfsmittel']);
         var lh = lhi >= 0 ? val(rows[lhi], 'Ladehilfsmittel') : '';
-        var txt = 'Палета ' + code + (lh ? ' · ' + lh : '');
+        var txt = ('Палета ' + code + (lh ? ' · ' + lh : '')).trim().slice(0, 60);
         var tg = document.querySelector('.cg-pal-toggle');
         if (!tg || !tg.isConnected) {
           tg = document.createElement('button');

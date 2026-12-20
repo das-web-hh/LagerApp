@@ -117,7 +117,7 @@ class ManualCounter(
      * palletOnly — номер набран руками и подтверждён Enter: проверяем палету/коробку; если такой нет на сайте, строку товара не заводим.
      * done(true) — код принят (строка поиска очищается), done(false) — не найден (поиск остаётся как был).
      */
-    fun onScan(raw: String, external: Boolean = false, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null) {
+    fun onScan(raw: String, external: Boolean = false, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null, quiet: Boolean = false) {
         val code = raw.trim()
         if (code.isEmpty()) return
         val k = keyOf(code)
@@ -132,7 +132,7 @@ class ManualCounter(
             return
         }
         // не штрих-код товара (не 8/12/13/14 цифр) — возможно, палета или коробка: спросим InfoScan
-        if (!gtinLike(code)) { scope.launch { routeNonGtin(code, external, palletOnly, done) }; return }
+        if (!gtinLike(code)) { scope.launch { routeNonGtin(code, external, palletOnly, done, quiet) }; return }
         newProduct(code, external)
         done?.invoke(true)
     }
@@ -173,9 +173,10 @@ class ManualCounter(
     }
 
     /** Код не похож на штрих-код товара: товар из каталога телефона — обычный путь; иначе читаем палету с сайта. */
-    private suspend fun routeNonGtin(code: String, external: Boolean, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null) {
+    private suspend fun routeNonGtin(code: String, external: Boolean, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null, quiet: Boolean = false) {
         val db = ProductDb.get(ctx)
         val known = withContext(Dispatchers.IO) { try { db.findByBarcode(code) != null } catch (e: Exception) { false } }
+        if (known && quiet) { done?.invoke(false); return }   // номер набран руками: это код товара из каталога, не палета
         if (known) { newProduct(code, external); done?.invoke(true); return }
         if (pallets.any { it.info.code == code }) { show("Палета $code · уже ждёт", true); done?.invoke(true); return }
         show("Палета $code …", true)
@@ -202,7 +203,7 @@ class ManualCounter(
                 ScanFeedback.beep(false)
                 done?.invoke(false)
             } else if (palletOnly) {
-                show("Палета $code не найдена", false)
+                if (!quiet) show("Палета $code не найдена", false)
                 done?.invoke(false)
             } else { newProduct(code, external); done?.invoke(true) } // такого контейнера на сайте нет: это обычный код товара
             return
@@ -214,7 +215,10 @@ class ManualCounter(
     /** Палета прочитана: догадываемся, что в ней новое. Круг-таймер — только если есть прошлое состояние и оно частично совпало. */
     private fun handlePallet(info: PalletInfo) {
         val now = System.currentTimeMillis()
-        val snap = PalletMemory.get(ctx, info.code)
+        val snap0 = PalletMemory.get(ctx, info.code)
+        // в этом приёме товаров этой палеты ещё не было (палету смотрели раньше или в другом сеансе) — берём всё, как в первый раз
+        val sessionHas = info.lines.any { l -> scans.any { e -> (l.gtin.isNotBlank() && sameBarcode(e.code, l.gtin)) || (l.article.isNotBlank() && e.article.trim().equals(l.article.trim(), true)) } }
+        val snap = if (snap0 != null && ScanLog.dayKey(snap0.t) == ScanLog.dayKey(now) && !sessionHas) null else snap0
         val plan = PalletGuess.plan(info, snap, PalletMemory.others(ctx, info.code), now)
         if (plan.add.isEmpty()) {
             PalletMemory.put(ctx, PalletSnap(info.code, now, info.arrival, plan.baseline))

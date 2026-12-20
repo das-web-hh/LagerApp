@@ -113,6 +113,9 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     var results by remember { mutableStateOf(emptyList<HistoryHit>()) }   // строки истории для товаров, которых нет в каталоге
     var prodHits by remember { mutableStateOf(emptyList<ProdHit>()) }      // подсказки из каталога
     var openProductId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pallet by remember { mutableStateOf<PalletInfo?>(null) }                     // палета с сайта Coglas (поиск по её номеру)
+    var palletMsg by remember { mutableStateOf("") }
+    var manualInfo by remember { mutableStateOf<Pair<ManualHit, Suggest?>?>(null) }   // информационная карточка товара из «Ручного приёма»
     var infoHit by remember { mutableStateOf<ProdHit?>(null) }                     // информационная карточка товара
     var autoKey by remember { mutableStateOf("") }                                  // по какому запросу карточка уже открывалась
     var focusIn by remember { mutableStateOf<((ReceiptItem) -> Boolean)?>(null) }  // строки товара, которые мигают в окне партии
@@ -170,6 +173,29 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             } }
             manualHits = try { ManualSearch.search(query, codes, arts) } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; emptyList() }
         }
+    }
+    // номер палеты (только цифры): содержимое берётся с сайта Coglas — артикул, название, штрих-код, количество, срок годности
+    LaunchedEffect(query) {
+        pallet = null
+        palletMsg = ""
+        val q = query.trim()
+        if (!Regex("\\d{3,14}").matches(q)) return@LaunchedEffect
+        delay(500)
+        var info: PalletInfo? = null
+        var err = ""
+        for (attempt in 0..1) {
+            try {
+                info = withContext(Dispatchers.IO) { CoglasData.pallet(q) }
+                err = ""
+                break
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                err = e.message ?: "Ошибка связи с сайтом"
+                if (attempt == 0) { CoglasWeb.wake(); delay(1000) }
+            }
+        }
+        pallet = info
+        palletMsg = if (info == null) err else ""
     }
     // набрали или отсканировали штрих-код товара из каталога — информационная карточка открывается сразу
     LaunchedEffect(prodHits) {
@@ -289,7 +315,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             )
         )
     ) {
-    Column(Modifier.fillMaxSize().then(if (infoHit != null) Modifier.blur(12.dp) else Modifier).padding(horizontal = 16.dp).padding(top = 12.dp)) {
+    Column(Modifier.fillMaxSize().then(if (infoHit != null || manualInfo != null) Modifier.blur(12.dp) else Modifier).padding(horizontal = 16.dp).padding(top = 12.dp)) {
         SearchBar(
             query = query,
             onChange = { query = it },
@@ -329,7 +355,10 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
                 receiptHits = receiptHits,
                 fileHits = fileHits,
                 manualHits = manualHits,
-                onOpenManual = { id -> ManualHolder.openId = id; TabNav.jobAction = "manual"; onOpenTab(1) },
+                pallet = pallet,
+                palletMsg = palletMsg,
+                onPickQuery = { query = it },
+                onOpenManual = { h, sg -> manualInfo = h to sg },
                 onOpenDayDocs = { dayDocsDay = it },
                 onOpenProduct = { id -> infoHit = prodHits.firstOrNull { it.product.id == id } ?: run { openProductId = id; null } },
                 site = siteSug.items,
@@ -353,6 +382,36 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
                 onSection = { section = it }
             )
         }
+    }
+    manualInfo?.let { (mh, sg) ->
+        // информационная карточка товара «Ручного приёма»: приёмы по дням; тап по приёму открывает документы этого дня (или сеанс, если он идёт сегодня)
+        val prod = sg?.product ?: Product(
+            id = "manual:" + mh.key, name = mh.name.ifBlank { mh.barcode.ifBlank { mh.article } }, article = mh.article, barcode = mh.barcode,
+            weight = "", unit = "", pack = "", manufacturer = "", photos = emptyList(), updatedAt = 0L
+        )
+        val members = sg?.members?.takeIf { it.isNotEmpty() } ?: listOf(prod)
+        val fmtDay = remember { SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US) }
+        val today = ScanLog.dayKey(System.currentTimeMillis())
+        val entries = remember(mh) {
+            mh.days.map { d ->
+                val tm = Regex("(\\d{1,2}):(\\d{2})").find(d.times)
+                val off = if (tm != null) (tm.groupValues[1].toLong() * 60L + tm.groupValues[2].toLong()) * 60_000L else 12L * 3600_000L
+                val at = try { (fmtDay.parse(d.day)?.time ?: 0L) + off } catch (e: Exception) { 0L }
+                InfoEntry("day:" + d.day, at, d.qty, fmtNum(d.qty), false)
+            }
+        }
+        ProductInfoSheet(
+            prod, members, entries,
+            onOpenCard = { id -> manualInfo = null; if (!id.startsWith("manual:")) cardId = id },
+            onOpenEntry = { e ->
+                manualInfo = null
+                val day = e.receiptId.removePrefix("day:")
+                val sid = mh.sessionId
+                if (sid != null && day == today) { ManualHolder.openId = sid; TabNav.jobAction = "manual"; onOpenTab(1) }
+                else dayDocsDay = day
+            },
+            onClose = { manualInfo = null }
+        )
     }
     infoHit?.let { h ->
         val entries = remember(h, all) { productEntries(h, ManualLive.merge(ManualLive.receipts(), all)) }
@@ -487,7 +546,10 @@ private fun SearchResultsList(
     receiptHits: List<ReceiptHit>,
     fileHits: List<FolderFile>,
     manualHits: List<ManualHit>,
-    onOpenManual: (String) -> Unit,
+    pallet: PalletInfo?,
+    palletMsg: String,
+    onPickQuery: (String) -> Unit,
+    onOpenManual: (ManualHit, Suggest?) -> Unit,
     onOpenDayDocs: (String) -> Unit,
     onOpenProduct: (String) -> Unit,
     site: List<Suggest>,
@@ -501,8 +563,8 @@ private fun SearchResultsList(
             "Введите минимум $MIN_SEARCH_CHARS символа: название, артикул, штрих-код, номер заказа (EB…) или дату",
             style = MaterialTheme.typography.bodySmall
         )
-        prodHits.isEmpty() && results.isEmpty() && receiptHits.isEmpty() && fileHits.isEmpty() && manualHits.isEmpty() -> Text(
-            if (busy) "Загрузка…" else "Ничего не найдено",
+        prodHits.isEmpty() && results.isEmpty() && receiptHits.isEmpty() && fileHits.isEmpty() && manualHits.isEmpty() && pallet == null -> Text(
+            if (busy) "Загрузка…" else if (palletMsg.isNotBlank()) "Ничего не найдено. Сайт Coglas: $palletMsg" else "Ничего не найдено",
             style = MaterialTheme.typography.bodySmall
         )
         else -> Text(
@@ -512,6 +574,30 @@ private fun SearchResultsList(
     }
     Spacer(Modifier.height(4.dp))
     LazyColumn(Modifier.fillMaxSize()) {
+        if (pallet != null) {
+            item(key = "pallet_hdr") {
+                Text(
+                    "Палета ${pallet.code} (сайт Coglas)" + (pallet.arrival?.let { " · приход " + fmtTime(it) } ?: ""),
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                )
+                if (pallet.lines.isEmpty()) Text("Товаров на палете нет", style = MaterialTheme.typography.bodySmall)
+            }
+            items(pallet.lines.size, key = { "pallet_$it" }) { i ->
+                val l = pallet.lines[i]
+                Column(Modifier.fillMaxWidth().clickable { onPickQuery(l.article.ifBlank { l.name }) }.padding(vertical = 6.dp)) {
+                    Text(l.name, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val sub = listOf(
+                        if (l.article.isNotBlank()) "арт. " + l.article else "",
+                        if (l.gtin.isNotBlank()) l.gtin else "",
+                        (fmtQ(l.qty) + " " + l.unit).trim(),
+                        if (l.expiry.isNotBlank()) "срок годности " + l.expiry else "",
+                        if (l.batch.isNotBlank()) "партия " + l.batch else ""
+                    ).filter { it.isNotBlank() }.joinToString(" · ")
+                    Text(sub, style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+            }
+        }
         if (manualHits.isNotEmpty()) {
             item(key = "manual_hdr") {
                 Text("Ручной приём (день · время · количество)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
@@ -523,7 +609,7 @@ private fun SearchResultsList(
                 PhotoSwipeBox(sg, Modifier.fillMaxWidth()) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .clickable { PhotoMark.mark(sg); h.sessionId?.let { onOpenManual(it) } }
+                            .clickable { PhotoMark.mark(sg); onOpenManual(h, sg) }
                             .padding(vertical = 6.dp)
                     ) {
                         Text((sg?.name ?: h.name).ifBlank { h.barcode.ifBlank { h.article } }, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -537,14 +623,6 @@ private fun SearchResultsList(
                             )
                         }
                         if (h.days.size > 3) Text("…и ещё дней: ${h.days.size - 3}", style = MaterialTheme.typography.bodySmall)
-                        if (h.sessionId != null) Text("Идёт сегодня — нажмите, чтобы открыть сеанс", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                        val nd = DayDocs.items.count { it.day == h.days.first().day }
-                        if (nd > 0) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Накладных за ${DayDocs.dayTitle(h.days.first().day)}: $nd", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { onOpenDayDocs(h.days.first().day) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("Открыть") }
-                            }
-                        }
                     }
                 }
                 HorizontalDivider()

@@ -243,6 +243,15 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
         }
     }
 
+    // номер палеты / коробки набран руками (4+ цифр, не штрих-код товара): через секунду без ввода сам спрашивает сайт и берёт товары палеты
+    LaunchedEffect(query) {
+        val c = query.trim()
+        if (c.length < 4 || !c.all { it.isDigit() } || c.length in listOf(8, 12, 13, 14)) return@LaunchedEffect
+        delay(1000)
+        if (lockedNow()) return@LaunchedEffect
+        counter.onScan(c, external = false, palletOnly = true, done = { ok -> if (ok && query.trim() == c) query = "" }, quiet = true)
+    }
+
     fun addRow(p: Product) {
         val existing = rows.firstOrNull { it.productId == p.id }
         if (existing != null) {
