@@ -1489,6 +1489,24 @@
           if (g && ntext(g).indexOf('gesamten') < 0) h = g;
           h.setAttribute('data-cghide', '1');
         });
+        // вкладки палеты (Inhalt, Bestand, Summierter Bestand, Bestandsbewegungen, Offene LE-Bewegungen) — тоже под кнопкой
+        var PAL_TABS = ['inhalt', 'bestand', 'summierter bestand', 'bestandsbewegungen', 'offene le-bewegungen'];
+        var tabLis = [];
+        var tl = document.querySelectorAll('.generic-form-navtabs a, .generic-form-navtabs-link, .nav-tabs a, .nav-tabs li');
+        [].forEach.call(tl, function(a){
+          if (a.children.length > 0 || a.closest('[data-cgrow],.modal,.navbar,.topbar')) return;
+          if (PAL_TABS.indexOf(ntext(a)) < 0) return;
+          var li = a.closest('li') || a;
+          li.setAttribute('data-cghide', '1');
+          if (tabLis.indexOf(li) < 0) tabLis.push(li);
+        });
+        // пустые полоски вкладок (все их вкладки скрыты) тоже прячутся
+        tabLis.forEach(function(li){
+          var ul = li.parentElement;
+          if (!ul || ul.tagName !== 'UL') return;
+          var all = [].every.call(ul.children, function(c){ return c.hasAttribute('data-cghide'); });
+          if (all) ul.setAttribute('data-cghide', '1');
+        });
         // маленькая кнопка с номером палеты
         function val(row, lab){
           var parts = [], n;
@@ -1542,6 +1560,240 @@
     var m0 = 0;
     try { m0 = +(window.WmsBridge && WmsBridge.listViewMode && WmsBridge.listViewMode()) || 0; } catch (e) {}
     if (m0) { if (document.body) window.__cgSetListView(m0); else document.addEventListener('DOMContentLoaded', function(){ window.__cgSetListView(m0); }); }
+  })();
+
+  // ---------- шапка накладной / заказа / прихода: скрыта под одной кнопкой ----------
+  // Поля шапки (Anlagedatum … Priorität), служебные кнопки и вкладки «Anhänge / Verknüpfte Listen / Änderungshistorie» прячутся;
+  // сверху остаётся маленькая кнопка с номером документа (нажать — всё раскрывается), кнопки «(Pos)» и список позиций.
+  (function(){
+    var ID = '__cgHeadCss', OPEN = 'data-cghd-open', HIDE = 'data-cghd';
+    var CSS =
+      'html:not([' + OPEN + ']) [' + HIDE + ']{display:none!important;}' +
+      '.cg-hd-toggle{display:inline-flex!important;align-items:center;gap:6px;margin:6px 8px!important;padding:6px 14px!important;border:1px solid rgba(128,128,128,.5);border-radius:16px;background:rgba(128,128,128,.12);color:inherit;font-size:13px;line-height:1.2;cursor:pointer;max-width:calc(100% - 16px);}';
+    var FIELDS = ['anlagedatum','bestellung','nummer','ext. nummer','hauptreferenznummer (mrn)','kategorie','anlieferungsart','lkw-kennzeichen','anlieferungskennzeichen','lieferant','referenz nr.','referenz nr. 2','zielstrategie','geplantes we-tor','we-datum geplant','anlieferdatum','anmerkungen','deaktiviert','prüfung notwendig','status','priorität','mandant'];
+    // кнопки шапки (без «(Pos)»: те стоят рядом со списком и остаются)
+    var HEAD_BTNS = ['automatische vereinnahmung vollständiger menge','manuelle vereinnahmung offener menge','wareneingangsschein erstellen','übersicht drucken','übertragen tms','lieferschein mit offener bestellmenge hinzufügen'];
+    var TABS = ['positionen','anhänge','verknüpfte listen','änderungshistorie'];
+    var timer = 0, obs = null;
+    function nt(e){ return String((e && (e.textContent || '')) || '').replace(/[\u00AD\u200B]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+    function css(){
+      if (document.getElementById(ID)) return;
+      var st = document.createElement('style'); st.id = ID; st.textContent = CSS;
+      (document.head || document.documentElement).appendChild(st);
+    }
+    function clear(){
+      try {
+        var t = document.querySelector('.cg-hd-toggle'); if (t) t.remove();
+        [].forEach.call(document.querySelectorAll('[' + HIDE + ']'), function(e){ e.removeAttribute(HIDE); });
+        document.documentElement.removeAttribute(OPEN);
+      } catch (x) {}
+    }
+    function lcaSize(a, b){
+      var x = a;
+      while (x && !x.contains(b)) x = x.parentElement;
+      return x ? x.getElementsByTagName('*').length : 1e9;
+    }
+    // поднимаемся, пока родитель не содержит stop: получается самый большой блок, в котором нет stop
+    function topOf(e, stop){
+      while (e.parentElement && !e.parentElement.contains(stop)) e = e.parentElement;
+      return e;
+    }
+    function leaves(){
+      var out = [], all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p,a,li,h1,h2,h3,h4,h5,h6');
+      for (var i = 0; i < all.length; i++) {
+        var e = all[i];
+        if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],.modal,script,style,template')) continue;
+        var t = nt(e);
+        if (t && t.length <= 40) out.push({ e: e, t: t });
+      }
+      return out;
+    }
+    function textOf(row, lab){
+      var parts = [], n;
+      var w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT, { acceptNode: function(x){
+        var p = x.parentElement;
+        if (!p || p.closest('script,style,template,noscript,textarea')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      } });
+      while ((n = w.nextNode())) parts.push(n.nodeValue);
+      var t = parts.join(' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s+/g, ' ').trim();
+      if (t.toLowerCase().indexOf(lab) === 0) t = t.slice(lab.length).trim();
+      return (t.length > 40 || /[<>{}]|data-bind/i.test(t)) ? '' : t;
+    }
+    function head(){
+      try {
+        // идёт автоматика приложения — шапка не прячется (скрипты ищут её кнопки)
+        if (Date.now() - (window.__cgAutoLast || 0) < 30000) { clear(); return; }
+        if (document.querySelector('.cg-pal-toggle')) { clear(); return; }
+        var L = leaves(), kop = null, anl = null, pos = null, kb = null, i;
+        for (i = 0; i < L.length; i++) {
+          if (!kop && L[i].t === 'kopf') kop = L[i].e;
+          else if (kop && !anl && L[i].t === 'anlagedatum') anl = L[i].e;
+          else if (kop && !pos && L[i].t === 'positionen') pos = L[i].e;
+          else if (!kb && L[i].t === 'keine bilder') kb = L[i].e;
+        }
+        if (!kop || !anl || !pos || !(kop.compareDocumentPosition(anl) & Node.DOCUMENT_POSITION_FOLLOWING)) { clear(); return; }
+        // подписи полей шапки: для каждой берём ту, что ближе всего к «Anlagedatum» (в одном блоке)
+        var best = {}, bs = {};
+        L.forEach(function(o){
+          var key = null;
+          if (FIELDS.indexOf(o.t) >= 0) key = o.t;
+          else if (o.t.indexOf('hauptreferenz') === 0) key = 'hauptreferenznummer (mrn)';
+          else if (o.t === 'prioritaet') key = 'priorität';
+          if (!key) return;
+          if (!(kop.compareDocumentPosition(o.e) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+          if (!(o.e.compareDocumentPosition(pos) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+          var z = lcaSize(o.e, anl);
+          if (bs[key] === undefined || z < bs[key]) { bs[key] = z; best[key] = o.e; }
+        });
+        var els = Object.keys(best).map(function(k){ return best[k]; });
+        if (els.length < 6 || !best['anlagedatum']) { clear(); return; }
+        var hide = [];
+        els.forEach(function(Lb){
+          var e = Lb;
+          while (e.parentElement && !els.some(function(o){ return o !== Lb && e.parentElement.contains(o); })) {
+            if (e.parentElement.contains(pos)) break;
+            e = e.parentElement;
+          }
+          hide.push(e);
+        });
+        // заголовок «Kopf», фото-заглушка и неиспользуемые вкладки
+        var kopTop = topOf(kop, anl);
+        hide.push(kopTop);
+        if (kb && (kop.compareDocumentPosition(kb) & Node.DOCUMENT_POSITION_FOLLOWING) && (kb.compareDocumentPosition(anl) & Node.DOCUMENT_POSITION_FOLLOWING)) hide.push(topOf(kb, anl));
+        var tabLis = [];
+        L.forEach(function(o){
+          if (TABS.indexOf(o.t) < 0) return;
+          if (!(kop.compareDocumentPosition(o.e) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+          var li = o.e.closest('li');
+          if (!li || li.getElementsByTagName('*').length > 14 || li.querySelector('input,[data-cgrow]')) return;
+          hide.push(li);
+          if (tabLis.indexOf(li) < 0) tabLis.push(li);
+        });
+        // полоска вкладок, в которой скрыты все вкладки, тоже прячется
+        tabLis.forEach(function(li){
+          var ul = li.parentElement;
+          if (ul && ul.tagName === 'UL' && [].every.call(ul.children, function(c){ return tabLis.indexOf(c) >= 0; })) hide.push(ul);
+        });
+        // кнопки шапки (остаются: кнопки «(Pos)», «Zurück», «Buchen» и всё, что ниже)
+        [].forEach.call(document.querySelectorAll('button,a.btn,.btn,[role=button]'), function(bt){
+          if (bt.closest('.navbar,.topbar,[data-cgrow],.modal')) return;
+          if (bt.classList.contains('cg-hd-toggle')) return;
+          var bn = nt(bt);
+          var inRegion = (kop.compareDocumentPosition(bt) & Node.DOCUMENT_POSITION_FOLLOWING) && (bt.compareDocumentPosition(pos) & Node.DOCUMENT_POSITION_FOLLOWING);
+          if (inRegion) {
+            if (bn.indexOf('buchen') === 0 || bn.indexOf('(pos)') >= 0 || bn === 'zurück') return;
+          } else if (HEAD_BTNS.indexOf(bn) < 0) return;
+          var h = bt;
+          var g = bt.closest('.btn-group,.dropdown,.p-splitbutton,.split-button');
+          if (g && nt(g).indexOf('(pos)') < 0 && g.getElementsByTagName('input').length === 0) h = g;
+          hide.push(h);
+          var nx = h.nextElementSibling;
+          if (nx && /dropdown/.test(nx.className || '') && nt(nx) === '') hide.push(nx);
+        });
+        (function adv(){
+          var stat = null, gt = null, add = null;
+          L.forEach(function(o){
+            if (!(pos.compareDocumentPosition(o.e) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+            if (!stat && o.t === 'status') stat = o.e;
+            else if (!gt && o.t.indexOf('artikel:') === 0) gt = o.e;
+            else if (!add && o.t.indexOf('filter hinzu') === 0) add = o.e;
+          });
+          var inp = null, ins = document.querySelectorAll('input[type=text],input[type=search],input:not([type])');
+          for (var k = 0; k < ins.length; k++) {
+            var ph = (ins[k].getAttribute('placeholder') || '').toLowerCase();
+            if (ph === 'suche' && (pos.compareDocumentPosition(ins[k]) & Node.DOCUMENT_POSITION_FOLLOWING)) { inp = ins[k]; break; }
+          }
+          var stop = gt || inp;
+          if (!stop) return;
+          if (stat && !stat.contains(stop)) hide.push(topOf(stat, stop));
+          if (add && !add.contains(stop) && (stop.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING || !gt)) hide.push(topOf(add, stop));
+          // строка сохранённых фильтров: синяя кнопка «+» слева от списка, выше строки «Status»
+          if (stat) {
+            var bts = document.querySelectorAll('button,a.btn,.btn');
+            for (var j = 0; j < bts.length; j++) {
+              var b = bts[j];
+              if (!b.querySelector('.fa-plus,.fa-plus-circle') || nt(b) !== '') continue;
+              if (!(pos.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+              if (!(b.compareDocumentPosition(stat) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+              hide.push(topOf(b, stat));
+              break;
+            }
+          }
+        })();
+        hide.forEach(function(e){ if (e && e.setAttribute) e.setAttribute(HIDE, '1'); });
+        // маленькая кнопка с номером документа
+        var num = best['nummer'] ? textOf(topOf(best['nummer'], anl), 'nummer') : '';
+        var sup = best['lieferant'] ? textOf(topOf(best['lieferant'], anl), 'lieferant') : '';
+        var txt = ('Данные' + (num ? ': ' + num : '') + (sup ? ' · ' + sup : '')).slice(0, 60);
+        var tg = document.querySelector('.cg-hd-toggle');
+        if (!tg || !tg.isConnected) {
+          document.documentElement.removeAttribute(OPEN);   // новое окно — шапка снова скрыта
+          tg = document.createElement('button');
+          tg.type = 'button';
+          tg.className = 'cg-hd-toggle';
+          tg.addEventListener('click', function(ev){
+            ev.preventDefault(); ev.stopPropagation();
+            var d = document.documentElement;
+            if (d.hasAttribute(OPEN)) d.removeAttribute(OPEN); else d.setAttribute(OPEN, '1');
+            tg.textContent = (d.hasAttribute(OPEN) ? '▴ ' : '▾ ') + tg.getAttribute('data-txt');
+          });
+          kopTop.parentElement.insertBefore(tg, kopTop);
+        }
+        tg.setAttribute('data-txt', txt);
+        var want = (document.documentElement.hasAttribute(OPEN) ? '▴ ' : '▾ ') + txt;
+        if (tg.textContent !== want) tg.textContent = want;   // без лишних правок, чтобы не зациклить наблюдатель
+      } catch (x) {}
+    }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(head, 300); }
+    css();
+    try { obs = new MutationObserver(schedule); obs.observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
+    if (document.body) schedule(); else document.addEventListener('DOMContentLoaded', schedule);
+  })();
+
+  // ---------- списки сайта: на странице всегда по 50 строк (кнопка «50» из ряда 10 / 20 / 50 нажимается сама) ----------
+  (function(){
+    var timer = 0, clicks = [], done = [];
+    function nt(e){ return String((e && (e.textContent || '')) || '').replace(/\s+/g, ' ').trim(); }
+    function isActive(t){
+      var els = [t, t.firstElementChild, t.parentElement];
+      for (var i = 0; i < els.length; i++) {
+        var e = els[i]; if (!e) continue;
+        var c = (e.className && e.className.toString()) || '';
+        if (/(^|\s)(active|selected|checked|current)(\s|$)/i.test(c)) return true;
+        if (e.getAttribute && (e.getAttribute('aria-pressed') === 'true' || e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-selected') === 'true')) return true;
+      }
+      return false;
+    }
+    function run(){
+      try {
+        if (Date.now() - (window.__cgAutoLast || 0) < 30000) return;
+        if (document.querySelector('.modal.show,.modal.in,.modal[style*="display: block"]')) return;
+        var leaf = document.querySelectorAll('button,a,li,span,label');
+        for (var i = 0; i < leaf.length; i++) {
+          var e = leaf[i];
+          if (nt(e) !== '50' || e.closest('[data-cgrow],.navbar,.topbar')) continue;
+          var t = e.closest('button,a,li,label') || e;
+          var g = t.parentElement;
+          if (!g || g.children.length < 3 || g.children.length > 5) continue;
+          var txt = [].map.call(g.children, nt).join('|');
+          if (txt !== '10|20|50') continue;
+          if (done.indexOf(g) >= 0 || isActive(t)) { if (done.indexOf(g) < 0) done.push(g); return; }
+          // защита от зацикливания: не больше 3 нажатий за 20 секунд
+          var now = Date.now();
+          clicks = clicks.filter(function(x){ return now - x < 20000; });
+          if (clicks.length >= 3) return;
+          clicks.push(now);
+          done.push(g);
+          if (done.length > 30) done.shift();
+          t.click();
+          return;
+        }
+      } catch (x) {}
+    }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(run, 500); }
+    try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
+    if (document.body) schedule(); else document.addEventListener('DOMContentLoaded', schedule);
   })();
 
   // ---------- тёмная тема сайта ----------

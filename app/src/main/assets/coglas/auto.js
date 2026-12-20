@@ -669,7 +669,7 @@
 
 
   // при ошибке: показать место, где остановились (окно с сообщением или кнопку текущего шага), с красной рамкой
-  window.__cgAutoFocus = function(phase){
+  window.__cgAutoFocus = function(phase){ window.__cgAutoLast = Date.now();
     try {
       var el = null;
       var al = all('.alert-danger,.alert-warning,.toast,[role=alert],.modal.show,.modal.in,[role=dialog],.swal2-popup,.bootbox,.invalid-feedback,.text-danger').filter(vis);
@@ -689,7 +689,7 @@
 
   // ---------- зонд даты: один раз открыть форму накладной, прочитать «Дата поставки» и закрыть форму ----------
   // Накладная НЕ создаётся: кнопку «Добавить товарную накладную» зонд не нажимает, форма закрывается кнопкой «Отмена».
-  window.__cgProbeTick = function(jobJson, stJson){
+  window.__cgProbeTick = function(jobJson, stJson){ window.__cgAutoLast = Date.now();
     var res;
     var st = { phase: 'order', s: {} };
     try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}
@@ -722,7 +722,7 @@
 
   // ---------- открыть заказ / накладную по номеру (для окон «Заказы» и «Накладные» приложения) ----------
   // Kotlin зовёт раз в ~0,5 с: window.__cgOpenDocTick(номер, 'orders'|'notes', stJson). Ничего, кроме открытия документа, не делает.
-  window.__cgOpenDocTick = function(num, which, stJson){
+  window.__cgOpenDocTick = function(num, which, stJson){ window.__cgAutoLast = Date.now();
     var st = { s: {} };
     try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}
     var res;
@@ -794,7 +794,7 @@
   // mode 'form' (окно «Заказы»): open (проверки, нажать «Добавить накладную … (поз.)») → hold (форма открыта, номер прочитан,
   //   ждём мини-окно: пока job.go не true, отвечаем status 'form') → fill (вписать поля, перечитать) → submit → select → done.
   // mode 'manual' (окно «Накладные»): сразу select (снять выбор, отметить запомненные товары, «Ручное оприходование (поз.)»).
-  window.__cgNoteTick = function(jobJson, stJson){
+  window.__cgNoteTick = function(jobJson, stJson){ window.__cgAutoLast = Date.now();
     var st = { s: {} };
     try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}
     var S = st.s, res;
@@ -1023,7 +1023,7 @@
   };
 
   // ---------- вход ----------
-  window.__cgAutoTick = function(jobJson, stJson){
+  window.__cgAutoTick = function(jobJson, stJson){ window.__cgAutoLast = Date.now();
     var res;
     var st = { phase: 'order', s: {} };
     try { st = JSON.parse(stJson) || st; if (!st.s) st.s = {}; } catch (x) {}

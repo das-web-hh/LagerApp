@@ -954,7 +954,7 @@
     return { text: out.slice(0, 3).join(' | ') };
   };
 
-  window.__cgRecv = function(cmd, argsJson){
+  window.__cgRecv = function(cmd, argsJson){ window.__cgAutoLast = Date.now();
     try {
       var a = {};
       try { a = argsJson ? JSON.parse(argsJson) : {}; } catch (x) {}
