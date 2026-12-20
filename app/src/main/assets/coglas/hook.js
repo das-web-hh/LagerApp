@@ -1370,6 +1370,32 @@
         }
       } catch (x) {}
     }
+    // второй способ найти строки: по подписи «Nr:» / «№:» перед номером артикула (в каждой строке позиции она одна)
+    function mark2(){
+      try {
+        var nrs = [], all = document.querySelectorAll('span,div,td,small,b,label,p');
+        for (var i = 0; i < all.length; i++) {
+          var e = all[i];
+          if (e.children.length > 0 || e.closest('.navbar,.topbar,.modal,.datepicker,[data-cgrow="2"]')) continue;
+          var t = (e.textContent || '').replace(/\s+/g, ' ').trim();
+          if (t === 'Nr:' || t === '№:' || t === 'Nr.:' || t === 'No:') nrs.push(e);
+        }
+        if (!nrs.length) return;
+        function hasBox(x){ return !!x.querySelector('input[type=checkbox],[role=checkbox],.checkbox'); }
+        nrs.forEach(function(nr){
+          var x = nr, row = null;
+          for (var k = 0; k < 12 && x.parentElement && x.parentElement !== document.body; k++) {
+            var p = x.parentElement;
+            // слишком высоко: внутри уже другая строка (другая подпись «Nr:») или вся шапка списка
+            var cnt = 0; for (var j = 0; j < nrs.length; j++) if (p.contains(nrs[j])) cnt++;
+            if (cnt > 1) break;
+            x = p;
+            if (hasBox(x) && x.querySelector('a')) row = x;
+          }
+          if (row && row.getAttribute('data-cgrow') !== '2') prep(row);
+        });
+      } catch (x) {}
+    }
     function chain(e, row, set){ while (e && e !== row) { e.setAttribute('data-cgk', '1'); e = e.parentElement; } }
     function prep(row){
       if (row.getAttribute('data-cgrow') === '2') return;
@@ -1546,14 +1572,14 @@
         if (tg.textContent !== want) tg.textContent = want;   // без лишних правок, чтобы не зациклить наблюдатель
       } catch (x) {}
     }
-    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); pal(); } }, 250); }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); mark2(); pal(); } }, 250); }
     window.__cgSetListView = function(m){
       mode = +m || 0;
       window.__cgListMode = mode;
       if (!mode) { document.documentElement.removeAttribute('data-cglv'); palClear(); css(false); if (obs) { try { obs.disconnect(); } catch (x) {} obs = null; } return; }
       css(true);
       document.documentElement.setAttribute('data-cglv', String(mode));
-      mark(); pal();
+      mark(); mark2(); pal();
       if (!obs) { try { obs = new MutationObserver(schedule); obs.observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {} }
       setTimeout(dump, 600);
     };
