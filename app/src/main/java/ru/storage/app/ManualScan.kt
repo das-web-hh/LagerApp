@@ -70,6 +70,9 @@ class ManualCounter(
     var splitRow by mutableStateOf<ItemRow?>(null)
     var splitPicking by mutableStateOf(false)
 
+    /** Палеты, которые ждут 20 секунд (круг-таймер с отменой): потом их товары добавятся сами. */
+    val pallets = mutableStateListOf<PendingPallet>()
+
     /** Активная строка каждого товара (по штрих-коду): сюда идут сканы. */
     private val active = HashMap<String, ItemRow>()
 
@@ -123,7 +126,17 @@ class ManualCounter(
             ManualHolder.syncSoon()
             return
         }
-        // новый товар в этом приёме: строка сразу, название — потом
+        // не штрих-код товара (не 8/12/13/14 цифр) — возможно, палета или коробка: спросим InfoScan
+        if (!gtinLike(code)) { scope.launch { routeNonGtin(code, external) }; return }
+        newProduct(code, external)
+    }
+
+    private fun gtinLike(c: String): Boolean = c.all { it.isDigit() } && c.length in listOf(8, 12, 13, 14)
+
+    /** Новый товар в этом приёме: строка сразу, название — потом. */
+    private fun newProduct(code: String, external: Boolean) {
+        if (rows.any { sameBarcode(it.barcode, code) }) { onScan(code, external); return }
+        val k = keyOf(code)
         val row = ItemRow("Ищу на сайте… $code", "", extra = true)
         row.barcode = code
         row.fact = "1"
@@ -151,6 +164,112 @@ class ManualCounter(
         // крупная цифра от сканера — итоговое количество товара (а не серия подряд), крупнее обычной в 1,5 раза
         try { CountAnnouncer.scanTotal(ctx, fmtQ(sum), external) } catch (e: Exception) { }
         jump(row)
+    }
+
+    /** Код не похож на штрих-код товара: товар из каталога телефона — обычный путь; иначе читаем палету с сайта. */
+    private suspend fun routeNonGtin(code: String, external: Boolean) {
+        val db = ProductDb.get(ctx)
+        val known = withContext(Dispatchers.IO) { try { db.findByBarcode(code) != null } catch (e: Exception) { false } }
+        if (known) { newProduct(code, external); return }
+        if (pallets.any { it.info.code == code }) { show("Палета $code · уже ждёт", true); return }
+        show("Палета $code …", true)
+        var info: PalletInfo? = null
+        var err = ""
+        ManualHolder.siteLock.withLock {
+            for (attempt in 0..1) {
+                try {
+                    info = withContext(Dispatchers.IO) { CoglasData.pallet(code) }
+                    err = ""
+                    break
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    err = e.message ?: "Ошибка связи с сайтом"
+                    if (attempt == 0) { CoglasWeb.wake(); delay(1000) }
+                }
+            }
+        }
+        val inf = info
+        if (inf == null) {
+            if (err.isNotEmpty()) {
+                lastError = err
+                show("Сайт не ответил · $code", false)
+                ScanFeedback.beep(false)
+            } else newProduct(code, external) // такого контейнера на сайте нет: это обычный код товара
+            return
+        }
+        handlePallet(inf)
+    }
+
+    /** Палета прочитана: догадываемся, что в ней новое. Круг-таймер — только если есть прошлое состояние и оно частично совпало. */
+    private fun handlePallet(info: PalletInfo) {
+        val now = System.currentTimeMillis()
+        val snap = PalletMemory.get(ctx, info.code)
+        val plan = PalletGuess.plan(info, snap, PalletMemory.others(ctx, info.code), now)
+        if (plan.add.isEmpty()) {
+            PalletMemory.put(ctx, PalletSnap(info.code, now, info.arrival, plan.baseline))
+            show("Палета ${info.code} · нового нет", true)
+            ScanFeedback.beep(true)
+            return
+        }
+        if (!plan.ring) { commitPallet(info, plan); return }
+        val p = PendingPallet(info, plan, now)
+        pallets.add(p)
+        Haptics.pulse(ctx, Haptics.TAP)
+        ScanFeedback.beep(true)
+        p.job = scope.launch {
+            delay(PALLET_WAIT_MS)
+            if (pallets.remove(p)) commitPallet(info, plan)
+        }
+    }
+
+    /** Кнопка «✕» в круге: эта палета не добавляется и в память не попадает. */
+    fun cancelPallet(p: PendingPallet) {
+        p.job?.cancel()
+        pallets.remove(p)
+        show("Палета ${p.info.code} · отменено", false)
+    }
+
+    /** Добавить товары палеты в список (одна строка на товар и срок), записать в журнал сканов и в память палет. */
+    private fun commitPallet(info: PalletInfo, plan: PalletPlan) {
+        scope.launch {
+            val db = ProductDb.get(ctx)
+            val hits = withContext(Dispatchers.IO) {
+                plan.add.map { l -> try { if (l.gtin.isBlank()) null else db.findByBarcode(l.gtin) } catch (e: Exception) { null } }
+            }
+            val now = System.currentTimeMillis()
+            var last: ItemRow? = null
+            for ((i, l) in plan.add.withIndex()) {
+                val prod = hits[i]
+                val name = prod?.name ?: l.name.ifBlank { l.article }
+                val article = prod?.let { it.shownArticle.ifBlank { it.article } } ?: l.article
+                val cands = rows.filter {
+                    (l.gtin.isNotBlank() && sameBarcode(it.barcode, l.gtin)) ||
+                        (l.article.isNotBlank() && it.article.trim().equals(l.article.trim(), true))
+                }
+                val target = cands.firstOrNull { it.expiry.trim() == l.expiry.trim() }
+                val row: ItemRow
+                if (target != null) {
+                    target.fact = fmtQ(parseQ(target.fact) + l.qty)
+                    row = target
+                } else {
+                    row = ItemRow(name, "", extra = true, productId = prod?.id ?: "")
+                    row.barcode = l.gtin
+                    row.article = article
+                    row.expiry = l.expiry
+                    row.fact = fmtQ(l.qty)
+                    rows.add(row)
+                    if (l.gtin.isNotBlank()) active[keyOf(l.gtin)] = row
+                }
+                scans.add(ScanEvent(now, l.gtin.ifBlank { info.code }, l.qty, name, article = article))
+                last = row
+            }
+            PalletMemory.put(ctx, PalletSnap(info.code, now, info.arrival, plan.baseline))
+            ManualHolder.syncSoon()
+            Haptics.pulse(ctx, Haptics.TAP)
+            ScanFeedback.beep(true)
+            show("Палета ${info.code} · добавлено ${plan.add.size}", true)
+            last?.let { jump(it) }
+        }
     }
 
     private suspend fun lookup(code: String) {
@@ -299,6 +418,7 @@ class ManualCounter(
 @Composable
 fun ManualCounterUi(c: ManualCounter, rows: SnapshotStateList<ItemRow>) {
     ScanBanner(c.banner)
+    PalletPendingUi(c)
     LaunchedEffect(c.banner) { if (c.banner != null) { delay(1600); c.banner = null } }
     LaunchedEffect(rows.size) { c.cleanup() }
 

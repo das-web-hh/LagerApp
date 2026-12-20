@@ -1831,6 +1831,18 @@ data class CgCard(val title: String, val lines: List<String>)
 data class CgArticle(val number: String, val name: String, val gtin: String)
 data class CgScan(val entities: List<CgCard>, val contents: List<CgCard>, val contentTotal: Int)
 
+/** Товар на палете / в коробке: артикул, название, штрих-код (GTIN/EAN), количество, срок годности дд.мм.гггг ("" — нет), партия. */
+data class PalletLine(
+    val article: String, val name: String, val gtin: String, val qty: Double,
+    val unit: String, val expiry: String, val batch: String
+) {
+    /** Что считается «одной и той же строкой»: артикул + срок + партия. */
+    val key: String get() = (article.trim() + "|" + expiry.trim() + "|" + batch.trim()).lowercase()
+}
+
+/** Палета / коробка с сайта: дата прихода на склад (если есть) и товары на ней. */
+data class PalletInfo(val code: String, val arrival: Long?, val lines: List<PalletLine>)
+
 object CoglasData {
 
     private fun apiError(status: Int, text: String): CgError = when (status) {
@@ -2278,6 +2290,90 @@ object CoglasData {
     }
 
     // ---------------- Infoscan ----------------
+
+    /** Палета / коробка по коду (InfoScan): только товары на ней. null — такого контейнера на сайте нет. Читается постранично по 50. */
+    suspend fun pallet(code: String): PalletInfo? {
+        val body = JSONObject()
+            .put("Barcode", code)
+            .put("BarcodeConfigurationName", JSONObject.NULL)
+            .put("IncludeAllBarcodeInfos", false)
+            .toString()
+        val txt = call("Warehouse.Forms.InfoScan.LayoutItems.InfoScan.Actions.GetEntitiesFromBarcode", body, retry = true)
+        var unitId = -1L
+        var arrival: Long? = null
+        parsing {
+            val ents = JSONObject(txt).optJSONObject("Result")?.optJSONArray("Entities")
+            if (ents != null) {
+                for (i in 0 until ents.length()) {
+                    val e = ents.getJSONObject(i)
+                    if (e.str("EntityType").endsWith("StorageUnit") && !e.isNull("EquipmentTypeId")) {
+                        unitId = e.optLong("Id")
+                        arrival = isoMillis(e.optJSONObject("Calculated")?.str("GoodsInDate") ?: "")
+                        break
+                    }
+                }
+            }
+        }
+        if (unitId < 0) return null
+        val byKey = LinkedHashMap<String, PalletLine>()
+        var skip = 0
+        var guard = 0
+        while (guard++ < 40) {
+            val reqBody = JSONObject()
+                .put("ConsiderAllBlockingKindsForCalculatedQuantities", true)
+                .put("Id", unitId)
+                .put(
+                    "SearchRequest", JSONObject()
+                        .put("SortConfigurationKey", JSONObject.NULL)
+                        .put("InvertSorting", false)
+                        .put("CancelSearchRequestIfAbortedByClient", true)
+                        .put("Skip", skip)
+                        .put("Top", 50)
+                ).toString()
+            val page = call("Equipment.Forms.EquipmentDetails.LayoutItems.EquipmentContent.Actions.Search", reqBody, retry = true)
+            var got = 0
+            var total = 0
+            parsing {
+                val pr = JSONObject(page).optJSONObject("PageResult")
+                total = pr?.optInt("Total") ?: 0
+                val items = pr?.optJSONArray("Items")
+                if (items != null) {
+                    got = items.length()
+                    for (i in 0 until items.length()) {
+                        val l = palletLine(items.getJSONObject(i)) ?: continue
+                        val old = byKey[l.key]
+                        byKey[l.key] = if (old == null) l else old.copy(qty = old.qty + l.qty)
+                    }
+                }
+            }
+            skip += got
+            if (got == 0 || skip >= total) break
+        }
+        return PalletInfo(code, arrival, byKey.values.toList())
+    }
+
+    private fun palletLine(q: JSONObject): PalletLine? {
+        val art = q.optJSONObject("Calculated")?.optJSONObject("Article") ?: return null
+        if (q.isNull("Quantity")) return null
+        val qty = q.optDouble("Quantity")
+        if (qty <= 0.0) return null
+        val number = art.str("Number")
+        val name = art.str("Name")
+        if (number.isEmpty() && name.isEmpty()) return null
+        return PalletLine(
+            article = number, name = name.ifEmpty { number }, gtin = art.str("GTIN"), qty = qty,
+            unit = unitName(art.optJSONObject("Calculated")?.optJSONObject("QuantityUnit")),
+            expiry = fmtDate(q.str("ExpirationDate")), batch = q.str("Batch")
+        )
+    }
+
+    private fun isoMillis(s: String): Long? {
+        if (s.isEmpty()) return null
+        return try {
+            val clean = s.replace(Regex("\\.\\d+Z$"), "Z")
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(clean)?.time
+        } catch (e: Exception) { null }
+    }
 
     suspend fun infoscan(code: String): CgScan {
         val body = JSONObject()
