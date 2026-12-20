@@ -113,7 +113,11 @@ class ManualCounter(
     val unresolved: Int get() = unknown.size + offline.size
 
     /** Код от сканера (Bluetooth, поле поиска, камера). */
-    fun onScan(raw: String, external: Boolean = false) {
+    /**
+     * palletOnly — номер набран руками и подтверждён Enter: проверяем палету/коробку; если такой нет на сайте, строку товара не заводим.
+     * done(true) — код принят (строка поиска очищается), done(false) — не найден (поиск остаётся как был).
+     */
+    fun onScan(raw: String, external: Boolean = false, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null) {
         val code = raw.trim()
         if (code.isEmpty()) return
         val k = keyOf(code)
@@ -124,11 +128,13 @@ class ManualCounter(
             count(row, external)
             scans.add(ScanEvent(System.currentTimeMillis(), code, 1.0, ScanLog.nameOf(row), article = row.article.trim()))
             ManualHolder.syncSoon()
+            done?.invoke(true)
             return
         }
         // не штрих-код товара (не 8/12/13/14 цифр) — возможно, палета или коробка: спросим InfoScan
-        if (!gtinLike(code)) { scope.launch { routeNonGtin(code, external) }; return }
+        if (!gtinLike(code)) { scope.launch { routeNonGtin(code, external, palletOnly, done) }; return }
         newProduct(code, external)
+        done?.invoke(true)
     }
 
     private fun gtinLike(c: String): Boolean = c.all { it.isDigit() } && c.length in listOf(8, 12, 13, 14)
@@ -167,11 +173,11 @@ class ManualCounter(
     }
 
     /** Код не похож на штрих-код товара: товар из каталога телефона — обычный путь; иначе читаем палету с сайта. */
-    private suspend fun routeNonGtin(code: String, external: Boolean) {
+    private suspend fun routeNonGtin(code: String, external: Boolean, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null) {
         val db = ProductDb.get(ctx)
         val known = withContext(Dispatchers.IO) { try { db.findByBarcode(code) != null } catch (e: Exception) { false } }
-        if (known) { newProduct(code, external); return }
-        if (pallets.any { it.info.code == code }) { show("Палета $code · уже ждёт", true); return }
+        if (known) { newProduct(code, external); done?.invoke(true); return }
+        if (pallets.any { it.info.code == code }) { show("Палета $code · уже ждёт", true); done?.invoke(true); return }
         show("Палета $code …", true)
         var info: PalletInfo? = null
         var err = ""
@@ -194,10 +200,15 @@ class ManualCounter(
                 lastError = err
                 show("Сайт не ответил · $code", false)
                 ScanFeedback.beep(false)
-            } else newProduct(code, external) // такого контейнера на сайте нет: это обычный код товара
+                done?.invoke(false)
+            } else if (palletOnly) {
+                show("Палета $code не найдена", false)
+                done?.invoke(false)
+            } else { newProduct(code, external); done?.invoke(true) } // такого контейнера на сайте нет: это обычный код товара
             return
         }
         handlePallet(inf)
+        done?.invoke(true)
     }
 
     /** Палета прочитана: догадываемся, что в ней новое. Круг-таймер — только если есть прошлое состояние и оно частично совпало. */

@@ -370,7 +370,12 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
             },
             onScan = { scanning = true },
             placeholder = "Поиск",
-            multilinePaste = true
+            multilinePaste = true,
+            // номер палеты или коробки, набранный руками: Enter — проверить на сайте (InfoScan) и принять товары по тому же алгоритму, что и скан
+            onSubmit = {
+                val c = query.trim()
+                if (c.length >= 4 && c.all { it.isDigit() }) counter.onScan(c, external = false, palletOnly = true) { ok -> if (ok) query = "" }
+            }
         )
         if (message.isNotBlank()) {
             Text(message, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
@@ -672,7 +677,9 @@ fun SearchBar(
     onScan: () -> Unit,
     placeholder: String = "Артикул, название или штрих-код",
     /** true — поле принимает вставку из нескольких строк (приём из ИИ); выглядит так же, Enter не делает перенос */
-    multilinePaste: Boolean = false
+    multilinePaste: Boolean = false,
+    /** Enter / «Поиск» на клавиатуре */
+    onSubmit: (() -> Unit)? = null
 ) {
     Row(
         Modifier.fillMaxWidth()
@@ -698,7 +705,8 @@ fun SearchBar(
                 onValueChange = onChange,
                 singleLine = !multilinePaste,
                 maxLines = if (multilinePaste) 1 else Int.MAX_VALUE,
-                keyboardOptions = if (multilinePaste) KeyboardOptions(imeAction = ImeAction.Search) else KeyboardOptions.Default,
+                keyboardOptions = if (multilinePaste || onSubmit != null) KeyboardOptions(imeAction = ImeAction.Search) else KeyboardOptions.Default,
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onSubmit?.invoke() }),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier.fillMaxWidth()
