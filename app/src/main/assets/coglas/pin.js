@@ -66,13 +66,11 @@
     var vw = vv ? vv.width : lw;
     var ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
     var k = vw / lw;
-    // поисковик сайта (sitesearch.js) стоит на самом верху, тогда шапка — сразу под ним
-    var top = (window.__cgSearchH || 0) * k;
-    bar.style.setProperty('transform', 'translate(' + ox + 'px,' + (oy + top) + 'px) scale(' + k + ')', 'important');
+    bar.style.setProperty('transform', 'translate(' + ox + 'px,' + oy + 'px) scale(' + k + ')', 'important');
     // размеры для раскрытого меню (в пикселях страницы: шапка масштабируется на k)
     var vh = vv ? vv.height : window.innerHeight;
     bar.style.setProperty('--cgW', lw + 'px');
-    bar.style.setProperty('--cgVH', Math.max(120, Math.round(vh / (k || 1) - bar.offsetHeight - (window.__cgSearchH || 0))) + 'px');
+    bar.style.setProperty('--cgVH', Math.max(120, Math.round(vh / (k || 1) - bar.offsetHeight)) + 'px');
     try {
       [].slice.call(bar.querySelectorAll('.profile,.dropdown-menu')).forEach(function(e){
         if (e.hasAttribute('data-cgfix')) return;

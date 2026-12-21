@@ -185,23 +185,9 @@
       else { Object.keys(h).forEach(function(k){ capture(k, h[k]); }); }
     } catch (e) {}
   }
-  // Сайт открыл заказ (Bestellung) или накладную (Lieferschein): первый запрос позиций несёт ParentId записи.
-  // Приложение читает все позиции записи само (по 100 штук), список страниц по 50 ему не нужен.
-  var RX_REC = /actionKey=(GoodsInOrder|DeliveryNote)\.Forms\.\1\.LayoutItems\.Positions\.Actions\.Search/;
-  function cgRec(url, body, own){
-    try {
-      if (own || !window.WmsBridge || !window.WmsBridge.recordOpen) return;
-      var m = RX_REC.exec(String(url));
-      if (!m) return;
-      var pid = /"ParentId"\s*:\s*"?(\d+)/.exec(body || '');
-      if (!pid) return;
-      window.WmsBridge.recordOpen(m[1] === 'GoodsInOrder' ? 'orders' : 'notes', pid[1]);
-    } catch (e) {}
-  }
   window.__wmsCall = function(id, method, url, body){
     try {
       var x = new XMLHttpRequest();
-      x.__cgOwn = true;   // свой запрос приложения: не считается «окном, открытым на сайте»
       x.open(method, url, true);
       x.setRequestHeader('Content-Type', 'application/json');
       x.setRequestHeader('Accept', 'application/json, text/plain, */*');
@@ -242,7 +228,6 @@
       var body = (init && typeof init.body === 'string') ? init.body : '';
       var hd = hn(init && init.headers);
       hc(init && init.headers);
-      cgRec(url, body, false);
       return of.apply(this, arguments).then(function(r){
         try {
           r.clone().text().then(function(t){ send(method, url, r.status, body, t, hd); })
@@ -257,7 +242,6 @@
   XMLHttpRequest.prototype.setRequestHeader = function(k, v){ (this.__h = this.__h || []).push(k); capture(k, v); return xh.apply(this, arguments); };
   XMLHttpRequest.prototype.send = function(b){
     var x = this; var body = (typeof b === 'string') ? b : '';
-    cgRec(x.__u, body, x.__cgOwn);
     x.addEventListener('loadend', function(){
       var t = '';
       try { if (x.responseType === '' || x.responseType === 'text') t = x.responseText; } catch (e) {}
@@ -671,7 +655,7 @@
     async function pickRow(idx){
       var cb = rowChecks()[idx];
       if (!cb) return { v: 'nopick' };
-      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'center' }); } catch (x) {}
+      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
       if (!isChecked(cb)) {
         var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
         try { host.click(); } catch (x) { tap(host); }
@@ -687,47 +671,6 @@
     function retryCode(code){
       try { if (curId == null && window.WmsBridge.scanRetry) window.WmsBridge.scanRetry(String(code).replace(/^@A:/, '')); } catch (x) {}
     }
-    // позиция уже была в списке страницы и отмечена без набора в фильтр: теперь код ставится и в фильтр — на экране остаётся только этот товар
-    // (отметка при этом сохраняется; поле очищается лишь следующим сканом, который ставит туда новый код)
-    async function showOnlyFiltered(code, bySearch){
-      try {
-        var inp = bySearch ? searchInput() : gtinInput();
-        if (!inp && !bySearch) {
-          var opened = await openFilter();
-          if (opened) inp = await waitFor(gtinInput, 3000, 100);
-        }
-        if (!inp) inp = searchInput();
-        if (!inp) return;
-        if (String(inp.value || '').trim() === String(code)) return;
-        // чужой фильтр (строка поиска вместе с GTIN) мешает — очищаем
-        var other = (inp === searchInput()) ? gtinInput() : searchInput();
-        if (other && other !== inp && other.value) {
-          var ocb = clearBtn(other);
-          if (ocb) { try { ocb.click(); } catch (x) { tap(ocb); } await sleep(150); }
-          if (other.value) { setVal(other, ''); pressEnter(other); }
-          await sleep(250);
-        }
-        if (inp.value) {
-          var cb0 = clearBtn(inp);
-          if (cb0) { try { cb0.click(); } catch (x) { tap(cb0); } await sleep(120); }
-          if (inp.value) { setVal(inp, ''); pressEnter(inp); }
-          await sleep(300);
-          inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
-        }
-        await tapField(inp);
-        await typeInto(inp, String(code));
-        pressEnter(inp);
-        try { inp.blur(); } catch (x) {}
-        window.__wmsAllowFocus = false;
-        var t0 = Date.now(), last = '', since = Date.now();
-        while (Date.now() - t0 < 12000) {
-          await sleep(100);
-          var sig = String(total());
-          if (sig !== last) { last = sig; since = Date.now(); continue; }
-          if (Date.now() - since >= 700) break;
-        }
-      } catch (x) {}
-    }
     async function run(code, art){
       window.__wmsAllowFocus = false;
       // «@A:артикул» — у товара нет штрихкода: ищем его по артикулу в общей строке поиска окна
@@ -740,24 +683,7 @@
         if (l.length === 1) { cb = l[0]; verdict = 'one'; localHit = true; }
         return localHit;
       }
-      // До 50 позиций: приложение находит строку само, код на сайт не вводится.
-      // Больше 50 — код идёт в строку фильтра «Artikel GTIN».
-      async function trySmall(){
-        var t = total();
-        if (t === null || t > 50) return;
-        if (rowChecks().length < t) {
-          // на странице показаны не все позиции: включаем «50»
-          var b50 = [].slice.call(document.querySelectorAll('button,a,li,span')).filter(function(e){
-            return vis(e) && e.children.length === 0 && txt(e) === '50';
-          })[0];
-          if (!b50) return;
-          b50.click();
-          await waitFor(function(){ return rowChecks().length >= t; }, 5000, 100);
-        }
-        tryLocal();
-      }
-      var g0 = gtinInput(), s0 = searchInput();
-      if (!(g0 && g0.value) && !(s0 && s0.value)) await trySmall();
+      tryLocal();
       if (!localHit) {
       // прошлый поиск другого вида мешает новому (фильтр GTIN и строка поиска действуют вместе): очищаем «чужое» поле
       try {
@@ -795,9 +721,9 @@
         inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
       }
       var base = total();
-      await trySmall();   // после очистки фильтра виден весь список
       // если позиция с этим кодом уже есть в списке на странице (в заказе мало позиций) — отмечаем её сразу, без набора в фильтр:
       // так находится и товар, у которого сайт не находит код через фильтр «Artikel GTIN»
+      tryLocal();   // список уже без чужого фильтра: ещё раз ищем среди показанных позиций
       if (!localHit) {
       // одно нажатие на строку, потом набор кода
       await tapField(inp);
@@ -827,18 +753,6 @@
       }
       }
       }
-      if (verdict === 'zero' && !localHit && /^\d{8,14}$/.test(String(code)) && typeof inp !== 'undefined' && inp) {
-        // сайт по этому коду ничего не нашёл — снимаем фильтр и смотрим среди показанных позиций (запасной путь, до 50 строк)
-        try {
-          var bf = total();
-          var cbz = clearBtn(inp);
-          if (cbz) { try { cbz.click(); } catch (x) { tap(cbz); } await sleep(120); }
-          if (inp.value) { setVal(inp, ''); pressEnter(inp); }
-          await waitFor(function(){ var t = total(); return t !== null && t !== bf; }, 5000, 80);
-          await sleep(300);
-          tryLocal();
-        } catch (x) {}
-      }
       if (verdict === 'zero') {
         lastRes = { v: 'zero' };
         if (curId == null) { try { window.WmsBridge.scanVerdict(String(code), false); } catch (x) {} toast('Товар с кодом ' + code + ' не найден'); }
@@ -851,7 +765,7 @@
         return false;
       }
       if (!cb) { lastRes = { v: 'timeout' }; retryCode(code); toast('Сайт не успел найти товар по коду ' + code + ' за 30 секунд. Галочка не поставлена.'); return false; }
-      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'center' }); } catch (x) {}
+      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
       if (!isChecked(cb)) {
         var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
         try { host.click(); } catch (x) { tap(host); }
@@ -969,8 +883,6 @@
   // ---------- кнопка сканера приложения: нажать значок сканера на странице сайта, как человек ----------
   // Возвращает 'clicked', если на странице нашёлся значок сканера (рядом с надписью «Готово к сканированию» и т.п.) и он нажат.
   window.__cgClickSiteScan = function(){
-    // на форме перемещения значок сканера сайта не нажимаем: сразу открывается сканер приложения
-    try { if (window.__cgTransferForm && window.__cgTransferForm()) return 'transfer'; } catch (e) {}
     try {
       function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
       function txt(e){ return ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim(); }
@@ -1035,10 +947,8 @@
   };
 
   window.__cgScanResult = function(code){
-    // форма перемещения: код вводится через значок клавиатуры и галочку (scanctx.js)
-    try { if (window.__cgTransferScan && window.__cgTransferScan(code)) return 'ok'; } catch (e) {}
     try {
-      if (!window.__cgRecvActive && window.WmsBridge && window.WmsBridge.gtinOn && window.WmsBridge.gtinOn() && window.__cgIsOrder && (window.__cgIsOrder() || (window.__cgScanCtx && window.__cgScanCtx() === 'note'))) {
+      if (!window.__cgRecvActive && window.WmsBridge && window.WmsBridge.gtinOn && window.WmsBridge.gtinOn() && window.__cgIsOrder && window.__cgIsOrder()) {
         window.__cgGtinFlow(code);
         return 'ok';
       }
@@ -2029,75 +1939,6 @@
     }, true);
   })();
 
-  // ---------- код из поиска списка («Bestellungen» / «Lieferscheine») переходит в открытую запись ----------
-  // Отсканировали код в списке, нашлись заказы / накладные, нажали на один из них — в открывшемся окне код встаёт сам, там же, куда его ставит оранжевая
-  // кнопка сканера (фильтр «Artikel: GTIN» в заказе, строка поиска в накладной). Один раз при каждом открытии; потом сканы работают как обычно.
-  (function(){
-    if (window.__cgCarryInit) return;
-    window.__cgCarryInit = true;
-    var carry = null, tries = 0, timer = 0;
-    function nt(e){ return String((e && (e.textContent || '')) || '').replace(/[\u00AD\u200B]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
-    function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
-    function hasKopf(){
-      var all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p,a,li,h1,h2,h3,h4,h5,h6');
-      for (var i = 0; i < all.length; i++) if (all[i].children.length === 0 && nt(all[i]) === 'kopf') return true;
-      return false;
-    }
-    function searchInput(){
-      var ins = document.querySelectorAll('input');
-      for (var i = 0; i < ins.length; i++) {
-        var p = (ins[i].getAttribute('placeholder') || '').trim().toLowerCase();
-        if (p === 'suche' && vis(ins[i])) return ins[i];
-      }
-      return null;
-    }
-    function ready(){
-      var bs = document.querySelectorAll('button,a.btn,.btn');
-      for (var i = 0; i < bs.length; i++) {
-        var t = nt(bs[i]);
-        if (t.indexOf('alle auswählen auf aktueller seite') >= 0 || t.indexOf('vereinnahmung') >= 0 || t.indexOf('hinzufügen (pos)') >= 0) return true;
-      }
-      return false;
-    }
-    function inResultRow(t){
-      var x = t;
-      for (var k = 0; k < 8 && x && x !== document.body; k++, x = x.parentElement) {
-        if (/EB\d{7}/i.test(x.textContent || '') && x.getElementsByTagName('*').length < 200) return true;
-      }
-      return false;
-    }
-    function run(){
-      try {
-        if (!carry || carry.done) return;
-        var now = Date.now();
-        if (now - carry.t > 20000 || now - (window.__cgAutoLast || 0) < 30000) { carry = null; return; }
-        if (now - carry.t < 600 || !hasKopf() || !searchInput() || !ready()) return;
-        // через приложение: первый скан считается как 1, следующий такой же будет 2
-        carry.done = true;
-        window.WmsBridge.carryScan(carry.code);
-      } catch (x) {}
-    }
-    function schedule(){ if (!carry || carry.done) return; clearTimeout(timer); timer = setTimeout(run, 400); }
-    document.addEventListener('click', function(ev){
-      try {
-        if (!ev.isTrusted) return;
-        var t = ev.target;
-        if (!t || !t.closest || !t.closest('a,button,.btn,[role=button]')) return;
-        if (hasKopf() || !inResultRow(t)) return;                  // нажали на найденную запись в списке
-        var si = searchInput();
-        var code = si ? String(si.value || '').trim() : '';
-        // код может стоять и в строке фильтра «Artikel GTIN»
-        if (!/^\d{8,14}$/.test(code)) code = [].slice.call(document.querySelectorAll('input')).filter(vis)
-          .map(function(i){ return String(i.value || '').trim(); }).filter(function(v){ return /^\d{8,14}$/.test(v); })[0] || '';
-        if (!/^\d{8,14}$/.test(code)) return;                      // только штрих-код, не номер заказа
-        carry = { code: code, t: Date.now(), done: false };
-        tries = 0;
-        schedule();
-      } catch (x) {}
-    }, true);
-    try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
-  })();
-
   // ---------- тёмная тема сайта ----------
   // Вся страница переворачивается по яркости (белое -> тёмное, чёрный текст -> светлый) с сохранением оттенков (hue-rotate 180),
   // затем сразу же «возвращается» всё, что переворачивать нельзя: картинки, фото, видео, штрихкоды (canvas), фоны-картинки.
@@ -2545,87 +2386,4 @@
       return p;
     };
   } catch (x) {}
-})();
-
-// ---------- кнопка «Buchen» / «Провести»: приложение узнаёт, что она есть на странице, и держит её копию на самом верху экрана ----------
-// Копия — не кнопка сайта, а свой блок: настоящая кнопка остаётся на месте, копия при нажатии нажимает её.
-// Вертикальный экран: копия стоит сразу под шапкой сайта (шапка закреплена наверху), горизонтальный: в самом верху.
-(function(){
-  if (window.__cgBuchenWatch) return;
-  window.__cgBuchenWatch = true;
-  var last = null, miss = 0, pinEl = null, real = null;
-  function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
-  function btnText(e){ return String(e.innerText || e.textContent || e.value || '').replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim(); }
-  function findBuchen(){
-    try {
-      var b = [].slice.call(document.querySelectorAll('button,a.btn,[role=button],input[type=button],input[type=submit]'));
-      for (var i = 0; i < b.length; i++) {
-        if (!vis(b[i])) continue;
-        if (/^(buchen|провести|проводить)$/i.test(btnText(b[i]))) return b[i];
-      }
-    } catch (x) {}
-    return null;
-  }
-  function isDisabled(e){
-    try { return !!e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className)) || e.getAttribute('aria-disabled') === 'true'; } catch (x) { return false; }
-  }
-  function removePin(){ try { if (pinEl) pinEl.remove(); } catch (x) {} pinEl = null; real = null; }
-  // та же подгонка под масштаб страницы, что у шапки сайта (pin.js)
-  function placePin(){
-    if (!pinEl || !pinEl.isConnected) return;
-    try {
-      var bar = document.querySelector('[data-cgpin]');
-      var vv = window.visualViewport;
-      var lw = document.documentElement.clientWidth || window.innerWidth;
-      var vw = vv ? vv.width : lw;
-      var ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
-      var k = vw / lw;
-      pinEl.style.setProperty('top', ((bar ? bar.offsetHeight : 0) + (window.__cgSearchH || 0)) + 'px', 'important');
-      pinEl.style.setProperty('transform', 'translate(' + ox + 'px,' + oy + 'px) scale(' + k + ')', 'important');
-    } catch (x) {}
-  }
-  function syncPin(el){
-    if (!el) { removePin(); return; }
-    real = el;
-    if (!pinEl || !pinEl.isConnected) {
-      pinEl = document.createElement('div');
-      pinEl.id = '__cgBuchenPin';
-      pinEl.addEventListener('click', function(ev){
-        ev.preventDefault(); ev.stopPropagation();
-        if (!real || !real.isConnected || isDisabled(real)) return;
-        try { real.scrollIntoView({ block: 'center' }); } catch (x) {}
-        try { real.click(); } catch (x) {}
-      }, true);
-      (document.body || document.documentElement).appendChild(pinEl);
-    }
-    var cs = getComputedStyle(el);
-    var bg = cs.backgroundColor;
-    if (!bg || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)|transparent/.test(bg)) bg = '#28a745';
-    var dis = isDisabled(el);
-    pinEl.textContent = btnText(el);
-    pinEl.style.cssText = 'position:fixed!important;left:0!important;right:0!important;margin:0!important;height:44px!important;' +
-      'display:flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;' +
-      'z-index:2147482999!important;transform-origin:0 0!important;font:600 18px/1 sans-serif!important;letter-spacing:.3px;' +
-      'color:' + (cs.color || '#fff') + '!important;background:' + bg + '!important;border-bottom:2px solid rgba(0,0,0,.25)!important;' +
-      'opacity:' + (dis ? '.5' : '1') + '!important;user-select:none;-webkit-user-select:none;touch-action:manipulation;cursor:pointer;';
-    placePin();
-  }
-  var raf = 0;
-  function sched(){ if (raf) return; raf = requestAnimationFrame(function(){ raf = 0; placePin(); }); }
-  try {
-    window.addEventListener('scroll', sched, true);
-    window.addEventListener('resize', sched);
-    if (window.visualViewport) { window.visualViewport.addEventListener('scroll', sched); window.visualViewport.addEventListener('resize', sched); }
-  } catch (x) {}
-  setInterval(function(){
-    try {
-      if (document.visibilityState === 'hidden') return;
-      var el = findBuchen(), now = !!el;
-      // кнопка могла пропасть на миг, пока сайт перерисовывает страницу: «нет» принимаем после двух проверок подряд
-      if (!now && last === true && ++miss < 2) return;
-      miss = 0;
-      syncPin(el);
-      if (window.WmsBridge && window.WmsBridge.buchenPresent && now !== last) { last = now; window.WmsBridge.buchenPresent(now); }
-    } catch (x) {}
-  }, 600);
 })();

@@ -85,9 +85,6 @@ object ScanSession {
         }
     }
 
-    /** Артикул и название кода известны из прочитанного списка записи. */
-    fun refineCode(ctx: Context, code: String, article: String, name: String) = refine(ctx, code.trim(), article, name)
-
     /** Сайт нашёл товар: «артикул, название» — уточняем последний отсканированный код (если скан был недавно). */
     fun refineLast(ctx: Context, text: String) {
         if (lastCode.isEmpty() || System.currentTimeMillis() - lastAt > 20000) return

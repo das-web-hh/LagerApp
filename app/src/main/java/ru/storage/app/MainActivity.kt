@@ -99,12 +99,6 @@ class MainActivity : FragmentActivity() {
         AppLock.touch()
     }
 
-    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-        // касание экрана убирает большое число после скана; само нажатие работает как обычно
-        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) OrderScan.hideBig()
-        return super.dispatchTouchEvent(event)
-    }
-
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         AppLock.touch()
         if (!AppGuard.blocked && !VerGuard.isBlocked && BtScan.onKey(this, event)) return true
