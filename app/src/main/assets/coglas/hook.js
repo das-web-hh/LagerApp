@@ -671,6 +671,47 @@
     function retryCode(code){
       try { if (curId == null && window.WmsBridge.scanRetry) window.WmsBridge.scanRetry(String(code).replace(/^@A:/, '')); } catch (x) {}
     }
+    // позиция уже была в списке страницы и отмечена без набора в фильтр: теперь код ставится и в фильтр — на экране остаётся только этот товар
+    // (отметка при этом сохраняется; поле очищается лишь следующим сканом, который ставит туда новый код)
+    async function showOnlyFiltered(code, bySearch){
+      try {
+        var inp = bySearch ? searchInput() : gtinInput();
+        if (!inp && !bySearch) {
+          var opened = await openFilter();
+          if (opened) inp = await waitFor(gtinInput, 3000, 100);
+        }
+        if (!inp) inp = searchInput();
+        if (!inp) return;
+        if (String(inp.value || '').trim() === String(code)) return;
+        // чужой фильтр (строка поиска вместе с GTIN) мешает — очищаем
+        var other = (inp === searchInput()) ? gtinInput() : searchInput();
+        if (other && other !== inp && other.value) {
+          var ocb = clearBtn(other);
+          if (ocb) { try { ocb.click(); } catch (x) { tap(ocb); } await sleep(150); }
+          if (other.value) { setVal(other, ''); pressEnter(other); }
+          await sleep(250);
+        }
+        if (inp.value) {
+          var cb0 = clearBtn(inp);
+          if (cb0) { try { cb0.click(); } catch (x) { tap(cb0); } await sleep(120); }
+          if (inp.value) { setVal(inp, ''); pressEnter(inp); }
+          await sleep(300);
+          inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
+        }
+        await tapField(inp);
+        await typeInto(inp, String(code));
+        pressEnter(inp);
+        try { inp.blur(); } catch (x) {}
+        window.__wmsAllowFocus = false;
+        var t0 = Date.now(), last = '', since = Date.now();
+        while (Date.now() - t0 < 12000) {
+          await sleep(100);
+          var sig = String(total());
+          if (sig !== last) { last = sig; since = Date.now(); continue; }
+          if (Date.now() - since >= 700) break;
+        }
+      } catch (x) {}
+    }
     async function run(code, art){
       window.__wmsAllowFocus = false;
       // «@A:артикул» — у товара нет штрихкода: ищем его по артикулу в общей строке поиска окна
@@ -683,7 +724,6 @@
         if (l.length === 1) { cb = l[0]; verdict = 'one'; localHit = true; }
         return localHit;
       }
-      tryLocal();
       if (!localHit) {
       // прошлый поиск другого вида мешает новому (фильтр GTIN и строка поиска действуют вместе): очищаем «чужое» поле
       try {
@@ -723,7 +763,6 @@
       var base = total();
       // если позиция с этим кодом уже есть в списке на странице (в заказе мало позиций) — отмечаем её сразу, без набора в фильтр:
       // так находится и товар, у которого сайт не находит код через фильтр «Artikel GTIN»
-      tryLocal();   // список уже без чужого фильтра: ещё раз ищем среди показанных позиций
       if (!localHit) {
       // одно нажатие на строку, потом набор кода
       await tapField(inp);
@@ -752,6 +791,18 @@
         }
       }
       }
+      }
+      if (verdict === 'zero' && !localHit && /^\d{8,14}$/.test(String(code)) && typeof inp !== 'undefined' && inp) {
+        // сайт по этому коду ничего не нашёл — снимаем фильтр и смотрим среди показанных позиций (запасной путь, до 50 строк)
+        try {
+          var bf = total();
+          var cbz = clearBtn(inp);
+          if (cbz) { try { cbz.click(); } catch (x) { tap(cbz); } await sleep(120); }
+          if (inp.value) { setVal(inp, ''); pressEnter(inp); }
+          await waitFor(function(){ var t = total(); return t !== null && t !== bf; }, 5000, 80);
+          await sleep(300);
+          tryLocal();
+        } catch (x) {}
       }
       if (verdict === 'zero') {
         lastRes = { v: 'zero' };
