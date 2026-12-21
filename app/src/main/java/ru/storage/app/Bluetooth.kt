@@ -65,6 +65,9 @@ object BtScan {
      */
     @Volatile var lenient = false
 
+    /** На сайте открыта панель «Bereit zum scannen» окна подсчёта (сообщает страница). */
+    @Volatile var palletPanel = false
+
     @Volatile private var app: Context? = null
     private var lastSkipToast = 0L
 
@@ -93,7 +96,8 @@ object BtScan {
         val digitsOnly = c.length in 8..14 && c.all { it in '0'..'9' }
         // номер палеты: 4–7 цифр (например 02389) — принимается всегда, кроме окна проверки Bluetooth
         val palletLike = c.length in 4..7 && c.all { it in '0'..'9' }
-        if (!ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
+        val forPanel = palletPanel && handler != null && !testing && c.length in 4..30 && c.all { it in '0'..'9' }
+        if (!forPanel && !ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
             log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
             while (log.size > 30) log.removeAt(log.size - 1)
             version++

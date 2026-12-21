@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,7 +243,10 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         CoglasWeb.camResult(it)
     }
+    // долгое нажатие на кнопку сканера в шапке сайта — то же, что «Скан накладной» в «Приёме товаров»
+    val dayDocScan = rememberUpdatedState(rememberDayDocScanner(Session.displayName))
     DisposableEffect(Unit) {
+        CoglasWeb.onSiteDocScan = { dayDocScan.value() }
         CoglasWeb.camLauncher = { camLauncher.launch(Manifest.permission.CAMERA) }
         CoglasWeb.onSiteScan = { scanFor = "site" }
         CoglasWeb.bridge.onPickDate = { initial, label -> datePick = initial to label }
@@ -252,6 +256,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             CoglasWeb.landscape = false
             CoglasAuto.close()
             CoglasWeb.onSiteScan = null
+            CoglasWeb.onSiteDocScan = null
             CoglasWeb.bridge.onPickDate = null
             CoglasWeb.scanClosed()
             CoglasWeb.camLauncher = null
@@ -333,7 +338,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                     if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
                     else WorkLists.setQuery(mode, code)
                 } else {
-                    CoglasWeb.deliverScan(code)
+                    CoglasWeb.deliverExternal(code)
                     try { OrderRecv.afterSiteScan(ctx, code) } catch (e: Exception) { }
                 }
             }

@@ -258,6 +258,20 @@ class CgBridge {
         main.post { CoglasWeb.requestScanSmart() }
     }
 
+    /** Долгое нажатие на кнопку сканера в шапке сайта: скан документа дня. */
+    @JavascriptInterface
+    fun scanDoc() {
+        if (quiet) return
+        main.post { CoglasWeb.onSiteDocScan?.invoke() }
+    }
+
+    /** На окне подсчёта открыта панель «Bereit zum scannen»: внешний сканер принимает любой цифровой код (и длинный номер палеты). */
+    @JavascriptInterface
+    fun codePanel(open: Boolean) {
+        if (quiet) return
+        BtScan.palletPanel = open
+    }
+
     /** Включён вид «ПК»: страница читает это при загрузке и ставит ширину окна как у монитора. */
     @JavascriptInterface
     fun desktopOn(): Boolean = desktopMode
@@ -526,6 +540,7 @@ object CoglasWeb {
         } catch (e: Exception) { }
     }
     var onSiteScan: (() -> Unit)? = null
+    var onSiteDocScan: (() -> Unit)? = null
     private var scanOpen = false
     private var snapToken = 0
 
@@ -757,6 +772,14 @@ object CoglasWeb {
                 }
             }
         }.start()
+    }
+
+    /** Код с внешнего сканера: если на окне подсчёта ждёт панель «Bereit zum scannen», вводим в неё; иначе обычный путь. */
+    fun deliverExternal(code: String) {
+        val clean = code.trim()
+        runJs("window.__cgPanelScan ? window.__cgPanelScan(" + JSONObject.quote(clean) + ") : 'no'") { r ->
+            if (r != "ok") deliverScan(clean)
+        }
     }
 
     fun carryScan(code: String) {

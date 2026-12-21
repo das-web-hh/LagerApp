@@ -65,7 +65,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 /*
  * Защита приложения:
  *  1) обязательный PIN (цифровая клавиатура) у обычных пользователей, по желанию графический ключ и биометрия / пароль телефона;
- *  2) блокировка после 30 минут без действий (и при каждом холодном запуске);
+ *  2) блокировка после 15 минут без действий (и при каждом холодном запуске);
  *  3) информирование о работе с данными (две галочки) — до первого входа в главное окно;
  *  4) доступ только в рабочее время (по серверному времени) и не дальше N км от рабочей точки (задаёт администратор).
  * Администратор от пунктов 3 и 4 освобождён; PIN для него необязателен.
@@ -80,7 +80,7 @@ object AppGuard {
 
     fun onResume(ctx: Context) {
         val u = Session.user
-        if (u != null && AppLock.hasLock(ctx, u.login) && AppLock.idleExpired()) AppLock.locked = true
+        if (u != null && AppLock.protects(ctx, u) && AppLock.idleExpired()) AppLock.locked = true
         resumeTick++
     }
 }
@@ -93,7 +93,7 @@ sealed class LockResult {
 }
 
 object AppLock {
-    const val IDLE_MS = 30 * 60_000L
+    const val IDLE_MS = 15 * 60_000L
     private const val PAUSE_EVERY = 5
     private const val MAX_FAILS = 15
 
@@ -102,9 +102,13 @@ object AppLock {
 
     @Volatile private var lastActive = SystemClock.elapsedRealtime()
 
-    fun touch() { lastActive = SystemClock.elapsedRealtime() }
+    /** Действие человека. Если перерыв уже вышел, первое же касание не продлевает работу, а закрывает приложение. */
+    fun touch() {
+        if (idleExpired()) locked = true
+        lastActive = SystemClock.elapsedRealtime()
+    }
     fun idleExpired(): Boolean = SystemClock.elapsedRealtime() - lastActive >= IDLE_MS
-    fun unlockedNow() { touch(); locked = false }
+    fun unlockedNow() { lastActive = SystemClock.elapsedRealtime(); locked = false }
 
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("app_lock", Context.MODE_PRIVATE)
     private fun k(login: String) = login.trim().lowercase()
@@ -123,6 +127,8 @@ object AppLock {
     fun hasPin(ctx: Context, login: String) = sp(ctx).contains("pin_${k(login)}")
     fun hasPattern(ctx: Context, login: String) = sp(ctx).contains("pat_${k(login)}")
     fun hasLock(ctx: Context, login: String) = hasPin(ctx, login) || hasPattern(ctx, login)
+    /** Закрывать ли приложение: свой PIN / ключ, а у администратора без них — пароль телефона или биометрия. */
+    fun protects(ctx: Context, user: AppUser) = hasLock(ctx, user.login) || (user.isAdmin && canSystemAuth(ctx))
     fun bioOn(ctx: Context, login: String) = sp(ctx).getBoolean("bio_${k(login)}", false)
     fun pinLen(ctx: Context, login: String) = sp(ctx).getInt("len_${k(login)}", 0)
 
@@ -406,7 +412,7 @@ fun SetupLockScreen(user: AppUser, cancelable: Boolean, onDone: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Придумайте PIN-код из 4–8 цифр. Без него приложение не откроется. " +
-                        "Он потребуется после 30 минут без действий и при каждом запуске.",
+                        "Он потребуется после 15 минут без действий и при каждом запуске.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(20.dp))
@@ -558,7 +564,7 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
 
     // отпечаток предлагается сам, если включён в защите
     LaunchedEffect(Unit) {
-        if (AppLock.bioOn(ctx, login) && canSys) system()
+        if ((AppLock.bioOn(ctx, login) || (!hasPin && !hasPat)) && canSys) system()
     }
 
     BackHandler { }
@@ -587,7 +593,7 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
             Button(onClick = { if (pin.isNotEmpty()) handle(AppLock.checkPin(ctx, login, pin)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Открыть")
             }
-        } else {
+        } else if (hasPat) {
             PatternPad(error = bad) { p -> handle(AppLock.checkPattern(ctx, login, p)) }
         }
         if (msg.isNotEmpty()) {
@@ -929,19 +935,20 @@ fun AppGate(user: AppUser, onLogout: () -> Unit, content: @Composable () -> Unit
     val regular = !user.isAdmin
     var lockTick by remember { mutableIntStateOf(0) }
     val hasLock = remember(lockTick, login, AppGuard.setupRequest) { AppLock.hasLock(ctx, login) }
+    val locks = remember(hasLock, login, AppGuard.resumeTick) { AppLock.protects(ctx, user) }
     var consent by remember(login) { mutableStateOf(Consent.accepted(ctx, login)) }
     val forcedSetup = regular && !hasLock
     val needConsent = regular && !forcedSetup && !consent
 
-    // 30 минут без действий — блокировка
-    LaunchedEffect(hasLock) {
-        while (hasLock) {
+    // 15 минут без действий — блокировка
+    LaunchedEffect(locks) {
+        while (locks) {
             delay(15_000L)
             if (!AppLock.locked && AppLock.idleExpired()) AppLock.locked = true
         }
     }
 
-    val showUnlock = hasLock && AppLock.locked
+    val showUnlock = locks && AppLock.locked
     val unlocked = !forcedSetup && !needConsent && !showUnlock
 
     // проверка времени и места: при открытии, при возврате в приложение и периодически
