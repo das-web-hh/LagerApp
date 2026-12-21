@@ -522,6 +522,10 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
             }
 
+            if (tab == 1 && MoveAll.visible && CoglasWeb.loadError.isEmpty()) {
+                MoveAllFab(Modifier.align(Alignment.TopEnd))
+            }
+
             if (tab == 1 && !landscape && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty() && !CoglasWeb.siteBar) {
                 // запасная кнопка: только когда шапки сайта нет на странице (например, экран входа)
                 // сканер приложения: код подставится в поле, которого вы коснулись последним (или в пустое поле «Артикул / GTIN»)
@@ -1471,6 +1475,23 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
         }
         if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
     }
+}
+
+/** Плавающая кнопка «Переместить всё» справа от кнопок «Buchen»; её можно перетащить пальцем. Исчезает после выполнения. */
+@Composable
+private fun MoveAllFab(modifier: Modifier) {
+    val ctx = LocalContext.current
+    var ox by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var oy by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.compose.material3.ExtendedFloatingActionButton(
+        onClick = { MoveAll.start(ctx) },
+        modifier = modifier
+            .padding(top = 80.dp, end = 12.dp)
+            .offset { androidx.compose.ui.unit.IntOffset(ox.toInt(), oy.toInt()) }
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag -> change.consume(); ox += drag.x; oy += drag.y }
+            }
+    ) { Text(if (MoveAll.running) "Перемещаю…" else "Переместить всё") }
 }
 
 @Composable

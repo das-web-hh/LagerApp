@@ -734,6 +734,7 @@ object CoglasWeb {
 
     fun onPosted(text: String) {
         val c = appCtx ?: return
+        MoveAll.visible = true   // после «Buchen» появляется плавающая кнопка «Переместить всё»
         try { BuchenLog.posted(c, text) } catch (e: Exception) { }
         // партия закрыта и тогда, когда вспомогательные уведомления выключены
         try { ScanSession.clear(c) } catch (e: Exception) { }
