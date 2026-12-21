@@ -1939,6 +1939,72 @@
     }, true);
   })();
 
+  // ---------- код из поиска списка («Bestellungen» / «Lieferscheine») переходит в открытую запись ----------
+  // Отсканировали код в списке, нашлись заказы / накладные, нажали на один из них — в открывшемся окне код встаёт сам, там же, куда его ставит оранжевая
+  // кнопка сканера (фильтр «Artikel: GTIN» в заказе, строка поиска в накладной). Один раз при каждом открытии; потом сканы работают как обычно.
+  (function(){
+    if (window.__cgCarryInit) return;
+    window.__cgCarryInit = true;
+    var carry = null, tries = 0, timer = 0;
+    function nt(e){ return String((e && (e.textContent || '')) || '').replace(/[\u00AD\u200B]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+    function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
+    function hasKopf(){
+      var all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p,a,li,h1,h2,h3,h4,h5,h6');
+      for (var i = 0; i < all.length; i++) if (all[i].children.length === 0 && nt(all[i]) === 'kopf') return true;
+      return false;
+    }
+    function searchInput(){
+      var ins = document.querySelectorAll('input');
+      for (var i = 0; i < ins.length; i++) {
+        var p = (ins[i].getAttribute('placeholder') || '').trim().toLowerCase();
+        if (p === 'suche' && vis(ins[i])) return ins[i];
+      }
+      return null;
+    }
+    function ready(){
+      var bs = document.querySelectorAll('button,a.btn,.btn');
+      for (var i = 0; i < bs.length; i++) {
+        var t = nt(bs[i]);
+        if (t.indexOf('alle auswählen auf aktueller seite') >= 0 || t.indexOf('vereinnahmung') >= 0 || t.indexOf('hinzufügen (pos)') >= 0) return true;
+      }
+      return false;
+    }
+    function inResultRow(t){
+      var x = t;
+      for (var k = 0; k < 8 && x && x !== document.body; k++, x = x.parentElement) {
+        if (/Nr\.?:\s*EB\d{7}/i.test(x.textContent || '') && x.getElementsByTagName('*').length < 200) return true;
+      }
+      return false;
+    }
+    function run(){
+      try {
+        if (!carry || carry.done) return;
+        var now = Date.now();
+        if (now - carry.t > 20000 || now - (window.__cgAutoLast || 0) < 30000) { carry = null; return; }
+        if (now - carry.t < 600 || !hasKopf() || !searchInput() || !ready()) return;
+        var r = window.__cgScanResult ? window.__cgScanResult(carry.code) : 'nohook';
+        if (r === 'ok') carry.done = true;
+        else if (++tries > 12) carry = null;
+      } catch (x) {}
+    }
+    function schedule(){ if (!carry || carry.done) return; clearTimeout(timer); timer = setTimeout(run, 400); }
+    document.addEventListener('click', function(ev){
+      try {
+        if (!ev.isTrusted) return;
+        var t = ev.target;
+        if (!t || !t.closest || !t.closest('a,button,.btn,[role=button]')) return;
+        if (hasKopf() || !inResultRow(t)) return;                  // нажали на найденную запись в списке
+        var si = searchInput();
+        var code = si ? String(si.value || '').trim() : '';
+        if (!/^\d{8,14}$/.test(code)) return;                      // только штрих-код, не номер заказа
+        carry = { code: code, t: Date.now(), done: false };
+        tries = 0;
+        schedule();
+      } catch (x) {}
+    }, true);
+    try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
+  })();
+
   // ---------- тёмная тема сайта ----------
   // Вся страница переворачивается по яркости (белое -> тёмное, чёрный текст -> светлый) с сохранением оттенков (hue-rotate 180),
   // затем сразу же «возвращается» всё, что переворачивать нельзя: картинки, фото, видео, штрихкоды (canvas), фоны-картинки.
