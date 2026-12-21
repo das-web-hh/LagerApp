@@ -158,6 +158,11 @@ class CgBridge {
             ScanSession.items.toList().forEach {
                 arr.put(JSONObject().put("code", it.code).put("article", it.article).put("name", it.name).put("count", it.count))
             }
+            // сканы из окон «Заказы» / «Накладные» приложения (если этого артикула нет среди сканов с сайта)
+            val have = ScanSession.items.map { it.article.trim().lowercase() }.toSet()
+            OrderScan.countsByArticle().forEach { (article, count) ->
+                if (article !in have) arr.put(JSONObject().put("code", "").put("article", article).put("name", "").put("count", count))
+            }
         } catch (e: Exception) { }
         return arr.toString()
     }

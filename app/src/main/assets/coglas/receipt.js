@@ -168,29 +168,58 @@
   var RX_EURO = /^(euro|евро)$/;
   function selText(s){ var o = s.options && s.options[s.selectedIndex]; return o ? norm(o.text) : ''; }
 
-  // Как человек: сначала «Ladeeinheit» = A, после ответа сайта «Typ» = EURO. true — выбрали что-то в этой строке.
+  // Человек сам поменял список или количество в этой строке — дальше её не трогаем.
+  var touched = new WeakMap();
+  ['change', 'input', 'click'].forEach(function(t){
+    document.addEventListener(t, function(e){
+      if (!e.isTrusted || !e.target || !e.target.closest) return;
+      var el = e.target.closest('select,input,button,a.btn');
+      if (el && (t !== 'click' || /^([+\u2212\u2013-])$/.test(txt(el)))) touched.set(el, true);
+    }, true);
+  });
+  function byHand(el){
+    if (!el) return false;
+    if (touched.get(el)) return true;
+    var b = el.tagName === 'INPUT' ? qtyButtons(el) : {};
+    return !!((b.plus && touched.get(b.plus)) || (b.minus && touched.get(b.minus)));
+  }
+
+  // Как человек: сначала «Ladeeinheit» = A, когда сайт откроет «Typ» — EURO. Проверяется постоянно:
+  // сайт может очистить «Typ» уже после выбора. true — строка ещё не готова.
   function pickStep(r, st){
-    if (st.ready) return false;
+    if (!r.unit || byHand(r.unit) || byHand(r.type)) return false;
     var now = Date.now();
     if (now - st.at < 1200) return true;          // ждём, пока сайт обновит строку
-    if (st.tries > 8 || !r.unit) { st.ready = true; return false; }
     if (!RX_A.test(selText(r.unit))) {
       var uo = pickOption(r.unit, RX_A);
-      st.tries++; st.at = now;
-      if (uo) setSelect(r.unit, uo);
+      if (!uo || st.unitTries >= 10) return false;
+      st.unitTries++; st.at = now; st.stable = 0;
+      setSelect(r.unit, uo);
       return true;
     }
-    if (!r.type) { st.ready = true; return false; }
-    if (RX_EURO.test(selText(r.type))) {
-      // проверяем дважды: сайт может сбросить «Typ» после выбора A
-      if (++st.ok >= 2) { st.ready = true; return false; }
-      st.at = now;
-      return true;
+    if (!r.type) return false;
+    if (r.type.disabled) {
+      // заблокированное «EURO» ещё не значит, что выбрано: сайт может открыть поле пустым. Ждём до ~8 с
+      st.stable = 0;
+      return !(RX_EURO.test(selText(r.type)) && ++st.locked >= 9);
     }
-    st.ok = 0; st.tries++; st.at = now;
+    if (RX_EURO.test(selText(r.type))) return ++st.stable < 3;
+    st.stable = 0;
     var to = pickOption(r.type, RX_EURO);
-    if (to && !r.type.disabled) setSelect(r.type, to);
+    if (!to) return ++st.wait < 15;
+    if (st.typeTries >= 10) return false;
+    st.typeTries++; st.at = now;
+    setSelect(r.type, to);
     return true;
+  }
+
+  // количество = число сканов; пишется после выбора A / EURO (выбор может вернуть прежнее число)
+  function qtyStep(r, st){
+    if (!r.qty || byHand(r.qty) || st.qtyTries >= 3 || Date.now() - st.qtyAt < 2500) return;
+    var e = entryFor(r);
+    if (!e || !(e.count > 0) || qtyOf(r.qty) === e.count) return;
+    st.qtyTries++; st.qtyAt = Date.now();
+    setQty(r.qty, e.count);
   }
 
   function tick(){
@@ -208,16 +237,11 @@
       var busyRow = false;
       rows.forEach(function(r){
         var st = done.get(r.el);
-        if (!st) {
-          st = { at: 0, tries: 0, ok: 0, ready: false };
-          done.set(r.el, st);
-          // разделённые строки не трогаем: общее количество в одну из них не вписываем
-          if (r.qty && perArticle[norm(r.article)] === 1) {
-            var e = entryFor(r);
-            if (e && e.count > 0) setQty(r.qty, e.count);
-          }
-        }
-        if (!busyRow) busyRow = pickStep(r, st);   // по одной строке за раз
+        if (!st) { st = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0, qtyTries: 0, qtyAt: 0 }; done.set(r.el, st); }
+        if (busyRow) return;                      // по одной строке за раз
+        busyRow = pickStep(r, st);
+        // разделённые строки не трогаем: общее количество в одну из них не вписываем
+        if (!busyRow && perArticle[norm(r.article)] === 1) qtyStep(r, st);
       });
     } catch (x) {}
   }

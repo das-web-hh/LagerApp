@@ -95,6 +95,16 @@ object OrderScan {
         return m
     }
 
+    /** Артикул → сколько раз отсканирован в окнах «Заказы» / «Накладные» (один товар может быть и в заказе, и в накладной: берём большее). */
+    fun countsByArticle(): Map<String, Int> {
+        val m = HashMap<String, Int>()
+        map.values.toList().forEach { s ->
+            s.items.toList().filter { it.article.isNotBlank() }.groupBy { it.article.trim().lowercase() }
+                .forEach { (a, l) -> m[a] = maxOf(m[a] ?: 0, l.sumOf { it.count }) }
+        }
+        return m
+    }
+
     fun sess(kind: String, id: Long, number: String): Sess = map.getOrPut("$kind:$id") { Sess(kind, id, number) }
 
     private fun q(s: String) = JSONObject.quote(s)
