@@ -106,6 +106,9 @@ object WorkLists {
 
     fun openDetail(kind: String, id: Long, title: String) {
         val d = Detail(id, title)
+        // код из строки поиска списка (отсканировали, нашлись заказы / накладные) сразу встаёт в поиск открытой записи — один раз, при открытии;
+        // дальнейшие сканы в открытом окне, как и раньше, заменяют содержимое строки новым кодом
+        d.query = st(kind).query.trim()
         st(kind).detail = d
         loadDetail(kind, d)
     }

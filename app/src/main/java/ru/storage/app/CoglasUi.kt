@@ -321,6 +321,28 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
         return
     }
 
+    // Внешний (Bluetooth) сканер работает один в один как оранжевая кнопка сканера в шапке: тот же путь кода —
+    // на вкладке «Сайт» (заказы, накладные, приходы, палеты…) и в окнах «Заказы» / «Накладные» приложения
+    val extOn = isList || st.tab == 1
+    DisposableEffect(extOn, mode) {
+        if (!extOn) return@DisposableEffect onDispose { }
+        val h: (String) -> Unit = { code ->
+            if (scanFor.isEmpty()) {
+                if (isList) {
+                    val wd = WorkLists.st(mode).detail
+                    if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
+                    else WorkLists.setQuery(mode, code)
+                } else {
+                    CoglasWeb.deliverScan(code)
+                    try { OrderRecv.afterSiteScan(ctx, code) } catch (e: Exception) { }
+                }
+            }
+        }
+        BtScan.handler = h
+        BtScan.lenient = true
+        onDispose { if (BtScan.handler === h) { BtScan.handler = null; BtScan.lenient = false } }
+    }
+
     // «App» и «Настройки» видит только админ; у рабочего одно окно — «Сайт» (плюс кнопки «Язык» и «Info» на нижней панели)
     val tab = forcedTab
     // экран не гаснет, пока сайт грузится и переводится (иначе при переводе телефон «засыпает»)
@@ -1693,15 +1715,15 @@ private fun BusyOverlay() {
         enter = androidx.compose.animation.fadeIn(),
         exit = androidx.compose.animation.fadeOut()
     ) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.12f)), contentAlignment = Alignment.TopCenter) {
             Surface(
                 shape = androidx.compose.foundation.shape.CircleShape,
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 shadowElevation = 8.dp,
-                modifier = Modifier.size(84.dp)
+                modifier = Modifier.padding(top = 4.dp).size(60.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(Modifier.size(52.dp), strokeWidth = 5.dp)
+                    CircularProgressIndicator(Modifier.size(38.dp), strokeWidth = 4.dp)
                 }
             }
         }

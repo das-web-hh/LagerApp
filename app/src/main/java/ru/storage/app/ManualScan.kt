@@ -173,7 +173,8 @@ class ManualCounter(
     }
 
     /** Код не похож на штрих-код товара: товар из каталога телефона — обычный путь; иначе читаем палету с сайта. */
-    private suspend fun routeNonGtin(code: String, external: Boolean, palletOnly: Boolean = false, done: ((Boolean) -> Unit)? = null, quiet: Boolean = false) {
+    private suspend fun routeNonGtin(code: String, external: Boolean, palletOnly0: Boolean = false, done: ((Boolean) -> Unit)? = null, quiet: Boolean = false) {
+        val palletOnly = palletOnly0 || (external && code.length <= 7)   // короткий код со сканера — это палета, не товар
         val db = ProductDb.get(ctx)
         val known = withContext(Dispatchers.IO) { try { db.findByBarcode(code) != null } catch (e: Exception) { false } }
         if (known && quiet) { done?.invoke(false); return }   // номер набран руками: это код товара из каталога, не палета

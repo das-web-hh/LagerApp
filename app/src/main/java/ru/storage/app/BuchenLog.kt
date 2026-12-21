@@ -18,6 +18,22 @@ object BuchenLog {
 
     private class Snap(val at: Long, val positions: Int, val pieces: Double, val ref: String, val sender: String = "", val order: String = "", val items: List<ReceiptItem> = emptyList(), val arts: Map<String, String> = emptyMap())
 
+    private class PageItem(val article: String, val name: String, val barcode: String, val qty: Double, val expiry: String)
+    @Volatile private var page: List<PageItem> = emptyList()
+    @Volatile private var pageAt = 0L
+
+    /** Позиции со страницы сайта (читает hook.js в момент нажатия «Провести»). */
+    fun pageItems(json: String) {
+        val a = JSONArray(json)
+        val out = ArrayList<PageItem>()
+        for (i in 0 until a.length()) {
+            val o = a.getJSONObject(i)
+            out.add(PageItem(o.optString("article"), o.optString("name"), o.optString("barcode"), parseQ(o.optString("qty")), o.optString("expiry")))
+        }
+        page = out
+        pageAt = System.currentTimeMillis()
+    }
+
     @Volatile private var snap: Snap? = null
     private var lastPostedAt = 0L
 
@@ -51,6 +67,19 @@ object BuchenLog {
             pos = ScanSession.items.size
             pcs = ScanSession.totalScans().toDouble()
             items = ScanSession.items.toList().map { ReceiptItem("", it.name.trim().ifBlank { it.code }, it.count.toString(), "", "", "", it.code) }
+        }
+        // окно приёма ничего не дало — берём позиции, которые показывала страница сайта при «Провести»
+        if (pos == 0 && System.currentTimeMillis() - pageAt < SNAP_TTL) {
+            val ps = page.filter { it.qty > 0 }
+            if (ps.isNotEmpty()) {
+                items = ps.groupBy { Triple(it.name.trim().lowercase(), it.expiry.trim(), it.barcode.trim()) }.map { (_, g) ->
+                    val f = g.first()
+                    ReceiptItem("", f.name.trim().ifBlank { f.barcode.trim().ifBlank { f.article } }, fmtQ(g.sumOf { it.qty }), "", "", f.expiry.trim(), f.barcode.trim())
+                }
+                ps.forEach { if (it.barcode.isNotBlank() && it.article.isNotBlank()) arts[it.barcode.trim()] = it.article.trim() }
+                pos = items.size
+                pcs = ps.sumOf { it.qty }
+            }
         }
         if (pos == 0 && pageRows > 0) pos = pageRows
         return Snap(System.currentTimeMillis(), pos, pcs, ref, sender, order, items, arts)

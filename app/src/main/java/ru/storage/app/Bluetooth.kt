@@ -91,7 +91,9 @@ object BtScan {
         if (c.isEmpty()) return
         // не те коды (QR сайтов, DataMatrix, Code 128 с буквами…) — молча пропускаем; в окне «Bluetooth» они видны с пометкой
         val digitsOnly = c.length in 8..14 && c.all { it in '0'..'9' }
-        if (!ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly)) {
+        // номер палеты: 4–7 цифр (например 02389) — принимается всегда, кроме окна проверки Bluetooth
+        val palletLike = c.length in 4..7 && c.all { it in '0'..'9' }
+        if (!ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
             log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
             while (log.size > 30) log.removeAt(log.size - 1)
             version++
@@ -134,7 +136,7 @@ object BtScan {
         // сканер без Enter в конце: цифровой код из 6+ знаков, после которого 200 мс тишины, считаем завершённым
         val c = buf.toString()
         buf.setLength(0)
-        if (c.length >= 6 && c.all { it.isDigit() }) post(c)
+        if (c.length >= 4 && c.all { it.isDigit() }) post(c)
     }
 
     /** Вызывается из Activity для каждого нажатия клавиши. true — нажатие забрал сканер. */

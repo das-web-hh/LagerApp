@@ -1360,7 +1360,7 @@
           var p = cb.parentElement;
           for (var k = 0; k < 8 && p && p !== document.body; k++) {
             var par = p.parentElement; if (!par) break;
-            var sibs = [].filter.call(par.children, function(c){ return c.tagName === p.tagName && c.className === p.className; });
+            var sibs = [].filter.call(par.children, function(c){ return c.tagName === p.tagName && (c.className === p.className || c.querySelector('input[type=checkbox]')); });
             if (sibs.length >= 2 && /Stck|№|MHD/.test(p.textContent || '') && p.querySelector('img,a,button')) {
               sibs.forEach(prep);
               break;
@@ -1376,9 +1376,11 @@
         var nrs = [], all = document.querySelectorAll('span,div,td,small,b,label,p');
         for (var i = 0; i < all.length; i++) {
           var e = all[i];
-          if (e.children.length > 0 || e.closest('.navbar,.topbar,.modal,.datepicker,[data-cgrow="2"]')) continue;
-          var t = (e.textContent || '').replace(/\s+/g, ' ').trim();
-          if (t === 'Nr:' || t === '№:' || t === 'Nr.:' || t === 'No:') nrs.push(e);
+          if (e.closest('.navbar,.topbar,.modal,.datepicker,[data-cgrow="2"]')) continue;
+          var t = '';
+          for (var q = 0; q < e.childNodes.length; q++) if (e.childNodes[q].nodeType === 3) t += e.childNodes[q].nodeValue;
+          t = t.replace(/\s+/g, ' ').trim();
+          if (t === 'Nr:' || t === '№:' || t === 'Nr.:' || t === 'No:' || t === 'Nr.' || t === 'Nr') nrs.push(e);
         }
         if (!nrs.length) return;
         function hasBox(x){ return !!x.querySelector('input[type=checkbox],[role=checkbox],.checkbox'); }
@@ -1389,6 +1391,7 @@
             // слишком высоко: внутри уже другая строка (другая подпись «Nr:») или вся шапка списка
             var cnt = 0; for (var j = 0; j < nrs.length; j++) if (p.contains(nrs[j])) cnt++;
             if (cnt > 1) break;
+            if (p.getElementsByTagName('*').length > 160 || p.querySelector('input[type=search],input[placeholder="Suche"]')) break;   // уже не строка, а весь список
             x = p;
             if (hasBox(x) && x.querySelector('a')) row = x;
           }
@@ -1418,6 +1421,22 @@
         }
         // ячейка со счётчиками «N Stck в заказе…»
         [].forEach.call(row.children, function(c){ if (/Stck\s+в|Stck\s+in|в заказе/i.test(c.textContent || '') && !c.querySelector('a,input')) c.setAttribute('data-cgcnt', '1'); });
+        // строки с количеством («150 Stck», «108 Stck Wareneingang erledigt», «1 Stck in Bestellung») и статус («In Bearbeitung») остаются в сжатой строке
+        var keep = [];
+        [].forEach.call(row.querySelectorAll('div,span,p,td,li,small,b,strong,label'), function(e){
+          if (e.querySelector('a,input,button,img,select')) return;
+          var t = (e.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!t || t.length > 60) return;
+          var isCnt = /^\d+(?:[.,]\d+)?\s*Stck\b/i.test(t) || /\bStck\s+(Wareneingang|in\s|verfügbar)/i.test(t) || /Wareneingang\s+(zugeordnet|erledigt)/i.test(t);
+          var isSt = /^(In Bearbeitung|Offen|Neu|Erledigt|Abgeschlossen|Gebucht|Storniert|Teilweise\s\w+|Teilerledigt)$/i.test(t);
+          if (isCnt || isSt) keep.push({ e: e, st: isSt });
+        });
+        // из вложенных совпадений берём самые мелкие элементы
+        keep.filter(function(k){ return !keep.some(function(o){ return o !== k && k.e.contains(o.e); }); }).forEach(function(k){
+          k.e.setAttribute('data-cgk', '1');
+          if (!k.st) k.e.setAttribute('data-cgcnt', '1');
+          chain(k.e.parentElement, row);
+        });
         row.setAttribute('data-cgrow', '2');
         row.addEventListener('click', function(e){
           if (mode !== 2) return;
@@ -1822,6 +1841,104 @@
     if (document.body) schedule(); else document.addEventListener('DOMContentLoaded', schedule);
   })();
 
+  // ---------- форма новой накладной: «Ext. Nummer» заполняется номером заказа (EB + 7 цифр, без «-03») и выделяется ----------
+  // Форма открывается кнопкой «Lieferschein … hinzufügen (Pos)»: «Nummer» = EB2614783-03, «Ext. Nummer» пустая.
+  // В «Ext. Nummer» сразу встаёт «EB2614783» и выделяется целиком — любая клавиша заменяет или стирает его.
+  (function(){
+    var timer = 0;
+    function nt(e){ return String((e && (e.textContent || '')) || '').replace(/[\u00AD\u200B]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+    function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
+    function leaf(txt){
+      var all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p'), out = [];
+      for (var i = 0; i < all.length; i++) {
+        var e = all[i];
+        if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],script,style,template')) continue;
+        if (nt(e) === txt && vis(e)) out.push(e);
+      }
+      return out;
+    }
+    function inputFor(lab, other){
+      var x = lab;
+      for (var k = 0; k < 5 && x.parentElement; k++) {
+        x = x.parentElement;
+        if (other && x.contains(other)) return null;
+        var i = x.querySelector('input:not([type=checkbox]):not([type=hidden]):not([type=radio]),textarea');
+        if (i) return i;
+      }
+      return null;
+    }
+    function setVal(el, v){
+      try {
+        var d = Object.getOwnPropertyDescriptor(el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value');
+        if (d && d.set) d.set.call(el, v); else el.value = v;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch (x) { el.value = v; }
+    }
+    function run(){
+      try {
+        if (Date.now() - (window.__cgAutoLast || 0) < 30000) return;   // автоматика приложения заполняет форму сама
+        var exts = leaf('ext. nummer'), nums = leaf('nummer');
+        if (!exts.length || !nums.length) return;
+        var extLab = exts[0], numLab = null, bs = 1e9;
+        nums.forEach(function(n){
+          var z = 0, x = n; while (x && !x.contains(extLab)) x = x.parentElement;
+          z = x ? x.getElementsByTagName('*').length : 1e9;
+          if (z < bs) { bs = z; numLab = n; }
+        });
+        if (!numLab) return;
+        var numIn = inputFor(numLab, extLab), extIn = inputFor(extLab, numLab);
+        if (!numIn || !extIn || numIn === extIn || !vis(extIn)) return;
+        if (extIn.getAttribute('data-cgext')) return;            // один раз для этого поля
+        if (String(extIn.value || '').trim() !== '') return;     // уже что-то введено — не трогаем
+        var m = String(numIn.value || '').trim().match(/^(EB\d{7})(?!\d)/i);
+        if (!m) return;
+        extIn.setAttribute('data-cgext', '1');
+        setVal(extIn, m[1].toUpperCase());
+        function sel(){
+          try {
+            if (!extIn.isConnected) return;
+            extIn.focus();
+            extIn.setSelectionRange(0, extIn.value.length);
+          } catch (x) {}
+        }
+        sel(); setTimeout(sel, 150); setTimeout(sel, 450);
+      } catch (x) {}
+    }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(run, 350); }
+    try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
+    if (document.body) schedule(); else document.addEventListener('DOMContentLoaded', schedule);
+  })();
+
+  // ---------- строки позиций: нажатие в пустое место строки ставит / снимает галочку ----------
+  // Не обязательно попадать в маленький квадратик: нажатие в любом пустом месте строки (между горизонтальными линиями) = нажатие на галочку.
+  // Ссылки, кнопки (→, Erfassen, корзина), картинки и поля работают как раньше. В режиме списка «Одна строка» нажатие по строке раскрывает её, как и было.
+  (function(){
+    if (window.__cgRowTap) return;
+    window.__cgRowTap = true;
+    var INTERACTIVE = 'a,button,input,select,textarea,label,img,svg,[role=button],[role=checkbox],[role=link],.btn,.select2-container,.select2-dropdown,.dropdown-menu,.modal,.navbar,.topbar,.datepicker,[contenteditable],.cg-hd-toggle,.cg-pal-toggle';
+    document.addEventListener('click', function(ev){
+      try {
+        if (!ev.isTrusted || ev.defaultPrevented) return;
+        var t = ev.target;
+        if (!t || !t.closest || t.closest(INTERACTIVE)) return;
+        if (window.__cgListMode === 2 && t.closest('[data-cgrow]')) return;   // «Одна строка»: нажатие раскрывает строку
+        var x = t, row = null, cb = null;
+        for (var k = 0; k < 14 && x && x !== document.body; k++, x = x.parentElement) {
+          var cbs = x.querySelectorAll('input[type=checkbox]');
+          if (cbs.length > 1) return;                                  // слишком высоко: это уже не одна строка
+          if (cbs.length === 1) {
+            var tx = x.textContent || '';
+            if (x.querySelector('a') && /Nr\.?:|№|MHD|Stck/.test(tx) && x.getElementsByTagName('*').length > 8) { row = x; cb = cbs[0]; break; }
+          }
+        }
+        if (!row || !cb || cb.disabled) return;
+        if (row.closest('.modal,.navbar,.topbar')) return;
+        cb.click();
+      } catch (x) {}
+    }, true);
+  })();
+
   // ---------- тёмная тема сайта ----------
   // Вся страница переворачивается по яркости (белое -> тёмное, чёрный текст -> светлый) с сохранением оттенков (hue-rotate 180),
   // затем сразу же «возвращается» всё, что переворачивать нельзя: картинки, фото, видео, штрихкоды (canvas), фоны-картинки.
@@ -2031,6 +2148,46 @@
   function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
   function txt(e){ return ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim(); }
 
+  function scrapeRows(){
+    var out = [];
+    try {
+      var rows = [].slice.call(document.querySelectorAll('[data-cgrow]')).filter(vis);
+      if (!rows.length) {
+        var nrs = [], all = document.querySelectorAll('span,div,td,small,b,label,p');
+        for (var i = 0; i < all.length; i++) {
+          var e = all[i], o = '';
+          for (var q = 0; q < e.childNodes.length; q++) if (e.childNodes[q].nodeType === 3) o += e.childNodes[q].nodeValue;
+          o = o.replace(/\s+/g, ' ').trim();
+          if (/^(Nr|№|No)\.?:?$/.test(o) && vis(e)) nrs.push(e);
+        }
+        nrs.forEach(function(nr){
+          var x = nr, row = null;
+          for (var k = 0; k < 12 && x.parentElement && x.parentElement !== document.body; k++) {
+            var p = x.parentElement, cnt = 0;
+            for (var j = 0; j < nrs.length; j++) if (p.contains(nrs[j])) cnt++;
+            if (cnt > 1 || p.getElementsByTagName('*').length > 160) break;
+            x = p; row = x;
+          }
+          if (row) rows.push(row);
+        });
+      }
+      rows.forEach(function(r){
+        var t = txt(r);
+        var art = (t.match(/(?:Nr|№|No)\.?:\s*([A-Za-z0-9\-\/]+)/) || [])[1] || '';
+        var name = '', best = 0;
+        [].forEach.call(r.querySelectorAll('a'), function(a){
+          var at = txt(a).replace(/^[\d\-\/A-Za-z]*,\s*/, '');
+          if (at.length > best && /[A-Za-zА-Яа-я]{3}/.test(at)) { best = at.length; name = at; }
+        });
+        var bc = (t.replace(art, ' ').match(/(?:^|[^\d])(\d{13}|\d{14}|\d{12}|\d{8})(?!\d)/) || [])[1] || '';
+        var q = (t.match(/(\d+(?:[.,]\d+)?)\s*Stck\s+Wareneingang\s+zugeordnet/i) || t.match(/(\d+(?:[.,]\d+)?)\s*Stck\s+in\s+Wareneing/i) || t.match(/(\d+(?:[.,]\d+)?)\s*Stck\s+Wareneingang\s+erledigt/i) || t.match(/(\d+(?:[.,]\d+)?)\s*Stck/i) || [])[1] || '';
+        var mhd = (t.match(/MHD:\s*(\d{2}\.\d{2}\.\d{4})/) || [])[1] || '';
+        if (name || bc) out.push({ article: art, name: name, barcode: bc, qty: q, expiry: mhd });
+      });
+    } catch (x) {}
+    return out.slice(0, 200);
+  }
+
   document.addEventListener('click', function(ev){
     try {
       var b = ev.target && ev.target.closest ? ev.target.closest('button,a,[role=button],.btn,input[type=button],input[type=submit]') : null;
@@ -2041,6 +2198,8 @@
       if (/(^|\s)(buchen|провести|проводить)(\s|$|\()/i.test(t)) {
         var nrows = 0;
         try { nrows = [].slice.call(document.querySelectorAll('table tbody tr')).filter(vis).length; } catch (x) {}
+        // позиции страницы: артикул, название, штрих-код, количество, срок годности (если окно приёма в приложении пустое)
+        try { window.WmsBridge.buchenItems(JSON.stringify(scrapeRows())); } catch (x) {}
         try { window.WmsBridge.buchenClick(nrows); } catch (x) {}
       }
     } catch (x) {}

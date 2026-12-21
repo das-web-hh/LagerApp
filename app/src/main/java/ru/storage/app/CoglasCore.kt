@@ -108,6 +108,13 @@ class CgBridge {
     @JavascriptInterface
     fun gtinOn(): Boolean = gtinNative
 
+    /** Позиции, которые страница показывает в момент «Провести» / Buchen: [{article,name,barcode,qty,expiry}]. */
+    @JavascriptInterface
+    fun buchenItems(json: String) {
+        if (quiet) return
+        main.post { try { BuchenLog.pageItems(json) } catch (e: Exception) { } }
+    }
+
     /** Нажата кнопка «Провести» / Buchen: запоминаем количество товаров. */
     @JavascriptInterface
     fun buchenClick(rows: Int) {
