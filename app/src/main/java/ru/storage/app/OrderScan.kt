@@ -45,6 +45,9 @@ object OrderScan {
         val arts = HashMap<String, String>()
         // позиции, выбранные галочками в списке окна (ключ позиции); живут, пока жив сеанс окна
         val picked = androidx.compose.runtime.mutableStateListOf<String>()
+        // строка списка окна, на которую только что навели скан (ключ позиции): окно ставит её на середину экрана
+        var focusKey by mutableStateOf("")
+        var focusTick by mutableIntStateOf(0)
         var working = false
         // этап 2: создание накладной (OrderNote)
         var noteRunning by mutableStateOf(false)
@@ -103,6 +106,8 @@ object OrderScan {
             return
         }
         s.error = ""
+        // позиций 50 и меньше: приложение само находит строку в списке (не ждёт сайт) и ставит её посередине экрана
+        localKey(s, code, s.arts[code].orEmpty())?.let { s.focusKey = it; s.focusTick++ }
         val ex = s.items.firstOrNull { it.code == code }
         if (ex != null) {
             ex.count++
@@ -118,6 +123,37 @@ object OrderScan {
     }
 
     private val curCode = HashMap<String, String>()
+
+    /** Если в записи не больше стольких позиций, список окна целиком на экране и строку по скану находит само приложение. */
+    const val LOCAL_MAX = 50
+
+    private fun normCode(x: String) = x.trim().trimStart('0').lowercase()
+
+    /**
+     * Ключ строки списка окна, которой соответствует код (GTIN, ведущие нули не важны; нет — артикул).
+     * null — позиций больше LOCAL_MAX, список ещё не загружен или строка не одна: тогда работает сайт, как раньше.
+     */
+    fun localKey(s: Sess, rawCode: String, article: String = ""): String? {
+        val d = WorkLists.st(s.kind).detail?.takeIf { it.id == s.id } ?: return null
+        val list = d.items
+        if (list.isEmpty() || list.size > LOCAL_MAX) return null
+        val byArticle = rawCode.startsWith("@A:")
+        val code = rawCode.removePrefix("@A:")
+        val wantG = if (!byArticle && code.isNotEmpty() && code.all { it.isDigit() }) normCode(code) else ""
+        val wantA = (if (byArticle) code else article).trim().lowercase()
+        var hit = if (wantG.isNotEmpty()) list.filter { normCode(WorkLists.gtinOf(it)) == wantG } else emptyList()
+        if (hit.isEmpty() && wantA.isNotEmpty()) hit = list.filter { WorkLists.articleOf(it).lowercase() == wantA }
+        return if (hit.size == 1) WorkLists.posKey(hit[0]) else null
+    }
+
+    /** Сколько раз отсканирована позиция списка (по GTIN или артикулу). */
+    fun scannedOf(s: Sess, p: org.json.JSONObject): Int {
+        val g = normCode(WorkLists.gtinOf(p))
+        val a = WorkLists.articleOf(p).lowercase()
+        return s.items.toList().filter {
+            (g.isNotEmpty() && normCode(it.gtin) == g) || (a.isNotEmpty() && it.article.trim().lowercase() == a)
+        }.sumOf { it.count }
+    }
 
     private fun announce(s: Sess, item: Item) {
         val name = item.name.ifEmpty { item.code }
@@ -201,6 +237,8 @@ object OrderScan {
         val item = Item(code, art, r.optString("name"), r.optString("gtin").ifEmpty { if (code.startsWith("@A:")) "" else code }, 1 + extra, manual)
         s.items.add(item)
         announce(s, item)
+        // сайт нашёл товар по артикулу или вручную выбрали: строку всё равно ставим на середину экрана
+        localKey(s, code, art)?.let { if (it != s.focusKey) { s.focusKey = it; s.focusTick++ } }
         val warns = ArrayList<String>()
         if (art.isEmpty()) warns.add("Галочка поставлена, но карточку позиции прочитать не удалось. Артикул неизвестен.")
         if (r.optBoolean("done")) warns.add("Эта позиция уже принята полностью (статус «Выполнено»). Проверьте.")

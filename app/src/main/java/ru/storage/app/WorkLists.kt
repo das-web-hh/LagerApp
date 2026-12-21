@@ -1,6 +1,12 @@
 package ru.storage.app
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -629,15 +635,48 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
                 fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)
             )
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+        // Позиций 50 и меньше: список целиком в приложении. Скан сам находит строку, подсвечивает её и ставит посередине экрана.
+        // Всё, что выше списка (поиск, панель сканирования), стоит на месте как шапка; листается только список.
+        val listState = rememberLazyListState()
+        val density = LocalDensity.current
+        var viewH by remember { mutableIntStateOf(0) }
+        val local = d.items.isNotEmpty() && d.items.size <= OrderScan.LOCAL_MAX
+        LaunchedEffect(ss.focusTick) {
+            if (ss.focusTick == 0 || !local) return@LaunchedEffect
+            val idx = rows.indexOfFirst { WorkLists.posKey(it) == ss.focusKey }
+            if (idx < 0) return@LaunchedEffect
+            var info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+            if (info == null) {
+                listState.scrollToItem(idx)
+                kotlinx.coroutines.delay(40)
+                info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }
+            }
+            if (info != null && viewH > 0) listState.animateScrollBy((info.offset + info.size / 2f) - viewH / 2f)
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth().onSizeChanged { viewH = it.height },
+            state = listState,
+            // снизу пустое место в пол-экрана, чтобы и последние строки могли встать посередине
+            contentPadding = PaddingValues(bottom = if (local) with(density) { (viewH / 2).toDp() } else 0.dp)
+        ) {
             items(rows) { p ->
                 val key = WorkLists.posKey(p)
                 val toggle = { if (ss.picked.contains(key)) ss.picked.remove(key) else ss.picked.add(key); Unit }
+                val scanned = if (OrderScan.enabled) OrderScan.scannedOf(ss, p) else 0
+                val focused = OrderScan.enabled && ss.focusKey == key && ss.focusTick > 0
                 Row(
-                    Modifier.fillMaxWidth().combinedClickable(
-                        onClick = { if (OrderScan.enabled) toggle() else sel = p },
-                        onLongClick = { sel = p }
-                    ),
+                    Modifier.fillMaxWidth()
+                        .background(
+                            when {
+                                focused -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                scanned > 0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                else -> Color.Transparent
+                            }
+                        )
+                        .combinedClickable(
+                            onClick = { if (OrderScan.enabled) toggle() else sel = p },
+                            onLongClick = { sel = p }
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (OrderScan.enabled) androidx.compose.material3.Checkbox(checked = ss.picked.contains(key), onCheckedChange = { toggle() })
@@ -646,6 +685,10 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
                         val sub = WorkLists.posSub(p)
                         if (sub.isNotEmpty()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    if (scanned > 0) Text(
+                        "✓ $scanned", fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 6.dp)
+                    )
                     if (OrderScan.enabled) IconButton(onClick = { sel = p }) {
                         Icon(Icons.Outlined.Info, contentDescription = "Информация о товаре")
                     }

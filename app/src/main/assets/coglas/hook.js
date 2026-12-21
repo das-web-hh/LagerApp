@@ -655,7 +655,7 @@
     async function pickRow(idx){
       var cb = rowChecks()[idx];
       if (!cb) return { v: 'nopick' };
-      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
+      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'center' }); } catch (x) {}
       if (!isChecked(cb)) {
         var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
         try { host.click(); } catch (x) { tap(host); }
@@ -816,7 +816,7 @@
         return false;
       }
       if (!cb) { lastRes = { v: 'timeout' }; retryCode(code); toast('Сайт не успел найти товар по коду ' + code + ' за 30 секунд. Галочка не поставлена.'); return false; }
-      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'nearest' }); } catch (x) {}
+      try { (vis(cb) ? cb : (cb.closest('label') || cb)).scrollIntoView({ block: 'center' }); } catch (x) {}
       if (!isChecked(cb)) {
         var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
         try { host.click(); } catch (x) { tap(host); }
