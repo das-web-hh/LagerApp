@@ -59,7 +59,7 @@ object MoveAll {
                 if (!until("form", 12000)) { fail(app, "Форма перемещения не открылась."); return@launch }
                 delay(200)
                 // третье место: нажать по «Klicken für Start Scan» (станет «Bereit zum scannen») — камеру не открываем
-                if (!until("ready", 8000)) fail(app, "Нажмите на «Klicken für Start Scan» сами.")
+                if (!until("ready", 10000)) fail(app, "Нажмите на «Klicken für Start Scan» сами.")
                 visible = false
             } finally {
                 running = false

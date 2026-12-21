@@ -2580,7 +2580,7 @@
       var vw = vv ? vv.width : lw;
       var ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
       var k = vw / lw;
-      pinEl.style.setProperty('top', (bar ? bar.offsetHeight : 0) + 'px', 'important');
+      pinEl.style.setProperty('top', ((bar ? bar.offsetHeight : 0) + (window.__cgSearchH || 0)) + 'px', 'important');
       pinEl.style.setProperty('transform', 'translate(' + ox + 'px,' + oy + 'px) scale(' + k + ')', 'important');
     } catch (x) {}
   }
