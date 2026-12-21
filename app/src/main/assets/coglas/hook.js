@@ -185,9 +185,23 @@
       else { Object.keys(h).forEach(function(k){ capture(k, h[k]); }); }
     } catch (e) {}
   }
+  // Сайт открыл заказ (Bestellung) или накладную (Lieferschein): первый запрос позиций несёт ParentId записи.
+  // Приложение читает все позиции записи само (по 100 штук), список страниц по 50 ему не нужен.
+  var RX_REC = /actionKey=(GoodsInOrder|DeliveryNote)\.Forms\.\1\.LayoutItems\.Positions\.Actions\.Search/;
+  function cgRec(url, body, own){
+    try {
+      if (own || !window.WmsBridge || !window.WmsBridge.recordOpen) return;
+      var m = RX_REC.exec(String(url));
+      if (!m) return;
+      var pid = /"ParentId"\s*:\s*"?(\d+)/.exec(body || '');
+      if (!pid) return;
+      window.WmsBridge.recordOpen(m[1] === 'GoodsInOrder' ? 'orders' : 'notes', pid[1]);
+    } catch (e) {}
+  }
   window.__wmsCall = function(id, method, url, body){
     try {
       var x = new XMLHttpRequest();
+      x.__cgOwn = true;   // свой запрос приложения: не считается «окном, открытым на сайте»
       x.open(method, url, true);
       x.setRequestHeader('Content-Type', 'application/json');
       x.setRequestHeader('Accept', 'application/json, text/plain, */*');
@@ -228,6 +242,7 @@
       var body = (init && typeof init.body === 'string') ? init.body : '';
       var hd = hn(init && init.headers);
       hc(init && init.headers);
+      cgRec(url, body, false);
       return of.apply(this, arguments).then(function(r){
         try {
           r.clone().text().then(function(t){ send(method, url, r.status, body, t, hd); })
@@ -242,6 +257,7 @@
   XMLHttpRequest.prototype.setRequestHeader = function(k, v){ (this.__h = this.__h || []).push(k); capture(k, v); return xh.apply(this, arguments); };
   XMLHttpRequest.prototype.send = function(b){
     var x = this; var body = (typeof b === 'string') ? b : '';
+    cgRec(x.__u, body, x.__cgOwn);
     x.addEventListener('loadend', function(){
       var t = '';
       try { if (x.responseType === '' || x.responseType === 'text') t = x.responseText; } catch (e) {}
@@ -2529,4 +2545,87 @@
       return p;
     };
   } catch (x) {}
+})();
+
+// ---------- кнопка «Buchen» / «Провести»: приложение узнаёт, что она есть на странице, и держит её копию на самом верху экрана ----------
+// Копия — не кнопка сайта, а свой блок: настоящая кнопка остаётся на месте, копия при нажатии нажимает её.
+// Вертикальный экран: копия стоит сразу под шапкой сайта (шапка закреплена наверху), горизонтальный: в самом верху.
+(function(){
+  if (window.__cgBuchenWatch) return;
+  window.__cgBuchenWatch = true;
+  var last = null, miss = 0, pinEl = null, real = null;
+  function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
+  function btnText(e){ return String(e.innerText || e.textContent || e.value || '').replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim(); }
+  function findBuchen(){
+    try {
+      var b = [].slice.call(document.querySelectorAll('button,a.btn,[role=button],input[type=button],input[type=submit]'));
+      for (var i = 0; i < b.length; i++) {
+        if (!vis(b[i])) continue;
+        if (/^(buchen|провести|проводить)$/i.test(btnText(b[i]))) return b[i];
+      }
+    } catch (x) {}
+    return null;
+  }
+  function isDisabled(e){
+    try { return !!e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className)) || e.getAttribute('aria-disabled') === 'true'; } catch (x) { return false; }
+  }
+  function removePin(){ try { if (pinEl) pinEl.remove(); } catch (x) {} pinEl = null; real = null; }
+  // та же подгонка под масштаб страницы, что у шапки сайта (pin.js)
+  function placePin(){
+    if (!pinEl || !pinEl.isConnected) return;
+    try {
+      var bar = document.querySelector('[data-cgpin]');
+      var vv = window.visualViewport;
+      var lw = document.documentElement.clientWidth || window.innerWidth;
+      var vw = vv ? vv.width : lw;
+      var ox = vv ? vv.offsetLeft : 0, oy = vv ? vv.offsetTop : 0;
+      var k = vw / lw;
+      pinEl.style.setProperty('top', (bar ? bar.offsetHeight : 0) + 'px', 'important');
+      pinEl.style.setProperty('transform', 'translate(' + ox + 'px,' + oy + 'px) scale(' + k + ')', 'important');
+    } catch (x) {}
+  }
+  function syncPin(el){
+    if (!el) { removePin(); return; }
+    real = el;
+    if (!pinEl || !pinEl.isConnected) {
+      pinEl = document.createElement('div');
+      pinEl.id = '__cgBuchenPin';
+      pinEl.addEventListener('click', function(ev){
+        ev.preventDefault(); ev.stopPropagation();
+        if (!real || !real.isConnected || isDisabled(real)) return;
+        try { real.scrollIntoView({ block: 'center' }); } catch (x) {}
+        try { real.click(); } catch (x) {}
+      }, true);
+      (document.body || document.documentElement).appendChild(pinEl);
+    }
+    var cs = getComputedStyle(el);
+    var bg = cs.backgroundColor;
+    if (!bg || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)|transparent/.test(bg)) bg = '#28a745';
+    var dis = isDisabled(el);
+    pinEl.textContent = btnText(el);
+    pinEl.style.cssText = 'position:fixed!important;left:0!important;right:0!important;margin:0!important;height:44px!important;' +
+      'display:flex!important;align-items:center!important;justify-content:center!important;box-sizing:border-box!important;' +
+      'z-index:2147482999!important;transform-origin:0 0!important;font:600 18px/1 sans-serif!important;letter-spacing:.3px;' +
+      'color:' + (cs.color || '#fff') + '!important;background:' + bg + '!important;border-bottom:2px solid rgba(0,0,0,.25)!important;' +
+      'opacity:' + (dis ? '.5' : '1') + '!important;user-select:none;-webkit-user-select:none;touch-action:manipulation;cursor:pointer;';
+    placePin();
+  }
+  var raf = 0;
+  function sched(){ if (raf) return; raf = requestAnimationFrame(function(){ raf = 0; placePin(); }); }
+  try {
+    window.addEventListener('scroll', sched, true);
+    window.addEventListener('resize', sched);
+    if (window.visualViewport) { window.visualViewport.addEventListener('scroll', sched); window.visualViewport.addEventListener('resize', sched); }
+  } catch (x) {}
+  setInterval(function(){
+    try {
+      if (document.visibilityState === 'hidden') return;
+      var el = findBuchen(), now = !!el;
+      // кнопка могла пропасть на миг, пока сайт перерисовывает страницу: «нет» принимаем после двух проверок подряд
+      if (!now && last === true && ++miss < 2) return;
+      miss = 0;
+      syncPin(el);
+      if (window.WmsBridge && window.WmsBridge.buchenPresent && now !== last) { last = now; window.WmsBridge.buchenPresent(now); }
+    } catch (x) {}
+  }, 600);
 })();

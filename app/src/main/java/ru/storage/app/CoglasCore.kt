@@ -167,6 +167,21 @@ class CgBridge {
         return arr.toString()
     }
 
+    /** На странице сайта есть кнопка «Buchen» / «Провести» (или её нет). */
+    @JavascriptInterface
+    fun buchenPresent(on: Boolean) {
+        if (quiet) return
+        main.post { CoglasWeb.buchenOnPage = on }
+    }
+
+    /** Сайт открыл заказ (orders) или накладную (notes): приложение читает все её позиции в фоне. */
+    @JavascriptInterface
+    fun recordOpen(kind: String, id: String) {
+        if (quiet) return
+        val n = id.toLongOrNull() ?: return
+        main.post { try { SiteIndex.opened(kind, n) } catch (e: Exception) { } }
+    }
+
     /** Открыли найденный в списке заказ / накладную: тот же товар ищется и отмечается, не прибавляя лишний скан. */
     @JavascriptInterface fun carryScan(code: String) { main.post { CoglasWeb.carryScan(code) } }
 
@@ -312,6 +327,8 @@ object CoglasWeb {
     private var docStart = false
     private val main = Handler(Looper.getMainLooper())
 
+    /** Кнопка «Buchen» видна на текущей странице сайта: только тогда показывается «Переместить всё». */
+    var buchenOnPage by mutableStateOf(false)
     var progress by mutableIntStateOf(0)
     var canGoBack by mutableStateOf(false)
     var loadError by mutableStateOf("")
@@ -698,8 +715,25 @@ object CoglasWeb {
                         OrderScan.big(e?.count ?: 1, true)
                     } else {
                         ScanSession.markSent(clean)
-                        try { checkMissing(c, clean, k) } catch (e: Exception) { }
-                        sendScanToSite(code)
+                        if (SiteIndex.matches(k)) {
+                            // все позиции записи уже прочитаны приложением: находим товар сразу, галочку на сайте ставим в фоне
+                            SiteIndex.lookup(c, clean) { h ->
+                                if (h != null) {
+                                    try { ScanSession.refineCode(c, clean, h.article, h.name) } catch (e: Exception) { }
+                                    val n = ScanSession.items.firstOrNull { it.code == clean }?.count ?: 1
+                                    SiteIndex.markQuiet(clean)
+                                    try { MissingBarcodes.touch(clean); MissingBarcodes.result(c, clean, true) } catch (e: Exception) { }
+                                    scanLocalFound(h.name, n)
+                                    OrderScan.big(n, true)
+                                } else {
+                                    try { checkMissing(c, clean, k) } catch (e: Exception) { }
+                                }
+                                sendScanToSite(code)
+                            }
+                        } else {
+                            try { checkMissing(c, clean, k) } catch (e: Exception) { }
+                            sendScanToSite(code)
+                        }
                     }
                 } else {
                     sendScanToSite(code)
@@ -779,6 +813,8 @@ object CoglasWeb {
         val c = appCtx ?: return
         if (!found) ScanSession.unmarkSent(code)   // сайт не нашёл: следующий скан этого кода снова уйдёт на сайт
         if (!appNotices) return   // без уведомлений ничего не запоминаем
+        // товар уже показан найденным по прочитанному списку записи: сайт подтвердил — повторно не шумим; не подтвердил — ошибка, как обычно
+        if (SiteIndex.takeQuiet(code) && found) return
         // совпало — число сканов этого кода и обычный сигнал; не совпало — ✕ и сигнал ошибки
         if (found) OrderScan.big(ScanSession.items.firstOrNull { it.code == code }?.count ?: 1, true) else OrderScan.big(0, false)
         if (found) { MissingBarcodes.result(c, code, true); return }

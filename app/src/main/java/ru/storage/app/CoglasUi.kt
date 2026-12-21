@@ -522,7 +522,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
             }
 
-            if (tab == 1 && MoveAll.visible && CoglasWeb.loadError.isEmpty()) {
+            if (tab == 1 && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
                 MoveAllFab(Modifier.align(Alignment.TopEnd))
             }
 
