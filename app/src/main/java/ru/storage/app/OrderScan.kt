@@ -146,8 +146,11 @@ object OrderScan {
     var bigTick by mutableIntStateOf(0)
     var bigNum by mutableIntStateOf(0)
     var bigOk by mutableStateOf(true)
+    var bigShown by mutableStateOf(false)
+    /** Убрать большое число: коснулись экрана или сканируют следующий код. */
+    fun hideBig() { bigShown = false }
     internal fun big(n: Int, ok: Boolean) {
-        bigNum = n; bigOk = ok; bigTick++
+        bigNum = n; bigOk = ok; bigShown = true; bigTick++
         // найден — обычный гудок (из «Звук скана»), не найден — другой, «ошибка»
         try { ScanFeedback.beep(ok) } catch (e: Exception) { }
     }

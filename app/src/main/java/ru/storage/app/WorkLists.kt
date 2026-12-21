@@ -728,16 +728,14 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
 @Composable
 internal fun BigScanCount() {
     val tick = OrderScan.bigTick
-    var show by remember { mutableStateOf(false) }
     // при открытии окна старое число не показываем
     val start = remember { OrderScan.bigTick }
     LaunchedEffect(tick) {
         if (tick == start) return@LaunchedEffect
-        show = true
-        kotlinx.coroutines.delay(1300)
-        show = false
+        kotlinx.coroutines.delay(15_000)   // новый скан начинает отсчёт заново
+        OrderScan.hideBig()
     }
-    if (!show) return
+    if (tick == start || !OrderScan.bigShown) return
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         androidx.compose.material3.Surface(
             shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),

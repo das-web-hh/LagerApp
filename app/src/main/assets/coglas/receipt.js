@@ -170,11 +170,56 @@
 
   // Человек сам поменял список или количество в этой строке — дальше её не трогаем.
   var touched = new WeakMap();
+  var touchedAt = 0, asking = null, unconfirmed = null;
+
+  // Своё количество вместо числа сканов — только после подтверждения.
+  function closeAsk(){ if (asking) { asking.remove(); asking = null; } }
+  function ask(r, st){
+    var auto = st.count, mine = qtyOf(r.qty);
+    closeAsk();
+    var box = document.createElement('div');
+    box.id = '__cgAsk';
+    box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:2147483647;display:flex;align-items:center;justify-content:center';
+    var card = document.createElement('div');
+    card.style.cssText = 'background:#fff;color:#111;border-radius:14px;padding:20px;width:80%;max-width:340px;font-size:18px;text-align:center';
+    var text = document.createElement('div');
+    text.textContent = 'Отсканировано: ' + auto + '. Изменить количество на ' + mine + '?';
+    card.appendChild(text);
+    [['Да, изменить', true], ['Нет, оставить ' + auto, false]].forEach(function(o){
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = o[0];
+      b.style.cssText = 'display:block;width:100%;margin-top:12px;padding:12px;font-size:17px;border:0;border-radius:8px;color:#fff;background:' + (o[1] ? '#0099d0' : '#667');
+      b.onclick = function(ev){
+        ev.preventDefault(); ev.stopPropagation();
+        closeAsk(); unconfirmed = null;
+        if (o[1]) { st.okQty = mine; return; }
+        var q = qtyButtons(r.qty);
+        [r.qty, q.plus, q.minus].forEach(function(el){ if (el) touched.delete(el); });
+        st.okQty = undefined; st.qtyTries = 1; st.qtyAt = Date.now();
+        setQty(r.qty, auto);
+      };
+      card.appendChild(b);
+    });
+    box.appendChild(card);
+    document.body.appendChild(box);
+    asking = box;
+  }
+  // «Verarbeiten» с неподтверждённым количеством не проходит: сначала вопрос
+  document.addEventListener('click', function(e){
+    if (!e.isTrusted || !unconfirmed || !e.target.closest) return;
+    var b = e.target.closest('button,a.btn,[role=button]');
+    if (!b || !/verarbeiten|обработать/.test(txt(b))) return;
+    var r = unconfirmed.r, st = unconfirmed.st;
+    if (!r.el.isConnected || qtyOf(r.qty) === st.count || qtyOf(r.qty) === st.okQty) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    ask(r, st);
+  }, true);
   ['change', 'input', 'click'].forEach(function(t){
     document.addEventListener(t, function(e){
       if (!e.isTrusted || !e.target || !e.target.closest) return;
       var el = e.target.closest('select,input,button,a.btn');
-      if (el && (t !== 'click' || /^([+\u2212\u2013-])$/.test(txt(el)))) touched.set(el, true);
+      if (el && (t !== 'click' || /^([+\u2212\u2013-])$/.test(txt(el)))) { touched.set(el, true); touchedAt = Date.now(); }
     }, true);
   });
   function byHand(el){
@@ -213,14 +258,37 @@
     return true;
   }
 
-  // количество = число сканов; пишется после выбора A / EURO (выбор может вернуть прежнее число)
+  // Количество = число сканов. Меняется при каждом новом скане; поставленное рукой держится до следующего скана.
   function qtyStep(r, st){
-    if (!r.qty || byHand(r.qty) || st.qtyTries >= 3 || Date.now() - st.qtyAt < 2500) return;
+    if (!r.qty) return;
     var e = entryFor(r);
-    if (!e || !(e.count > 0) || qtyOf(r.qty) === e.count) return;
+    if (!e || !(e.count > 0)) return;
+    if (e.count !== st.count) {
+      if (st.count !== undefined) {   // новый скан этого товара
+        var b = qtyButtons(r.qty);
+        [r.qty, b.plus, b.minus].forEach(function(el){ if (el) touched.delete(el); });
+      }
+      st.count = e.count; st.qtyTries = 0; st.qtyAt = 0; st.okQty = undefined;
+      closeAsk(); unconfirmed = null;
+    }
+    if (byHand(r.qty)) {
+      var now = qtyOf(r.qty);
+      if (now !== null && now !== st.count && now !== st.okQty) {
+        unconfirmed = { r: r, st: st };
+        if (!asking && Date.now() - touchedAt > 1500) ask(r, st);   // дождались, пока закончат менять
+      }
+      return;
+    }
+    if (st.qtyTries >= 3 || Date.now() - st.qtyAt < 2500 || qtyOf(r.qty) === e.count) return;
     st.qtyTries++; st.qtyAt = Date.now();
     setQty(r.qty, e.count);
   }
+
+  // открыто окно подсчёта и есть ли в нём этот артикул (для скана прямо на этом окне)
+  window.__cgReceiptOpen = function(){ return !!document.querySelector('select') && collectRows().some(function(r){ return r.unit; }); };
+  window.__cgReceiptHas = function(article){
+    return collectRows().some(function(r){ return norm(r.article) === norm(article); }) ? 'yes' : 'no';
+  };
 
   function tick(){
     try {
@@ -228,6 +296,7 @@
       if (window.__cgRecvActive) return;
       try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) return; } catch (x) {}
       if (openManual()) return;
+      if (asking && !document.querySelector('select')) closeAsk();
       if (!document.querySelector('select')) return;
       var rows = collectRows();
       if (!rows.some(function(r){ return r.unit; })) return;   // это не окно «Оприходование»

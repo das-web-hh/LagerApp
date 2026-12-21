@@ -167,6 +167,9 @@ class CgBridge {
         return arr.toString()
     }
 
+    /** Открыли найденный в списке заказ / накладную: тот же товар ищется и отмечается, не прибавляя лишний скан. */
+    @JavascriptInterface fun carryScan(code: String) { main.post { CoglasWeb.carryScan(code) } }
+
     /** Автоприём (ИИ) идёт: окно «Оприходование» заполняет он, скрипт окна не вмешивается. */
     @JavascriptInterface
     fun autoRunning(): Boolean = try { CoglasAuto.running } catch (e: Exception) { false }
@@ -672,6 +675,7 @@ object CoglasWeb {
      * Выключены уведомления — каждый скан уходит на сайт, ничего не запоминается.
      */
     fun deliverScan(code: String) {
+        main.post { OrderScan.hideBig() }   // следующий код: прежнее число убираем сразу
         // идёт ввод штрихкода палеты в окне «Оприходование»: код не товар, в сеанс сканов и «ненайденные» не пишем,
         // повторный ввод того же кода тоже уходит на сайт. Проверяем сразу: после этого вызов afterSiteScan сбросит ожидание.
         val palletCode = OrderRecv.expectsPalletCode()
@@ -680,9 +684,11 @@ object CoglasWeb {
                 sendScanToSite(code.trim())
                 return@post
             }
-            runJs("window.__cgScanCtx ? window.__cgScanCtx() : ''") { k ->
+            runJs("window.__cgReceiptOpen && window.__cgReceiptOpen() ? 'receipt' : (window.__cgScanCtx ? window.__cgScanCtx() : '')") { k ->
                 val c = appCtx
-                if (c != null && appNotices && (k == "order" || k == "note")) {
+                if (c != null && k == "receipt" && code.trim().matches(Regex("\\d{8}|\\d{12,14}"))) {
+                    countOnReceipt(c, code.trim())
+                } else if (c != null && appNotices && (k == "order" || k == "note")) {
                     val clean = code.trim()
                     val repeat = ScanSession.wasSent(clean)
                     try { ScanSession.record(c, clean) } catch (e: Exception) { }
@@ -700,6 +706,28 @@ object CoglasWeb {
                 }
             }
         }
+    }
+
+    /** Скан на открытом окне подсчёта: прибавляем к количеству этого товара, на сайт код не вводим. */
+    private fun countOnReceipt(c: Context, code: String) {
+        Thread {
+            val article = ScanSession.items.firstOrNull { it.code == code }?.article?.ifBlank { null }
+                ?: try { ProductDb.get(c).findByBarcode(code)?.shownArticle } catch (e: Exception) { null }
+            main.post {
+                if (article.isNullOrBlank()) sendScanToSite(code)   // товара нет в каталоге: как раньше
+                else runJs("window.__cgReceiptHas(" + JSONObject.quote(article) + ")") { r ->
+                    if (r == "yes") {
+                        try { ScanSession.record(c, code); ScanSession.markSent(code) } catch (e: Exception) { }
+                        OrderScan.big(ScanSession.items.firstOrNull { it.code == code }?.count ?: 1, true)
+                    } else OrderScan.big(0, false)
+                }
+            }
+        }.start()
+    }
+
+    fun carryScan(code: String) {
+        val clean = code.trim()
+        if (ScanSession.wasSent(clean)) sendScanToSite(clean) else deliverScan(clean)
     }
 
     private fun sendScanToSite(code: String) {

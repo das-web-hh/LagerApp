@@ -2046,7 +2046,7 @@
     function inResultRow(t){
       var x = t;
       for (var k = 0; k < 8 && x && x !== document.body; k++, x = x.parentElement) {
-        if (/Nr\.?:\s*EB\d{7}/i.test(x.textContent || '') && x.getElementsByTagName('*').length < 200) return true;
+        if (/EB\d{7}/i.test(x.textContent || '') && x.getElementsByTagName('*').length < 200) return true;
       }
       return false;
     }
@@ -2056,9 +2056,9 @@
         var now = Date.now();
         if (now - carry.t > 20000 || now - (window.__cgAutoLast || 0) < 30000) { carry = null; return; }
         if (now - carry.t < 600 || !hasKopf() || !searchInput() || !ready()) return;
-        var r = window.__cgScanResult ? window.__cgScanResult(carry.code) : 'nohook';
-        if (r === 'ok') carry.done = true;
-        else if (++tries > 12) carry = null;
+        // через приложение: первый скан считается как 1, следующий такой же будет 2
+        carry.done = true;
+        window.WmsBridge.carryScan(carry.code);
       } catch (x) {}
     }
     function schedule(){ if (!carry || carry.done) return; clearTimeout(timer); timer = setTimeout(run, 400); }
@@ -2070,6 +2070,9 @@
         if (hasKopf() || !inResultRow(t)) return;                  // нажали на найденную запись в списке
         var si = searchInput();
         var code = si ? String(si.value || '').trim() : '';
+        // код может стоять и в строке фильтра «Artikel GTIN»
+        if (!/^\d{8,14}$/.test(code)) code = [].slice.call(document.querySelectorAll('input')).filter(vis)
+          .map(function(i){ return String(i.value || '').trim(); }).filter(function(v){ return /^\d{8,14}$/.test(v); })[0] || '';
         if (!/^\d{8,14}$/.test(code)) return;                      // только штрих-код, не номер заказа
         carry = { code: code, t: Date.now(), done: false };
         tries = 0;
