@@ -111,6 +111,7 @@ object OrderScan {
         val ex = s.items.firstOrNull { it.code == code }
         if (ex != null) {
             ex.count++
+            big(ex.count, true)
             announce(s, ex)
             return
         }
@@ -123,6 +124,16 @@ object OrderScan {
     }
 
     private val curCode = HashMap<String, String>()
+
+    // большой экран после скана: сколько раз этот товар отсканирован с начала сеанса (ok = false — крестик и звук ошибки)
+    var bigTick by mutableIntStateOf(0)
+    var bigNum by mutableIntStateOf(0)
+    var bigOk by mutableStateOf(true)
+    private fun big(n: Int, ok: Boolean) {
+        bigNum = n; bigOk = ok; bigTick++
+        // найден — обычный гудок (из «Звук скана»), не найден — другой, «ошибка»
+        try { ScanFeedback.beep(ok) } catch (e: Exception) { }
+    }
 
     /** Если в записи не больше стольких позиций, список окна целиком на экране и строку по скану находит само приложение. */
     const val LOCAL_MAX = 50
@@ -207,7 +218,7 @@ object OrderScan {
         val shown = code.removePrefix("@A:")
         when (r?.optString("v").orEmpty()) {
             "ok" -> addItem(s, code, r!!, manual)
-            "zero" -> { s.error = "Товар с кодом $shown на сайте не найден."; s.extra.remove(code) }
+            "zero" -> { big(0, false); s.error = "Товар с кодом $shown на сайте не найден."; s.extra.remove(code) }
             "many" -> {
                 val a = r!!.optJSONArray("cands")
                 val list = ArrayList<Cand>()
@@ -236,6 +247,7 @@ object OrderScan {
         val art = r.optString("article")
         val item = Item(code, art, r.optString("name"), r.optString("gtin").ifEmpty { if (code.startsWith("@A:")) "" else code }, 1 + extra, manual)
         s.items.add(item)
+        big(item.count, true)
         announce(s, item)
         // сайт нашёл товар по артикулу или вручную выбрали: строку всё равно ставим на середину экрана
         localKey(s, code, art)?.let { if (it != s.focusKey) { s.focusKey = it; s.focusTick++ } }

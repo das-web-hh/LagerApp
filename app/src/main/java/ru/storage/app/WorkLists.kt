@@ -366,6 +366,7 @@ fun WorkListScreen(kind: String, onScan: () -> Unit) {
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (d != null) WorkDetailScreen(kind, d, onScan) else WorkListMain(kind, onScan)
+            if (d != null && OrderScan.enabled) BigScanCount()
         }
     }
     if (dlg) {
@@ -720,5 +721,31 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
                 }
             }
         )
+    }
+}
+
+/** Большой экран после скана: сколько раз этот штрихкод отсканирован с начала сеанса; не найден — красный крестик. */
+@Composable
+private fun BigScanCount() {
+    val tick = OrderScan.bigTick
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(tick) {
+        if (tick == 0) return@LaunchedEffect
+        show = true
+        kotlinx.coroutines.delay(1300)
+        show = false
+    }
+    if (!show) return
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+            color = Color(0xEE263238),
+            shadowElevation = 10.dp
+        ) {
+            Box(Modifier.padding(horizontal = 48.dp, vertical = 20.dp), contentAlignment = Alignment.Center) {
+                if (OrderScan.bigOk) Text("${OrderScan.bigNum}", fontSize = 140.sp, fontWeight = FontWeight.Bold, color = Color(0xFF66BB6A))
+                else Text("✕", fontSize = 140.sp, fontWeight = FontWeight.Bold, color = Color(0xFFEF5350))
+            }
+        }
     }
 }
