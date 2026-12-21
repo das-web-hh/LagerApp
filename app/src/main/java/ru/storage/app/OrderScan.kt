@@ -88,6 +88,13 @@ object OrderScan {
     private val map = HashMap<String, Sess>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /** Артикул → GTIN по всем отсканированным в окнах «Заказы» / «Накладные» товарам (для записи партии после «Buchen»). */
+    fun gtinByArticle(): Map<String, String> {
+        val m = HashMap<String, String>()
+        map.values.toList().forEach { s -> s.items.toList().forEach { if (it.article.isNotBlank() && it.gtin.isNotBlank()) m[it.article.trim().lowercase()] = it.gtin } }
+        return m
+    }
+
     fun sess(kind: String, id: Long, number: String): Sess = map.getOrPut("$kind:$id") { Sess(kind, id, number) }
 
     private fun q(s: String) = JSONObject.quote(s)
