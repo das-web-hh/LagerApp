@@ -724,6 +724,24 @@
         if (l.length === 1) { cb = l[0]; verdict = 'one'; localHit = true; }
         return localHit;
       }
+      // До 50 позиций: приложение находит строку само, код на сайт не вводится.
+      // Больше 50 — код идёт в строку фильтра «Artikel GTIN».
+      async function trySmall(){
+        var t = total();
+        if (t === null || t > 50) return;
+        if (rowChecks().length < t) {
+          // на странице показаны не все позиции: включаем «50»
+          var b50 = [].slice.call(document.querySelectorAll('button,a,li,span')).filter(function(e){
+            return vis(e) && e.children.length === 0 && txt(e) === '50';
+          })[0];
+          if (!b50) return;
+          b50.click();
+          await waitFor(function(){ return rowChecks().length >= t; }, 5000, 100);
+        }
+        tryLocal();
+      }
+      var g0 = gtinInput(), s0 = searchInput();
+      if (!(g0 && g0.value) && !(s0 && s0.value)) await trySmall();
       if (!localHit) {
       // прошлый поиск другого вида мешает новому (фильтр GTIN и строка поиска действуют вместе): очищаем «чужое» поле
       try {
@@ -761,6 +779,7 @@
         inp = bySearch ? (searchInput() || inp) : (gtinInput() || searchInput() || inp);
       }
       var base = total();
+      await trySmall();   // после очистки фильтра виден весь список
       // если позиция с этим кодом уже есть в списке на странице (в заказе мало позиций) — отмечаем её сразу, без набора в фильтр:
       // так находится и товар, у которого сайт не находит код через фильтр «Artikel GTIN»
       if (!localHit) {
@@ -934,6 +953,8 @@
   // ---------- кнопка сканера приложения: нажать значок сканера на странице сайта, как человек ----------
   // Возвращает 'clicked', если на странице нашёлся значок сканера (рядом с надписью «Готово к сканированию» и т.п.) и он нажат.
   window.__cgClickSiteScan = function(){
+    // на форме перемещения значок сканера сайта не нажимаем: сразу открывается сканер приложения
+    try { if (window.__cgTransferForm && window.__cgTransferForm()) return 'transfer'; } catch (e) {}
     try {
       function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
       function txt(e){ return ((e && (e.innerText || e.textContent)) || '').replace(/\s+/g, ' ').trim(); }
@@ -998,8 +1019,10 @@
   };
 
   window.__cgScanResult = function(code){
+    // форма перемещения: код вводится через значок клавиатуры и галочку (scanctx.js)
+    try { if (window.__cgTransferScan && window.__cgTransferScan(code)) return 'ok'; } catch (e) {}
     try {
-      if (!window.__cgRecvActive && window.WmsBridge && window.WmsBridge.gtinOn && window.WmsBridge.gtinOn() && window.__cgIsOrder && window.__cgIsOrder()) {
+      if (!window.__cgRecvActive && window.WmsBridge && window.WmsBridge.gtinOn && window.WmsBridge.gtinOn() && window.__cgIsOrder && (window.__cgIsOrder() || (window.__cgScanCtx && window.__cgScanCtx() === 'note'))) {
         window.__cgGtinFlow(code);
         return 'ok';
       }

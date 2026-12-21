@@ -1,7 +1,7 @@
 /*
  * Окно «Оприходование» (позиции с количеством, сроком годности, грузовой единицей и типом).
  * Когда окно открылось, в каждой строке:
- *  - «Грузовая единица» ставится на латинскую A, «Тип» — на EURO (работает и на немецком, и на русском сайте);
+ *  - сначала «Грузовая единица» ставится на A («A (neu)»), затем «Тип» — на EURO (работает и на немецком, и на русском сайте);
  *  - количество = сколько раз товар отсканировали в этой партии (по артикулу строки): число вписывается в поле,
  *    потом одно нажатие на пустое место страницы, чтобы сайт сам сохранил цифру; если не вышло — кнопки «+» / «−».
  * Срок годности (MHD) и остальные кнопки (Разделить, Ввод и т.д.) НЕ трогаются.
@@ -163,42 +163,122 @@
     return n === 1 ? hit : null;
   }
 
-  var done = new WeakMap();   // строка -> число попыток
+  var done = new WeakMap();   // строка -> состояние
+  var RX_A = /^[a\u0430](\s*\(.*\))?$/;   // «A» или «A (neu)»
+  var RX_EURO = /^(euro|евро)$/;
+  function selText(s){ var o = s.options && s.options[s.selectedIndex]; return o ? norm(o.text) : ''; }
+
+  // Как человек: сначала «Ladeeinheit» = A, после ответа сайта «Typ» = EURO. true — выбрали что-то в этой строке.
+  function pickStep(r, st){
+    if (st.ready) return false;
+    var now = Date.now();
+    if (now - st.at < 1200) return true;          // ждём, пока сайт обновит строку
+    if (st.tries > 8 || !r.unit) { st.ready = true; return false; }
+    if (!RX_A.test(selText(r.unit))) {
+      var uo = pickOption(r.unit, RX_A);
+      st.tries++; st.at = now;
+      if (uo) setSelect(r.unit, uo);
+      return true;
+    }
+    if (!r.type) { st.ready = true; return false; }
+    if (RX_EURO.test(selText(r.type))) {
+      // проверяем дважды: сайт может сбросить «Typ» после выбора A
+      if (++st.ok >= 2) { st.ready = true; return false; }
+      st.at = now;
+      return true;
+    }
+    st.ok = 0; st.tries++; st.at = now;
+    var to = pickOption(r.type, RX_EURO);
+    if (to && !r.type.disabled) setSelect(r.type, to);
+    return true;
+  }
+
   function tick(){
     try {
       if (document.visibilityState === 'hidden') return;
       if (window.__cgRecvActive) return;
-      if (!document.querySelector('select')) return;
       try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) return; } catch (x) {}
+      if (openManual()) return;
+      if (!document.querySelector('select')) return;
       var rows = collectRows();
-      if (!rows.length) return;
-      var win = rows.filter(function(r){ return r.unit; });
-      if (!win.length) return;        // это не окно «Оприходование»
+      if (!rows.some(function(r){ return r.unit; })) return;   // это не окно «Оприходование»
       loadCounts();
-      var seen = {};
+      var perArticle = {};
+      rows.forEach(function(r){ var k = norm(r.article); perArticle[k] = (perArticle[k] || 0) + 1; });
+      var busyRow = false;
       rows.forEach(function(r){
-        var key = norm(r.article);
-        var first = !key || !seen[key];
-        if (key) seen[key] = 1;
-        var tries = done.get(r.el) || 0;
-        if (tries === -1) return;
-        var ok = true;
-        if (r.unit) {
-          var uo = pickOption(r.unit, /^a$|^\u0430$/);   // латинская A (запасной вариант — кириллическая)
-          if (uo) setSelect(r.unit, uo); else ok = false;
+        var st = done.get(r.el);
+        if (!st) {
+          st = { at: 0, tries: 0, ok: 0, ready: false };
+          done.set(r.el, st);
+          // разделённые строки не трогаем: общее количество в одну из них не вписываем
+          if (r.qty && perArticle[norm(r.article)] === 1) {
+            var e = entryFor(r);
+            if (e && e.count > 0) setQty(r.qty, e.count);
+          }
         }
-        if (r.type) {
-          var to = pickOption(r.type, /^(euro|евро)$/);
-          if (to) setSelect(r.type, to); else ok = false;
-        }
-        if (first && r.qty) {
-          var e = entryFor(r);
-          if (e && e.count > 0) setQty(r.qty, e.count);
-        }
-        // списки могут подгружаться с задержкой: пробуем ещё до 15 раз, потом оставляем строку
-        if (ok || tries >= 15) done.set(r.el, -1); else done.set(r.el, tries + 1);
+        if (!busyRow) busyRow = pickStep(r, st);   // по одной строке за раз
       });
     } catch (x) {}
   }
+
+  /* После того как человек сам нажал «Lieferschein hinzufügen», на странице накладной
+   * отмечаем все позиции
+   * и нажимаем «Manuelle Vereinnahmung (Pos) offener Menge». */
+  var KEY = '__cgOpenManual';
+  var RX_SUBMIT = /^добавить (товарн\S*\s+)?накладн\S*$|^lieferschein (hinzufügen|anlegen|erstellen)$/;
+  var RX_CANCEL = /^отмена$|^abbrechen$/;
+  var RX_POS = /^manuelle vereinnahmung\s*\(\s*pos|^ручное оприходование\s*\(\s*поз/;
+
+  function buttons(){
+    return all('button,a.btn,[role=button],input[type=submit]').filter(function(b){
+      return vis(b) && !b.disabled && !b.classList.contains('disabled') && !/dropdown-toggle/.test(String(b.className));
+    });
+  }
+  function findBtn(rx){ return buttons().filter(function(b){ return rx.test(txt(b)); })[0] || null; }
+  function pending(){ try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (x) { return null; } }
+  function setPending(v){ try { if (v) sessionStorage.setItem(KEY, JSON.stringify(v)); else sessionStorage.removeItem(KEY); } catch (x) {} }
+
+  document.addEventListener('click', function(ev){
+    if (!ev.isTrusted) return;   // нажатия самой автоматики приложения не считаются
+    var b = ev.target && ev.target.closest && ev.target.closest('button,a.btn,[role=button],input[type=submit]');
+    if (!b) return;
+    // на списке накладных есть кнопка с тем же названием: считаем только форму, где рядом есть «Abbrechen»
+    if (RX_SUBMIT.test(txt(b)) && findBtn(RX_CANCEL)) setPending({ at: Date.now(), seen: 0 });
+    else if (pending()) setPending(null);   // человек нажал что-то другое — не вмешиваемся
+  }, true);
+
+  function openManual(){
+    var p = pending();
+    if (!p) return false;
+    if (Date.now() - p.at > 30000) { setPending(null); return false; }
+    if (findBtn(RX_SUBMIT) && findBtn(RX_CANCEL)) return true;   // форма ещё открыта
+    if (++p.seen < 2) { setPending(p); return true; }            // даём странице догрузиться
+    var text = norm(document.body.innerText || document.body.textContent);
+    var sel = /(\d+)\s*(ausgewählt|выбрано)/.exec(text);
+    var sum = /(?:von|из)\s*(\d+)\s*(?:ergebnis|результат)/.exec(text);
+    var selected = sel ? +sel[1] : 0, total = sum ? +sum[1] : 0;
+    var all50 = findBtn(/^alle auswählen auf aktueller seite|^выбрать все на (этой|текущей) странице/);
+    // 1) позиций больше, чем показано: включаем «50»
+    if (!p.big && total > 10 && selected < total) {
+      var b50 = all('button,a,li,span').filter(function(e){ return vis(e) && e.children.length === 0 && txt(e) === '50'; })[0];
+      p.big = 1; setPending(p);
+      if (b50) { b50.click(); return true; }
+    }
+    // 2) отмечаем все позиции
+    if (!p.picked && all50 && (!total || selected < total)) {
+      p.picked = 1; p.seen = 1; setPending(p);
+      all50.click();
+      return true;
+    }
+    // 3) «Manuelle Vereinnahmung (Pos) offener Menge»; отмечено не всё (больше 50) — не нажимаем, выбор за человеком
+    var btn = findBtn(RX_POS);
+    if (!btn || (sel && !selected)) { setPending(p); return true; }
+    setPending(null);
+    if (total && selected < total) return true;
+    btn.click();
+    return true;
+  }
+
   setInterval(tick, 900);
 })();

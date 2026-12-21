@@ -133,7 +133,7 @@ class CgBridge {
     @JavascriptInterface
     fun scanRetry(code: String) {
         if (quiet) return
-        main.post { ScanSession.unmarkSent(code) }
+        main.post { ScanSession.unmarkSent(code); OrderScan.big(0, false) }
     }
 
     /** Итог поиска кода в окне «Заказ» (режим GTIN): found = false — сайт не нашёл товар. */
@@ -684,6 +684,7 @@ object CoglasWeb {
                     if (repeat) {
                         val e = ScanSession.items.firstOrNull { it.code == clean }
                         scanLocalFound(e?.name.orEmpty(), e?.count ?: 1)
+                        OrderScan.big(e?.count ?: 1, true)
                     } else {
                         ScanSession.markSent(clean)
                         try { checkMissing(c, clean, k) } catch (e: Exception) { }
@@ -726,7 +727,7 @@ object CoglasWeb {
      */
     private fun checkMissing(c: Context, code: String, kind: String) {
         MissingBarcodes.touch(code)
-        if (gtinMode && kind == "order") return
+        if (gtinMode) return   // итог (и звук) сообщает страница: scanVerdict
         finishMissing(c, code)
     }
 
@@ -745,6 +746,8 @@ object CoglasWeb {
         val c = appCtx ?: return
         if (!found) ScanSession.unmarkSent(code)   // сайт не нашёл: следующий скан этого кода снова уйдёт на сайт
         if (!appNotices) return   // без уведомлений ничего не запоминаем
+        // совпало — число сканов этого кода и обычный сигнал; не совпало — ✕ и сигнал ошибки
+        if (found) OrderScan.big(ScanSession.items.firstOrNull { it.code == code }?.count ?: 1, true) else OrderScan.big(0, false)
         if (found) { MissingBarcodes.result(c, code, true); return }
         finishMissing(c, code)
     }

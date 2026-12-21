@@ -7,8 +7,9 @@
  * «Buchen» и «Umlagern» скрипт не нажимает: остаётся только отсканировать код цели.
  */
 (function(){
-  if (window.__cgMoveVer === 1) return;
-  window.__cgMoveVer = 1;
+  if (window.__cgMoveVer === 2) return;
+  window.__cgMoveVer = 2;
+  var tappedAt = 0;
 
   function vis(e){ try { var r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; var cs = getComputedStyle(e); return cs.visibility !== 'hidden' && cs.display !== 'none'; } catch (x) { return false; } }
   function txt(e){ return String((e.innerText || e.textContent || e.value || '')).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -40,6 +41,25 @@
         if (!bs.length) return 'wait';
         tap(bs[0]);
         return 'ok';
+      }
+      if (step === 'ready') {
+        // поле кода цели: нажимаем по надписи «Klicken für Start Scan», пока не станет «Bereit zum scannen». Камера не нужна.
+        var RX_ON = /bereit\s+(zum|zur|für)\s+scan|готов\S*\s+к\s+сканир/;
+        var RX_OFF = /klicken\s+für\s+start\s*scan|нажмите\S*.{0,30}скан/;
+        var label = function(e){ return ((e.getAttribute('placeholder') || '') + ' ' + (e.value || '') + ' ' + (e.children.length ? '' : e.textContent || '')).toLowerCase(); };
+        var els = [].slice.call(document.querySelectorAll('input,textarea,div,span,button,a,label,p')).filter(vis);
+        if (els.some(function(e){ return RX_ON.test(label(e)); })) return 'ok';
+        var f = els.filter(function(e){ return RX_OFF.test(label(e)); })[0];
+        // повторно не нажимаем сразу: сайту нужно время сменить надпись
+        if (f && Date.now() - tappedAt > 2500) {
+          tappedAt = Date.now();
+          window.__cgNoCam = true;
+          window.__wmsAllowFocus = true;
+          try { f.focus(); } catch (x) {}
+          tap(f);
+          setTimeout(function(){ window.__cgNoCam = false; window.__wmsAllowFocus = false; }, 4000);
+        }
+        return 'wait';
       }
       if (step === 'form') {
         return RX_FORM.test(txt(document.body || document.documentElement)) ? 'ok' : 'wait';

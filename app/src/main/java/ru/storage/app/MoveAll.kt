@@ -17,7 +17,7 @@ import kotlin.coroutines.resume
 
 /*
  * Кнопка «Переместить всё»: появляется сразу после успешного «Buchen» (зелёное уведомление сайта).
- * Нажимает на сайте три места: номер палеты → «Gesamten Bestand umlagern» → поле сканирования цели; дальше человек сканирует сам.
+ * Нажимает на сайте три места: номер палеты → «Gesamten Bestand umlagern» → надпись «Klicken für Start Scan»; дальше человек сканирует сам.
  * Между шагами ждёт, пока сайт откроет следующее окно (опрос каждые 250 мс), без лишних пауз.
  * «Umlagern» (само перемещение) и «Buchen» приложение не нажимает.
  */
@@ -58,8 +58,8 @@ object MoveAll {
                 }
                 if (!until("form", 12000)) { fail(app, "Форма перемещения не открылась."); return@launch }
                 delay(200)
-                // третье место: поле сканирования цели (сайтовый значок сканера) и сканер приложения — дальше сканирует человек
-                CoglasWeb.requestScanSmart()
+                // третье место: нажать по «Klicken für Start Scan» (станет «Bereit zum scannen») — камеру не открываем
+                if (!until("ready", 8000)) fail(app, "Нажмите на «Klicken für Start Scan» сами.")
                 visible = false
             } finally {
                 running = false

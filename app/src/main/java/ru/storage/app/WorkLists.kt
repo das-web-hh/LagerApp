@@ -726,11 +726,13 @@ private fun WorkDetailScreen(kind: String, d: WorkLists.Detail, onScan: () -> Un
 
 /** Большой экран после скана: сколько раз этот штрихкод отсканирован с начала сеанса; не найден — красный крестик. */
 @Composable
-private fun BigScanCount() {
+internal fun BigScanCount() {
     val tick = OrderScan.bigTick
     var show by remember { mutableStateOf(false) }
+    // при открытии окна старое число не показываем
+    val start = remember { OrderScan.bigTick }
     LaunchedEffect(tick) {
-        if (tick == 0) return@LaunchedEffect
+        if (tick == start) return@LaunchedEffect
         show = true
         kotlinx.coroutines.delay(1300)
         show = false

@@ -551,6 +551,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 CoglasAutoBanner(Modifier.align(Alignment.BottomCenter))
             }
 
+            // большое число после скана в заказе / накладной на сайте (✕ — не найден)
+            if (tab == 1) BigScanCount()
+
             if (navHideable) {
                 // кнопки медленно поднимаются снизу и так же медленно уходят вниз
                 androidx.compose.animation.AnimatedVisibility(
