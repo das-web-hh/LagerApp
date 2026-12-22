@@ -236,6 +236,31 @@ object DayDocs {
 }
 
 /**
+ * Скан документа в партию сегодняшнего дня: камера документа → выравнивание → телефон, Диск и база.
+ * Одна и та же функция у кнопки «Скан накладной» в «Приёме товаров», у «Сканировать документ» в документах дня
+ * и у долгого нажатия на жёлто-оранжевую кнопку в шапке сайта. С товарами документ связывает дата приёма.
+ */
+@Composable
+fun rememberDayDocScanner(receiver: String): () -> Unit {
+    val ctx = LocalContext.current
+    return rememberDocScannerFor { uri ->
+        thread {
+            val saved = try {
+                // кривой скан выравнивается, как и при сканировании с главного экрана
+                val pdf = ScanFix.fix(ctx, uri)
+                val db = ProductDb.get(ctx)
+                val name = Media.importUri(ctx, pdf, db, "IN")
+                Media.uploadPending(ctx, db)
+                if (name != null) { DayDocs.add(ctx, name, receiver); true } else false
+            } catch (e: Exception) { false }
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(ctx.applicationContext, if (saved) "Документ сохранён" else "Документ не сохранён", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
+/**
  * Окно «Документы дня»: сканы накладных за день (партия на весь день, отправители разные), открыть, удалить (только в день скана)
  * и отправить PDF через «Поделиться» (WhatsApp и др.): «список + накладные» или «только список».
  */
@@ -254,19 +279,7 @@ fun DayDocsScreen(receiver: String, onBack: () -> Unit, initialDay: String? = nu
     var err by remember { mutableStateOf("") }
     val tf = remember { SimpleDateFormat("HH:mm", Locale.GERMANY) }
 
-    val startScan = rememberDocScannerFor { uri ->
-        thread {
-            try {
-                // кривой скан выравнивается, как и при сканировании с главного экрана
-                val pdf = ScanFix.fix(ctx, uri)
-                val db = ProductDb.get(ctx)
-                val name = Media.importUri(ctx, pdf, db, "IN")
-                Media.uploadPending(ctx, db)
-                if (name != null) DayDocs.add(ctx, name, receiver)
-            } catch (e: Exception) {
-            }
-        }
-    }
+    val startScan = rememberDayDocScanner(receiver)
 
     fun sharePdf(withDocs: Boolean) {
         busy = true; err = ""

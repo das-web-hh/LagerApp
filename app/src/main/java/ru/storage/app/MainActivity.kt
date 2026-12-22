@@ -52,7 +52,34 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : FragmentActivity() {
+    // Приложение само открыло окно и ждёт от него результат (сканер документа, камера, выбор файла): это не «вышли из приложения»
+    private var ownScreen = false
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        if (requestCode >= 0) ownScreen = true
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun startIntentSenderForResult(
+        intent: android.content.IntentSender, requestCode: Int, fillInIntent: Intent?,
+        flagsMask: Int, flagsValues: Int, extraFlags: Int, options: Bundle?
+    ) {
+        ownScreen = true
+        super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AppLock.returned()
+    }
+
     override fun onStop() {
+        // свернули, открыли список задач, погасили экран — приложение сразу закрывается на PIN / отпечаток
+        if (!isChangingConfigurations) AppLock.left(ownScreen)
         // приложение уходит в фон (звонок, другое приложение, клавиатура другого окна): черновики сразу на диск
         Incoming.persistOpen(applicationContext)
         kotlin.concurrent.thread { BWareDraft.flushAll() }
@@ -63,6 +90,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // в списке запущенных приложений не показывается, что было на экране
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         ScanSounds.init(applicationContext)
         // списки «Приём по имени» / «Автоприём», которые не успели сохранить, возвращаются с телефона
         try { AutoReceiveHolder.restore(applicationContext) } catch (e: Exception) { }
@@ -90,6 +119,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ownScreen = false   // здесь, а не в onStart: полупрозрачное окно не вызывает onStop / onStart
         AppGuard.onResume(applicationContext)
         Cloud.startPeriodic(applicationContext)
     }
@@ -97,6 +127,12 @@ class MainActivity : FragmentActivity() {
     override fun onUserInteraction() {
         super.onUserInteraction()
         AppLock.touch()
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        // касание экрана убирает большое число после скана; само нажатие работает как обычно
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) OrderScan.hideBig()
+        return super.dispatchTouchEvent(event)
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -107,6 +143,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_MAIN) AppLock.locked = true   // открыли заново с иконки
         setIntent(intent)
         Incoming.handleIntent(this, intent)
         intent.getStringExtra("open")?.let { Nav.target = it }

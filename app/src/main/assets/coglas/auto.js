@@ -8,8 +8,8 @@
  */
 (function(){
   // версия скрипта: если на странице остался старый скрипт, он заменяется новым
-  if (window.__cgAutoVer === 9) return;
-  window.__cgAutoVer = 9;
+  if (window.__cgAutoVer === 10) return;
+  window.__cgAutoVer = 10;
 
   // ---------- общие помощники ----------
   function norm(s){ return String(s == null ? '' : s).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -610,20 +610,12 @@
           var r = ex[k], j = jr[k];
           if (r.qty) setValue(r.qty, j.qty); else warn.push('«' + it.name + '»: нет поля «Количество».');
           if (j.expiry) { if (r.date) setValue(r.date, j.expiry); else warn.push('«' + it.name + '»: нет поля срока годности.'); }
-          if (r.unit) { var uo = pickOption(r.unit, null, 'A'); if (uo) setSelect(r.unit, uo); else warn.push('«' + it.name + '»: в списке «Ladeeinheit» нет варианта A.'); }
-          if (r.type) {
-            var to = pickOption(r.type, EURO_RX, null);
-            if (to) setSelect(r.type, to);
-            else {
-              var have = [].slice.call(r.type.options || []).map(function(o){ return (o.text || '').replace(/\s+/g, ' ').trim(); }).filter(function(t){ return t && !/^выберите/i.test(t); });
-              warn.push('«' + it.name + '»: тип Euro не найден в списке. На сайте есть: ' + (have.slice(0, 20).join(', ') || 'пусто') + '.');
-            }
-          }
+          // «Ladeeinheit» = A и «Typ» = EURO ставит receipt.js, по очереди, после автоприёма
         }
         if (ex.length > jr.length) warn.push('«' + it.name + '»: на сайте лишних строк: ' + (ex.length - jr.length) + ' — проверьте.');
       });
       st.s.filled = Date.now();
-      return { status: 'acted', msg: 'Заполняю срок, количество и тип…', warn: warn };
+      return { status: 'acted', msg: 'Заполняю срок и количество…', warn: warn };
     }
     if (Date.now() - st.s.filled < 700) return { status: 'wait', msg: '' };
     // 3) проверить, что значения на месте (сайт мог их сбросить)
@@ -644,20 +636,12 @@
           }
         }
       });
-      rows.forEach(function(r){
-        if (!r.type || !job.items.some(function(it){ return same(it.article, r.article); })) return;
-        var o = r.type.options && r.type.options[r.type.selectedIndex];
-        if (!(o && new RegExp(EURO_RX, 'i').test(o.text || '')) && (st.s.reType || 0) < 3) {
-          var to2 = pickOption(r.type, EURO_RX, null);
-          if (to2) { setSelect(r.type, to2); bad++; st.s.reType = (st.s.reType || 0) + 1; }
-        }
-      });
       if (bad) { st.s.reQty = (st.s.reQty || 0) + 1; st.s.filled = Date.now(); return { status: 'acted', msg: 'Перепроверяю значения…', warn: warn }; }
       st.s.verified = 1;
       return { status: 'acted', msg: 'Значения проверены.', warn: warn };
     }
     // 4) всё заполнено: «Verarbeiten» НЕ нажимаем — дальше человек сам
-    return { status: 'done', msg: 'Готово: количество, срок годности и тип A / Euro заполнены. Проверьте и нажмите «Verarbeiten» сами.', warn: warn };
+    return { status: 'done', msg: 'Количество и срок годности заполнены, A / Euro выставляются. Дождитесь, проверьте и нажмите «Verarbeiten» сами.', warn: warn };
   }
 
   // ---------- шаг 4: «Приход товара», кнопка «Провести» ----------

@@ -121,6 +121,7 @@ class LiveLabels(
                 found.add(0, l)
                 Haptics.pulse(app, Haptics.TAP)
                 ScanFeedback.beep(l.via != "none")
+                Register.check(app, l.barcode)
             }
         }
     }

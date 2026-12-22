@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -242,7 +243,10 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     val camLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         CoglasWeb.camResult(it)
     }
+    // долгое нажатие на кнопку сканера в шапке сайта — то же, что «Скан накладной» в «Приёме товаров»
+    val dayDocScan = rememberUpdatedState(rememberDayDocScanner(Session.displayName))
     DisposableEffect(Unit) {
+        CoglasWeb.onSiteDocScan = { dayDocScan.value() }
         CoglasWeb.camLauncher = { camLauncher.launch(Manifest.permission.CAMERA) }
         CoglasWeb.onSiteScan = { scanFor = "site" }
         CoglasWeb.bridge.onPickDate = { initial, label -> datePick = initial to label }
@@ -252,6 +256,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             CoglasWeb.landscape = false
             CoglasAuto.close()
             CoglasWeb.onSiteScan = null
+            CoglasWeb.onSiteDocScan = null
             CoglasWeb.bridge.onPickDate = null
             CoglasWeb.scanClosed()
             CoglasWeb.camLauncher = null
@@ -333,7 +338,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                     if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
                     else WorkLists.setQuery(mode, code)
                 } else {
-                    CoglasWeb.deliverScan(code)
+                    CoglasWeb.deliverExternal(code)
                     try { OrderRecv.afterSiteScan(ctx, code) } catch (e: Exception) { }
                 }
             }
@@ -522,6 +527,10 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
             }
 
+            if (tab == 1 && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
+                MoveAllFab(Modifier.align(Alignment.TopEnd))
+            }
+
             if (tab == 1 && !landscape && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty() && !CoglasWeb.siteBar) {
                 // запасная кнопка: только когда шапки сайта нет на странице (например, экран входа)
                 // сканер приложения: код подставится в поле, которого вы коснулись последним (или в пустое поле «Артикул / GTIN»)
@@ -546,6 +555,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             if (tab == 1 && CoglasAuto.visible) {
                 CoglasAutoBanner(Modifier.align(Alignment.BottomCenter))
             }
+
+            // большое число после скана в заказе / накладной на сайте (✕ — не найден)
+            if (tab == 1) BigScanCount()
 
             if (navHideable) {
                 // кнопки медленно поднимаются снизу и так же медленно уходят вниз
@@ -1471,6 +1483,23 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
         }
         if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
     }
+}
+
+/** Плавающая кнопка «Переместить всё» справа от кнопок «Buchen»; её можно перетащить пальцем. Исчезает после выполнения. */
+@Composable
+private fun MoveAllFab(modifier: Modifier) {
+    val ctx = LocalContext.current
+    var ox by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var oy by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    androidx.compose.material3.ExtendedFloatingActionButton(
+        onClick = { MoveAll.start(ctx) },
+        modifier = modifier
+            .padding(top = 80.dp, end = 12.dp)
+            .offset { androidx.compose.ui.unit.IntOffset(ox.toInt(), oy.toInt()) }
+            .pointerInput(Unit) {
+                detectDragGestures { change, drag -> change.consume(); ox += drag.x; oy += drag.y }
+            }
+    ) { Text(if (MoveAll.running) "Перемещаю…" else "Переместить всё") }
 }
 
 @Composable

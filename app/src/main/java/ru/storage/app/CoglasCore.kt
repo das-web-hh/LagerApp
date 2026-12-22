@@ -133,7 +133,7 @@ class CgBridge {
     @JavascriptInterface
     fun scanRetry(code: String) {
         if (quiet) return
-        main.post { ScanSession.unmarkSent(code) }
+        main.post { ScanSession.unmarkSent(code); OrderScan.big(0, false) }
     }
 
     /** Итог поиска кода в окне «Заказ» (режим GTIN): found = false — сайт не нашёл товар. */
@@ -158,9 +158,32 @@ class CgBridge {
             ScanSession.items.toList().forEach {
                 arr.put(JSONObject().put("code", it.code).put("article", it.article).put("name", it.name).put("count", it.count))
             }
+            // сканы из окон «Заказы» / «Накладные» приложения (если этого артикула нет среди сканов с сайта)
+            val have = ScanSession.items.map { it.article.trim().lowercase() }.toSet()
+            OrderScan.countsByArticle().forEach { (article, count) ->
+                if (article !in have) arr.put(JSONObject().put("code", "").put("article", article).put("name", "").put("count", count))
+            }
         } catch (e: Exception) { }
         return arr.toString()
     }
+
+    /** На странице сайта есть кнопка «Buchen» / «Провести» (или её нет). */
+    @JavascriptInterface
+    fun buchenPresent(on: Boolean) {
+        if (quiet) return
+        main.post { CoglasWeb.buchenOnPage = on }
+    }
+
+    /** Сайт открыл заказ (orders) или накладную (notes): приложение читает все её позиции в фоне. */
+    @JavascriptInterface
+    fun recordOpen(kind: String, id: String) {
+        if (quiet) return
+        val n = id.toLongOrNull() ?: return
+        main.post { try { SiteIndex.opened(kind, n) } catch (e: Exception) { } }
+    }
+
+    /** Открыли найденный в списке заказ / накладную: тот же товар ищется и отмечается, не прибавляя лишний скан. */
+    @JavascriptInterface fun carryScan(code: String) { main.post { CoglasWeb.carryScan(code) } }
 
     /** Автоприём (ИИ) идёт: окно «Оприходование» заполняет он, скрипт окна не вмешивается. */
     @JavascriptInterface
@@ -235,6 +258,20 @@ class CgBridge {
         main.post { CoglasWeb.requestScanSmart() }
     }
 
+    /** Долгое нажатие на кнопку сканера в шапке сайта: скан документа дня. */
+    @JavascriptInterface
+    fun scanDoc() {
+        if (quiet) return
+        main.post { CoglasWeb.onSiteDocScan?.invoke() }
+    }
+
+    /** На окне подсчёта открыта панель «Bereit zum scannen»: внешний сканер принимает любой цифровой код (и длинный номер палеты). */
+    @JavascriptInterface
+    fun codePanel(open: Boolean) {
+        if (quiet) return
+        BtScan.palletPanel = open
+    }
+
     /** Включён вид «ПК»: страница читает это при загрузке и ставит ширину окна как у монитора. */
     @JavascriptInterface
     fun desktopOn(): Boolean = desktopMode
@@ -304,6 +341,8 @@ object CoglasWeb {
     private var docStart = false
     private val main = Handler(Looper.getMainLooper())
 
+    /** Кнопка «Buchen» видна на текущей странице сайта: только тогда показывается «Переместить всё». */
+    var buchenOnPage by mutableStateOf(false)
     var progress by mutableIntStateOf(0)
     var canGoBack by mutableStateOf(false)
     var loadError by mutableStateOf("")
@@ -501,6 +540,7 @@ object CoglasWeb {
         } catch (e: Exception) { }
     }
     var onSiteScan: (() -> Unit)? = null
+    var onSiteDocScan: (() -> Unit)? = null
     private var scanOpen = false
     private var snapToken = 0
 
@@ -667,6 +707,7 @@ object CoglasWeb {
      * Выключены уведомления — каждый скан уходит на сайт, ничего не запоминается.
      */
     fun deliverScan(code: String) {
+        main.post { OrderScan.hideBig() }   // следующий код: прежнее число убираем сразу
         // идёт ввод штрихкода палеты в окне «Оприходование»: код не товар, в сеанс сканов и «ненайденные» не пишем,
         // повторный ввод того же кода тоже уходит на сайт. Проверяем сразу: после этого вызов afterSiteScan сбросит ожидание.
         val palletCode = OrderRecv.expectsPalletCode()
@@ -675,25 +716,75 @@ object CoglasWeb {
                 sendScanToSite(code.trim())
                 return@post
             }
-            runJs("window.__cgScanCtx ? window.__cgScanCtx() : ''") { k ->
+            runJs("window.__cgReceiptOpen && window.__cgReceiptOpen() ? 'receipt' : (window.__cgScanCtx ? window.__cgScanCtx() : '')") { k ->
                 val c = appCtx
-                if (c != null && appNotices && (k == "order" || k == "note")) {
+                if (c != null && k == "receipt" && code.trim().matches(Regex("\\d{8}|\\d{12,14}"))) {
+                    countOnReceipt(c, code.trim())
+                } else if (c != null && appNotices && (k == "order" || k == "note")) {
                     val clean = code.trim()
                     val repeat = ScanSession.wasSent(clean)
                     try { ScanSession.record(c, clean) } catch (e: Exception) { }
                     if (repeat) {
                         val e = ScanSession.items.firstOrNull { it.code == clean }
                         scanLocalFound(e?.name.orEmpty(), e?.count ?: 1)
+                        OrderScan.big(e?.count ?: 1, true)
                     } else {
                         ScanSession.markSent(clean)
-                        try { checkMissing(c, clean, k) } catch (e: Exception) { }
-                        sendScanToSite(code)
+                        if (SiteIndex.matches(k)) {
+                            // все позиции записи уже прочитаны приложением: находим товар сразу, галочку на сайте ставим в фоне
+                            SiteIndex.lookup(c, clean) { h ->
+                                if (h != null) {
+                                    try { ScanSession.refineCode(c, clean, h.article, h.name) } catch (e: Exception) { }
+                                    val n = ScanSession.items.firstOrNull { it.code == clean }?.count ?: 1
+                                    SiteIndex.markQuiet(clean)
+                                    try { MissingBarcodes.touch(clean); MissingBarcodes.result(c, clean, true) } catch (e: Exception) { }
+                                    scanLocalFound(h.name, n)
+                                    OrderScan.big(n, true)
+                                } else {
+                                    try { checkMissing(c, clean, k) } catch (e: Exception) { }
+                                }
+                                sendScanToSite(code)
+                            }
+                        } else {
+                            try { checkMissing(c, clean, k) } catch (e: Exception) { }
+                            sendScanToSite(code)
+                        }
                     }
                 } else {
                     sendScanToSite(code)
                 }
             }
         }
+    }
+
+    /** Скан на открытом окне подсчёта: прибавляем к количеству этого товара, на сайт код не вводим. */
+    private fun countOnReceipt(c: Context, code: String) {
+        Thread {
+            val article = ScanSession.items.firstOrNull { it.code == code }?.article?.ifBlank { null }
+                ?: try { ProductDb.get(c).findByBarcode(code)?.shownArticle } catch (e: Exception) { null }
+            main.post {
+                if (article.isNullOrBlank()) sendScanToSite(code)   // товара нет в каталоге: как раньше
+                else runJs("window.__cgReceiptHas(" + JSONObject.quote(article) + ")") { r ->
+                    if (r == "yes") {
+                        try { ScanSession.record(c, code); ScanSession.markSent(code) } catch (e: Exception) { }
+                        OrderScan.big(ScanSession.items.firstOrNull { it.code == code }?.count ?: 1, true)
+                    } else OrderScan.big(0, false)
+                }
+            }
+        }.start()
+    }
+
+    /** Код с внешнего сканера: если на окне подсчёта ждёт панель «Bereit zum scannen», вводим в неё; иначе обычный путь. */
+    fun deliverExternal(code: String) {
+        val clean = code.trim()
+        runJs("window.__cgPanelScan ? window.__cgPanelScan(" + JSONObject.quote(clean) + ") : 'no'") { r ->
+            if (r != "ok") deliverScan(clean)
+        }
+    }
+
+    fun carryScan(code: String) {
+        val clean = code.trim()
+        if (ScanSession.wasSent(clean)) sendScanToSite(clean) else deliverScan(clean)
     }
 
     private fun sendScanToSite(code: String) {
@@ -726,7 +817,7 @@ object CoglasWeb {
      */
     private fun checkMissing(c: Context, code: String, kind: String) {
         MissingBarcodes.touch(code)
-        if (gtinMode && kind == "order") return
+        if (gtinMode) return   // итог (и звук) сообщает страница: scanVerdict
         finishMissing(c, code)
     }
 
@@ -734,6 +825,7 @@ object CoglasWeb {
 
     fun onPosted(text: String) {
         val c = appCtx ?: return
+        MoveAll.visible = true   // после «Buchen» появляется плавающая кнопка «Переместить всё»
         try { BuchenLog.posted(c, text) } catch (e: Exception) { }
         // партия закрыта и тогда, когда вспомогательные уведомления выключены
         try { ScanSession.clear(c) } catch (e: Exception) { }
@@ -744,6 +836,10 @@ object CoglasWeb {
         val c = appCtx ?: return
         if (!found) ScanSession.unmarkSent(code)   // сайт не нашёл: следующий скан этого кода снова уйдёт на сайт
         if (!appNotices) return   // без уведомлений ничего не запоминаем
+        // товар уже показан найденным по прочитанному списку записи: сайт подтвердил — повторно не шумим; не подтвердил — ошибка, как обычно
+        if (SiteIndex.takeQuiet(code) && found) return
+        // совпало — число сканов этого кода и обычный сигнал; не совпало — ✕ и сигнал ошибки
+        if (found) OrderScan.big(ScanSession.items.firstOrNull { it.code == code }?.count ?: 1, true) else OrderScan.big(0, false)
         if (found) { MissingBarcodes.result(c, code, true); return }
         finishMissing(c, code)
     }
@@ -818,8 +914,9 @@ object CoglasWeb {
         zoomSaved = CoglasTr.zoom(app, desktop)
         // bar.js (увеличенная шапка, полоса окон, кнопка сканера в шапке) не подключается: шапка сайта не переделывается.
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
+        // sitesearch.js: поисковик сайта на самом верху (кроме заказов и накладных).
         // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "scanbtn.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
+        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "scanbtn.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),

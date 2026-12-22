@@ -48,6 +48,16 @@ object ScanSounds {
     /** Звук «ошибка / не найдено» для своих звуков: низкий двойной, чтобы не спутать с успехом. */
     private val error = SoundPreset(-1, "Ошибка", "", listOf(SoundNote(420, 120, 60), SoundNote(300, 190)), square = true)
 
+    /** Сигнал «Регистра»: три высоких и низкие тоны по очереди, не похож на звуки скана. */
+    private val registerSound = SoundPreset(-2, "Регистр", "", listOf(
+        SoundNote(3000, 150, 40), SoundNote(1500, 150, 40), SoundNote(3000, 150, 40), SoundNote(1500, 250)
+    ), square = true)
+
+    /** Играет и при выключенном звуке скана: это напоминание, его ставят специально. */
+    fun register() {
+        try { play(registerSound, cfg().volume) } catch (e: Throwable) { ScanFeedback.systemBeep(false) }
+    }
+
     private const val SR = 44100
     private var app: Context? = null
     @Volatile private var cached: SoundCfg? = null

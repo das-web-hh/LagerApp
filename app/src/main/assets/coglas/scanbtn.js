@@ -37,7 +37,8 @@
       '#__cgScanBtn{position:absolute!important;top:50%!important;transform:translateY(-50%)!important;margin:0!important;' +
       'width:46px!important;height:80%!important;max-height:44px!important;min-height:28px!important;border:0!important;border-radius:8px!important;' +
       'background:#FFA000!important;box-shadow:0 1px 4px rgba(0,0,0,.35)!important;display:flex!important;align-items:center!important;' +
-      'justify-content:center!important;padding:0!important;cursor:pointer!important;z-index:2147483001!important;}' +
+      'justify-content:center!important;padding:0!important;cursor:pointer!important;z-index:2147483001!important;' +
+      'user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;touch-action:none!important;}' +
       '#__cgScanBtn svg{width:26px!important;height:26px!important;fill:none!important;stroke:#212121!important;stroke-width:2!important;stroke-linecap:round!important;}';
     (document.head || document.documentElement).appendChild(s);
   }
@@ -63,14 +64,34 @@
     btn.type = 'button';
     btn.setAttribute('aria-label', 'Скан');
     btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3M7 8v8M11 8v8M15 8v8M18 8v8"/></svg>';
-    var last = 0;
+    // короткое нажатие — сканер кода, долгое (0,6 с) — сканер документа дня
+    var last = 0, hold = null, held = false, sx = 0, sy = 0;
+    var stop = function(e){ try { e.preventDefault(); e.stopPropagation(); } catch (x) {} };
+    var cancel = function(){ clearTimeout(hold); hold = null; };
     var go = function(e){
-      try { e.preventDefault(); e.stopPropagation(); } catch (x) {}
+      stop(e);
+      cancel();
+      if (held) return;           // это отпустили палец после долгого нажатия
       var now = Date.now();
       if (now - last < 600) return;   // click после touchend не открывает сканер второй раз
       last = now;
       try { if (window.WmsBridge.scanBtn) window.WmsBridge.scanBtn(); else window.WmsBridge.scan(); } catch (x) {}
     };
+    btn.addEventListener('touchstart', function(e){
+      cancel();
+      held = false;
+      var p = e.touches[0]; sx = p.clientX; sy = p.clientY;
+      hold = setTimeout(function(){
+        held = true;
+        try { window.WmsBridge.scanDoc(); } catch (x) {}
+      }, 600);
+    }, true);
+    btn.addEventListener('touchmove', function(e){
+      var p = e.touches[0];
+      if (Math.abs(p.clientX - sx) > 14 || Math.abs(p.clientY - sy) > 14) cancel();
+    }, true);
+    btn.addEventListener('touchcancel', cancel, true);
+    btn.addEventListener('contextmenu', stop, true);
     btn.addEventListener('click', go, true);
     btn.addEventListener('touchend', go, true);
     bar.appendChild(btn);

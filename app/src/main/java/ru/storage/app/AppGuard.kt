@@ -64,8 +64,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 
 /*
  * Защита приложения:
- *  1) обязательный PIN (цифровая клавиатура) у обычных пользователей, по желанию графический ключ и биометрия / пароль телефона;
- *  2) блокировка после 30 минут без действий (и при каждом холодном запуске);
+ *  1) обязательный свой PIN (цифровая клавиатура) у всех, по желанию графический ключ; отпечаток / лицо; пароль телефона не подходит;
+ *  2) блокировка после 15 минут без действий (и при каждом холодном запуске);
  *  3) информирование о работе с данными (две галочки) — до первого входа в главное окно;
  *  4) доступ только в рабочее время (по серверному времени) и не дальше N км от рабочей точки (задаёт администратор).
  * Администратор от пунктов 3 и 4 освобождён; PIN для него необязателен.
@@ -93,7 +93,7 @@ sealed class LockResult {
 }
 
 object AppLock {
-    const val IDLE_MS = 30 * 60_000L
+    const val IDLE_MS = 15 * 60_000L
     private const val PAUSE_EVERY = 5
     private const val MAX_FAILS = 15
 
@@ -102,9 +102,30 @@ object AppLock {
 
     @Volatile private var lastActive = SystemClock.elapsedRealtime()
 
-    fun touch() { lastActive = SystemClock.elapsedRealtime() }
+    /** Действие человека. Если перерыв уже вышел, первое же касание не продлевает работу, а закрывает приложение. */
+    fun touch() {
+        if (idleExpired()) locked = true
+        lastActive = SystemClock.elapsedRealtime()
+    }
     fun idleExpired(): Boolean = SystemClock.elapsedRealtime() - lastActive >= IDLE_MS
-    fun unlockedNow() { touch(); locked = false }
+    /** Растёт при каждом уходе из приложения: экран блокировки заново спрашивает отпечаток. */
+    var leaveCount by mutableStateOf(0)
+    private const val OWN_SCREEN_MS = 5 * 60_000L
+    private var ownLeftAt = 0L
+
+    /** Приложение пропало с экрана. ownScreen — мы сами открыли сканер / камеру и ждём результат. */
+    fun left(ownScreen: Boolean) {
+        leaveCount++
+        if (ownScreen) ownLeftAt = SystemClock.elapsedRealtime() else locked = true
+    }
+
+    /** Вернулись: если «сканер» был открыт слишком долго, это уже уход из приложения. */
+    fun returned() {
+        if (ownLeftAt > 0L && SystemClock.elapsedRealtime() - ownLeftAt > OWN_SCREEN_MS) locked = true
+        ownLeftAt = 0L
+    }
+
+    fun unlockedNow() { lastActive = SystemClock.elapsedRealtime(); locked = false }
 
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("app_lock", Context.MODE_PRIVATE)
     private fun k(login: String) = login.trim().lowercase()
@@ -123,7 +144,7 @@ object AppLock {
     fun hasPin(ctx: Context, login: String) = sp(ctx).contains("pin_${k(login)}")
     fun hasPattern(ctx: Context, login: String) = sp(ctx).contains("pat_${k(login)}")
     fun hasLock(ctx: Context, login: String) = hasPin(ctx, login) || hasPattern(ctx, login)
-    fun bioOn(ctx: Context, login: String) = sp(ctx).getBoolean("bio_${k(login)}", false)
+    fun bioOn(ctx: Context, login: String) = sp(ctx).getBoolean("bio_${k(login)}", true)
     fun pinLen(ctx: Context, login: String) = sp(ctx).getInt("len_${k(login)}", 0)
 
     fun setPin(ctx: Context, login: String, pin: String) {
@@ -183,13 +204,13 @@ object AppLock {
     fun checkPin(ctx: Context, login: String, pin: String) = verify(ctx, login, "pinsalt_", "pin_", pin)
     fun checkPattern(ctx: Context, login: String, pattern: String) = verify(ctx, login, "patsalt_", "pat_", pattern)
 
-    // ---------- биометрия и пароль телефона ----------
-    private const val AUTH = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    // ---------- биометрия ----------
+    private const val AUTH = BiometricManager.Authenticators.BIOMETRIC_WEAK
 
     fun canSystemAuth(ctx: Context): Boolean =
         BiometricManager.from(ctx).canAuthenticate(AUTH) == BiometricManager.BIOMETRIC_SUCCESS
 
-    /** Отпечаток / лицо или системный пароль (PIN, ключ телефона). onFail(null) — человек сам отменил. */
+    /** Только отпечаток / лицо (пароль телефона не подходит). onFail(null) — отменили или нажали «PIN-код». */
     fun systemPrompt(activity: FragmentActivity, onOk: () -> Unit, onFail: (String?) -> Unit) {
         val prompt = BiometricPrompt(
             activity, ContextCompat.getMainExecutor(activity),
@@ -204,7 +225,8 @@ object AppLock {
         )
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Разблокировать Warehouse")
-            .setSubtitle("Отпечаток, лицо или пароль телефона")
+            .setSubtitle("Приложите палец или посмотрите в камеру")
+            .setNegativeButtonText("PIN-код")
             .setAllowedAuthenticators(AUTH)
             .build()
         prompt.authenticate(info)
@@ -406,7 +428,7 @@ fun SetupLockScreen(user: AppUser, cancelable: Boolean, onDone: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Придумайте PIN-код из 4–8 цифр. Без него приложение не откроется. " +
-                        "Он потребуется после 30 минут без действий и при каждом запуске.",
+                        "Он потребуется каждый раз, когда вы сворачиваете или открываете приложение, и после 15 минут без действий.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(20.dp))
@@ -443,8 +465,8 @@ fun SetupLockScreen(user: AppUser, cancelable: Boolean, onDone: () -> Unit) {
                 Text("PIN-код установлен", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Дополнительно (по желанию) можно открывать приложение графическим ключом, отпечатком или лицом. " +
-                        "Пароль телефона тоже всегда подойдёт.",
+                    "Дополнительно (по желанию) можно открывать приложение графическим ключом. " +
+                        "Отпечаток и лицо включены, пароль телефона не подходит.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(20.dp))
@@ -468,7 +490,7 @@ fun SetupLockScreen(user: AppUser, cancelable: Boolean, onDone: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("Отпечаток / лицо")
                         if (!canSys) Text(
-                            "На телефоне не настроена блокировка экрана",
+                            "На телефоне не добавлен отпечаток или лицо",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -557,8 +579,12 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
     }
 
     // отпечаток предлагается сам, если включён в защите
-    LaunchedEffect(Unit) {
-        if (AppLock.bioOn(ctx, login) && canSys) system()
+    LaunchedEffect(AppLock.leaveCount) {
+        delay(300)
+        val act = ctx.findFragmentActivity()
+        if (act != null && act.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
+            AppLock.bioOn(ctx, login) && canSys
+        ) system()
     }
 
     BackHandler { }
@@ -587,7 +613,7 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
             Button(onClick = { if (pin.isNotEmpty()) handle(AppLock.checkPin(ctx, login, pin)) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Открыть")
             }
-        } else {
+        } else if (hasPat) {
             PatternPad(error = bad) { p -> handle(AppLock.checkPattern(ctx, login, p)) }
         }
         if (msg.isNotEmpty()) {
@@ -600,8 +626,8 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
                 Text(if (mode == "pin") "Графический ключ" else "PIN-код")
             }
         }
-        if (canSys) {
-            OutlinedButton(onClick = { system() }, modifier = Modifier.fillMaxWidth()) { Text("Отпечаток / лицо / пароль телефона") }
+        if (canSys && AppLock.bioOn(ctx, login)) {
+            OutlinedButton(onClick = { system() }, modifier = Modifier.fillMaxWidth()) { Text("Отпечаток / лицо") }
         }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = { confirmForget = true }) { Text("Забыли код? Выйти из аккаунта") }
@@ -930,10 +956,10 @@ fun AppGate(user: AppUser, onLogout: () -> Unit, content: @Composable () -> Unit
     var lockTick by remember { mutableIntStateOf(0) }
     val hasLock = remember(lockTick, login, AppGuard.setupRequest) { AppLock.hasLock(ctx, login) }
     var consent by remember(login) { mutableStateOf(Consent.accepted(ctx, login)) }
-    val forcedSetup = regular && !hasLock
+    val forcedSetup = !hasLock
     val needConsent = regular && !forcedSetup && !consent
 
-    // 30 минут без действий — блокировка
+    // 15 минут без действий — блокировка
     LaunchedEffect(hasLock) {
         while (hasLock) {
             delay(15_000L)

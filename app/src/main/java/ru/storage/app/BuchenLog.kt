@@ -68,6 +68,20 @@ object BuchenLog {
             pcs = ScanSession.totalScans().toDouble()
             items = ScanSession.items.toList().map { ReceiptItem("", it.name.trim().ifBlank { it.code }, it.count.toString(), "", "", "", it.code) }
         }
+        // «Приход товара» в приложении (окна «Заказы» / «Накладные»): артикул, название, количество и срок годности с сайта; GTIN — из сканов
+        if (pos == 0) {
+            val gt = try { OrderScan.gtinByArticle() } catch (e: Exception) { emptyMap() }
+            val rs = OrderRecv.items.toList().filter { parseQ(it.qty) > 0 }
+            if (rs.isNotEmpty()) {
+                items = rs.groupBy { Triple(it.article.trim().lowercase(), it.mhd.trim(), it.name.trim().lowercase()) }.map { (_, g) ->
+                    val f = g.first()
+                    ReceiptItem("", f.name.trim().ifBlank { f.article }, fmtQ(g.sumOf { parseQ(it.qty) }), "", "", f.mhd.trim(), gt[f.article.trim().lowercase()].orEmpty())
+                }
+                rs.forEach { r -> val c = gt[r.article.trim().lowercase()].orEmpty(); if (c.isNotBlank() && r.article.isNotBlank()) arts[c] = r.article.trim() }
+                pos = items.size
+                pcs = rs.sumOf { parseQ(it.qty) }
+            }
+        }
         // окно приёма ничего не дало — берём позиции, которые показывала страница сайта при «Провести»
         if (pos == 0 && System.currentTimeMillis() - pageAt < SNAP_TTL) {
             val ps = page.filter { it.qty > 0 }
@@ -149,6 +163,39 @@ object BuchenLog {
                 }
             }.start()
         }
+        // те же товары — в сегодняшний сеанс «Приём товаров»
+        if (its.isNotEmpty()) try { addToToday(app, its, s?.arts.orEmpty()) } catch (e: Exception) { }
         try { Toast.makeText(app, "Записано: $pos поз." + (if (pcs > 0) ", " + fmtQ(pcs) + " шт" else ""), Toast.LENGTH_SHORT).show() } catch (e: Exception) { }
+    }
+
+    private fun key(code: String) = code.trim().trimStart('0')
+
+    /**
+     * Проведённые («Buchen») товары попадают в сегодняшний сеанс «Приём товаров» (его создаём, если ещё нет).
+     * Такой товар уже есть в сеансе с тем же сроком годности: если посчитано не меньше — не трогаем, если меньше — ставим проведённое количество.
+     */
+    private fun addToToday(app: Context, its: List<ReceiptItem>, arts: Map<String, String>) {
+        val sess = ManualHolder.today(app)
+        for (i in its) {
+            val q = parseQ(i.qty)
+            if (q <= 0) continue
+            val code = i.barcode.trim()
+            val name = i.name.trim()
+            val exp = i.expiry.trim()
+            val same = sess.rows.toList().filter { r ->
+                r.expiry.trim() == exp && ((code.isNotEmpty() && key(r.barcode) == key(code)) || (name.isNotEmpty() && r.name.trim().equals(name, ignoreCase = true)))
+            }
+            if (same.isNotEmpty()) {
+                val have = same.sumOf { parseQ(it.fact) }
+                if (have < q) same.first().fact = fmtQ(parseQ(same.first().fact) + (q - have))
+                continue
+            }
+            val row = ItemRow(name.ifBlank { code }, "", extra = true, productId = i.productId)
+            row.barcode = code
+            row.article = arts[code].orEmpty()
+            row.fact = fmtQ(q)
+            row.expiry = exp
+            sess.rows.add(row)
+        }
     }
 }

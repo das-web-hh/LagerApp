@@ -144,9 +144,16 @@ fun ScannerScreen(
     /** подпись сверху (для непрерывного режима: что добавилось) */
     status: String = "",
     /** не null — полоса внизу экрана сканера (например, срок годности последнего товара) */
-    bottomContent: (@Composable () -> Unit)? = null
+    bottomContent: (@Composable () -> Unit)? = null,
+    /** false — код не сверяется с «Регистром» (когда сканируют в сам регистр) */
+    watchRegister: Boolean = true
 ) {
     val context = LocalContext.current
+    // каждый код с камеры сверяется с «Регистром», потом уходит в окно, открывшее сканер
+    val deliver: (String) -> Unit = { c ->
+        if (watchRegister && !onlyQr) Register.check(context, c)
+        onResult(c)
+    }
     var hasPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -279,9 +286,9 @@ fun ScannerScreen(
                                                         cand[0] = null
                                                         lastOk[0] = value
                                                         hint = ""
-                                                        onResult(value)
+                                                        deliver(value)
                                                     } else if (done.compareAndSet(false, true)) {
-                                                        onResult(value)
+                                                        deliver(value)
                                                     }
                                                 }
                                             }
@@ -403,8 +410,8 @@ fun ScannerScreen(
                                     val code = found
                                     if (!alive.get()) return@post
                                     if (code == null) hint = msg
-                                    else if (continuous) { hint = ""; onResult(code) }
-                                    else if (done.compareAndSet(false, true)) onResult(code)
+                                    else if (continuous) { hint = ""; deliver(code) }
+                                    else if (done.compareAndSet(false, true)) deliver(code)
                                 }
                             }.start()
                         }

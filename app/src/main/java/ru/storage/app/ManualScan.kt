@@ -284,6 +284,8 @@ class ManualCounter(
             Haptics.pulse(ctx, Haptics.TAP)
             ScanFeedback.beep(true)
             show("Палета ${info.code} · добавлено ${plan.add.size}", true)
+            // товары с палеты не сканируются по одному — сверяем с «Регистром» все сразу
+            plan.add.forEach { if (it.gtin.isNotBlank()) Register.check(ctx, it.gtin) }
             last?.let { jump(it) }
         }
     }

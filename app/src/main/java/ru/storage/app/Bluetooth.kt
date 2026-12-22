@@ -65,6 +65,9 @@ object BtScan {
      */
     @Volatile var lenient = false
 
+    /** На сайте открыта панель «Bereit zum scannen» окна подсчёта (сообщает страница). */
+    @Volatile var palletPanel = false
+
     @Volatile private var app: Context? = null
     private var lastSkipToast = 0L
 
@@ -89,11 +92,14 @@ object BtScan {
     fun post(code: String) {
         val c = code.trim()
         if (c.isEmpty()) return
+        // «Регистр» смотрит на код до фильтра типов (например, EAN-8 при режиме «Только EAN-13»)
+        if (!testing) app?.let { Register.check(it, c) }
         // не те коды (QR сайтов, DataMatrix, Code 128 с буквами…) — молча пропускаем; в окне «Bluetooth» они видны с пометкой
         val digitsOnly = c.length in 8..14 && c.all { it in '0'..'9' }
         // номер палеты: 4–7 цифр (например 02389) — принимается всегда, кроме окна проверки Bluetooth
         val palletLike = c.length in 4..7 && c.all { it in '0'..'9' }
-        if (!ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
+        val forPanel = palletPanel && handler != null && !testing && c.length in 4..30 && c.all { it in '0'..'9' }
+        if (!forPanel && !ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
             log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
             while (log.size > 30) log.removeAt(log.size - 1)
             version++
@@ -139,6 +145,28 @@ object BtScan {
         if (c.length >= 4 && c.all { it.isDigit() }) post(c)
     }
 
+    private val seen = StringBuilder()
+    private val seenFlush = Runnable { watchDone() }
+
+    private fun watchDone() {
+        val c = seen.toString().trim()
+        seen.setLength(0)
+        if (c.length >= 8 && c.all { it in '0'..'9' }) app?.let { Register.check(it, c) }
+    }
+
+    /** Сканер не выбран, а окно само коды не принимает: клавиши идут дальше в поле, мы только читаем их для «Регистра». */
+    private fun watch(e: KeyEvent, printable: Boolean, multi: Boolean, isEnter: Boolean) {
+        if (testing) return
+        if (multi) { seen.setLength(0); seen.append(e.characters); watchDone(); return }
+        if (e.action != KeyEvent.ACTION_DOWN) return
+        ui.removeCallbacks(seenFlush)
+        if (isEnter) watchDone()
+        else if (printable) {
+            seen.append(e.unicodeChar.toChar())
+            ui.postDelayed(seenFlush, 200)
+        }
+    }
+
     /** Вызывается из Activity для каждого нажатия клавиши. true — нажатие забрал сканер. */
     fun onKey(ctx: Context, e: KeyEvent): Boolean {
         if (app == null) app = ctx.applicationContext
@@ -166,7 +194,7 @@ object BtScan {
         // даже если в «Настройки → Bluetooth» был выбран другой сканер или у этого изменилось имя.
         // Иначе его Enter нажимает кнопку под фокусом, а символы падают в поле поиска.
         val viaHandler = !learned && handler != null && !testing
-        if (!learned && !viaHandler) return false
+        if (!learned && !viaHandler) { watch(e, printable, multi, isEnter); return false }
         if (viaHandler && !printable && !multi && !(isEnter && buf.isNotEmpty())) return false
         if (multi) {
             // часть сканеров присылает весь код одним событием

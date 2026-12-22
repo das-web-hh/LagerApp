@@ -185,22 +185,7 @@ private fun ManualCountScreen(session: ManualSession, prefs: Prefs, receiver: St
     // «Фото документа»: скан накладной → ИИ → плановые количества (скрыты до скана товара)
     val startDoc = rememberDocScannerFor { uri -> session.recognizeDoc(ctx, uri) }
     // «Скан накладной»: сразу камера документа; после «Далее» скан сохраняется в документы дня и показывается уведомление
-    val startInvoiceScan = rememberDocScannerFor { uri ->
-        kotlin.concurrent.thread {
-            val saved = try {
-                val pdf = ScanFix.fix(ctx, uri)
-                val db = ProductDb.get(ctx)
-                val name = Media.importUri(ctx, pdf, db, "IN")
-                Media.uploadPending(ctx, db)
-                if (name != null) { DayDocs.add(ctx, name, receiver); true } else false
-            } catch (e: Exception) { false }
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                android.widget.Toast.makeText(
-                    ctx.applicationContext, if (saved) "Документ сохранён" else "Документ не сохранён", android.widget.Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
+    val startInvoiceScan = rememberDayDocScanner(receiver)
     // плановые количества (накладная / сайт) подставляются в строки при скане, при появлении названия и при загрузке плана
     LaunchedEffect(rows.size, session.docPlan.size, session.sitePlan.size, counter.searching.size) { session.refreshPlans() }
     // пока окно открыто, страница сайта (через неё идут запросы по штрих-коду) не должна «засыпать» или отсутствовать
