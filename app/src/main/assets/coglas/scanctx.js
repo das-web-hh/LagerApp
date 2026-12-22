@@ -184,4 +184,30 @@
     }, 250);
     return true;
   }
+
+  // Какая запись открыта: 'EB1234567[-01]' по строке «Nummer»; '-' — закрыта (в шапке нет «назад»); '' — неизвестно.
+  window.__cgRec = function(){
+    try {
+      var els = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
+      for (var i = 0; i < els.length; i++) {
+        var e = els[i];
+        if (e.children.length || !/^(nummer|номер):?$/.test(txt(e)) || !vis(e)) continue;
+        var x = e.parentElement;
+        for (var k = 0; k < 3 && x; k++, x = x.parentElement) {
+          var m = /^(?:nummer|номер):? ?(eb\d{7}(?:-\d{2})?)$/.exec(txt(x));
+          if (m) return m[1].toUpperCase();
+        }
+      }
+      var back = [].slice.call(document.querySelectorAll('.btn-back')).some(vis);
+      return back ? '' : '-';
+    } catch (err) { return ''; }
+  };
+  var recSent = null, closedTicks = 0;
+  setInterval(function(){
+    var r = window.__cgRec();
+    // закрытие подтверждаем дважды: во время загрузки страница бывает пустой
+    closedTicks = r === '-' ? closedTicks + 1 : 0;
+    if (!r || r === recSent || (r === '-' && closedTicks < 3)) return;
+    try { window.WmsBridge.recordState(r); recSent = r; } catch (err) {}
+  }, 500);
 })();

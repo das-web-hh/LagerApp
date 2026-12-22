@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,6 +31,35 @@ object ScanSession {
 
     private fun file(ctx: Context) = File(ctx.applicationContext.filesDir, "scan_session.json")
 
+    /** Номер открытой записи (EB1234567 или EB1234567-01); пусто — запись закрыта. items — только её сканы. */
+    var current = ""
+        private set
+    private class Saved(val day: String, val items: List<ScanEntry>)
+    /** Отложенные подсчёты закрытых записей: живут до конца дня. */
+    private val archive = HashMap<String, Saved>()
+    /** Номер записи, по которой сейчас спрашиваем «Продолжить подсчёт?». */
+    var resumeAsk by mutableStateOf<String?>(null)
+        private set
+    /** Код из поиска, поставленный в новый подсчёт до ответа на вопрос. */
+    private var seeded = ""
+    private var lastClosed = ""
+    private var lastClosedAt = 0L
+
+    private fun today() = ScanLog.dayKey(System.currentTimeMillis())
+
+    private fun toJson(list: List<ScanEntry>): JSONArray {
+        val a = JSONArray()
+        list.forEach { e ->
+            a.put(JSONObject().put("code", e.code).put("article", e.article).put("name", e.name).put("count", e.count).put("lastAt", e.lastAt))
+        }
+        return a
+    }
+
+    private fun fromJson(a: JSONArray): List<ScanEntry> = (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        ScanEntry(o.getString("code"), o.optString("article"), o.optString("name"), o.optInt("count", 1), o.optLong("lastAt"))
+    }
+
     @Synchronized
     fun load(ctx: Context) {
         if (loaded) return
@@ -37,11 +67,17 @@ object ScanSession {
         try {
             val f = file(ctx)
             if (!f.exists()) return
-            val a = JSONArray(f.readText(Charsets.UTF_8))
-            items.clear()
-            for (i in 0 until a.length()) {
-                val o = a.getJSONObject(i)
-                items.add(ScanEntry(o.getString("code"), o.optString("article"), o.optString("name"), o.optInt("count", 1), o.optLong("lastAt")))
+            val o = JSONObject(f.readText(Charsets.UTF_8))
+            val day = today()
+            if (o.optString("day") == day) {
+                current = o.optString("current")
+                items.clear()
+                items.addAll(fromJson(o.getJSONArray("items")))
+            }
+            val ar = o.optJSONObject("archive") ?: JSONObject()
+            ar.keys().forEach { id ->
+                val r = ar.getJSONObject(id)
+                if (r.optString("day") == day) archive[id] = Saved(day, fromJson(r.getJSONArray("items")))
             }
             version++
         } catch (e: Exception) {
@@ -50,14 +86,93 @@ object ScanSession {
 
     private fun save(ctx: Context) {
         try {
-            val a = JSONArray()
-            items.forEach { e ->
-                a.put(JSONObject().put("code", e.code).put("article", e.article).put("name", e.name).put("count", e.count).put("lastAt", e.lastAt))
-            }
-            file(ctx).writeText(a.toString(), Charsets.UTF_8)
+            val ar = JSONObject()
+            archive.forEach { (id, r) -> ar.put(id, JSONObject().put("day", r.day).put("items", toJson(r.items))) }
+            val o = JSONObject().put("day", today()).put("current", current).put("items", toJson(items)).put("archive", ar)
+            file(ctx).writeText(o.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
         }
     }
+
+    private fun reset() {
+        items.clear()
+        sentToSite.clear()
+        seeded = ""
+        lastCode = ""
+        batch++
+        version++
+    }
+
+    /** На сайте открыта запись с номером id. */
+    fun open(ctx: Context, id: String) {
+        load(ctx)
+        if (id == current) return
+        if (current.isNotEmpty()) close(ctx)
+        archive.entries.removeAll { it.value.day != today() }
+        current = id
+        resumeAsk = if (archive.containsKey(id)) id else null
+        save(ctx)
+    }
+
+    /** Запись закрыли: подсчёт откладывается, следующая начинается с нуля. */
+    fun close(ctx: Context) {
+        load(ctx)
+        if (current.isEmpty()) return
+        // на вопрос не ответили: старый отложенный подсчёт не затираем
+        if (resumeAsk == null && items.isNotEmpty()) archive[current] = Saved(today(), items.toList())
+        lastClosed = current
+        lastClosedAt = System.currentTimeMillis()
+        current = ""
+        resumeAsk = null
+        ScanMarker.init(ctx)
+        ScanMarker.clear()
+        reset()
+        save(ctx)
+    }
+
+    /** Ответ «Продолжить»: старые количества плюс то, что отсканировано уже после открытия. */
+    fun resume(ctx: Context) {
+        val old = archive.remove(current)
+        resumeAsk = null
+        if (old != null) {
+            val fresh = items.toList()
+            items.clear()
+            items.addAll(old.items)
+            fresh.forEach { e ->
+                val i = items.indexOfFirst { it.code == e.code }
+                if (i < 0) items.add(e)
+                else items[i] = items[i].copy(count = items[i].count + e.count - (if (e.code == seeded) 1 else 0))
+            }
+        }
+        seeded = ""
+        version++
+        save(ctx)
+    }
+
+    /** Ответ «Новый подсчёт»: старое стираем. */
+    fun startNew(ctx: Context) {
+        archive.remove(current)
+        resumeAsk = null
+        seeded = ""
+        save(ctx)
+    }
+
+    /** Скан из поиска пришёл в только что открытую запись. */
+    fun seed(code: String) { if (resumeAsk != null) seeded = code.trim() }
+
+    /** Сайт подтвердил Buchen, а окно уже успело закрыться: убираем отложенный подсчёт этой записи. */
+    fun forgetAfterPost(ctx: Context) {
+        if (current.isEmpty() && System.currentTimeMillis() - lastClosedAt < 10_000L && archive.remove(lastClosed) != null) save(ctx)
+    }
+
+    /** «Сбросить сканы» в настройках: всё, включая отложенные подсчёты. */
+    fun clearAll(ctx: Context) {
+        load(ctx)
+        archive.clear()
+        clear(ctx)
+    }
+
+    fun savedCount(): Int = archive.size
 
     /** Один скан кода на странице заказа / накладной. Вызывать в главном потоке. */
     fun record(ctx: Context, code: String) {
@@ -117,13 +232,14 @@ object ScanSession {
     fun markSent(code: String) { sentToSite.add(code.trim()) }
     fun unmarkSent(code: String) { sentToSite.remove(code.trim()) }
 
-    /** Накладная проведена (Buchen) или нажали «Очистить»: партия закрыта. */
+    /** Buchen, «Сбросить» на сайте или «Очистить»: забываем подсчёт только открытой записи. */
     fun clear(ctx: Context) {
-        items.clear()
-        sentToSite.clear()
-        batch++
-        lastCode = ""
-        version++
+        load(ctx)
+        ScanMarker.init(ctx)
+        ScanMarker.clear()
+        if (current.isNotEmpty()) archive.remove(current)
+        resumeAsk = null
+        reset()
         save(ctx)
     }
 

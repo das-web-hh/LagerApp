@@ -280,6 +280,17 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     }
     BackHandler(onBack = stepBack)
 
+    ScanSession.resumeAsk?.let { id ->
+        val ctx = LocalContext.current
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Продолжить подсчёт?") },
+            text = { Text("Заказ $id сегодня уже считали.") },
+            confirmButton = { TextButton(onClick = { ScanSession.resume(ctx) }) { Text("Продолжить") } },
+            dismissButton = { TextButton(onClick = { ScanSession.startNew(ctx) }) { Text("Новый подсчёт") } }
+        )
+    }
+
     datePick?.let { (initial, _) ->
         ExpiryPickerDialog(
             initial = initial,
@@ -558,6 +569,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
 
             // большое число после скана в заказе / накладной на сайте (✕ — не найден)
             if (tab == 1) BigScanCount()
+            // очередь отметок: ход работы сверху
+            if (tab == 1) ScanMarkerBar(Modifier.align(Alignment.TopCenter))
 
             if (navHideable) {
                 // кнопки медленно поднимаются снизу и так же медленно уходят вниз
@@ -1264,6 +1277,9 @@ private fun SettingsTab(goSite: () -> Unit) {
             }
         }
 
+        // ---- сброс сохранённых сканов ----
+        ScanResetCard()
+
         // ---- вид списков сайта ----
         Card(
             Modifier.fillMaxWidth(),
@@ -1756,5 +1772,48 @@ private fun BusyOverlay() {
                 }
             }
         }
+    }
+}
+
+/** Настройки COGLAS: стереть запомненные коды и количества сканов (сайт при этом не меняется). */
+@Composable
+private fun ScanResetCard() {
+    val ctx = LocalContext.current
+    var ask by remember { mutableStateOf(false) }
+    remember { ScanSession.load(ctx) }
+    val codes = ScanSession.items.size
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text("Сохранённые сканы", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (codes == 0) "В памяти нет отсканированных кодов."
+                else "В памяти: кодов $codes, всего сканов ${ScanSession.totalScans()}.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { ask = true }, enabled = codes > 0 || ScanSession.savedCount() > 0, modifier = Modifier.fillMaxWidth()) {
+                Text("Сбросить сканы")
+            }
+        }
+    }
+    if (ask) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ask = false },
+            title = { Text("Сбросить сканы?") },
+            text = { Text("Все запомненные коды и количества будут удалены. Следующий скан начнётся с 1.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    ask = false
+                    ScanSession.clearAll(ctx)
+                    OrderScan.hideBig()
+                    android.widget.Toast.makeText(ctx, "Сканы сброшены", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Сбросить") }
+            },
+            dismissButton = { TextButton(onClick = { ask = false }) { Text("Отмена") } }
+        )
     }
 }

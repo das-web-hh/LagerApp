@@ -946,6 +946,57 @@
     }
     window.__cgGtinFlow = function(code){ q.push(code); pump(); };
     // запуск из приложения (окна «Заказы»/«Накладные»): итог приходит в WmsBridge.gtinResult
+    // ---- отметка по списку приложения: строка ищется на странице и на других листах, фильтр сайта не нужен ----
+    function pageSig(){ return rowChecks().map(cardText).join('|'); }
+    function pageLink(label){
+      return [].slice.call(document.querySelectorAll('[class*=pagin] a,[class*=pagin] button,[class*=pagin] li,.page-link,[class*=pager] a,[class*=pager] button'))
+        .filter(function(e){ return vis(e) && txt(e) === label; }).pop() || null;
+    }
+    async function openPage(n){
+      var el = pageLink(String(n));
+      if (!el) return false;
+      var was = pageSig();
+      el.click();
+      await waitFor(function(){ var s = pageSig(); return s && s !== was; }, n === 1 ? 2000 : 8000, 100);
+      await sleep(200);
+      return true;
+    }
+    function tickHere(code, art){
+      var l = localMatches(code, art, false);
+      return l.filter(function(c){ return !isChecked(c); })[0] || l[0] || null;
+    }
+    async function markPaged(code, art){
+      var cb = tickHere(code, art);
+      if (!cb) {
+        var b50 = [].slice.call(document.querySelectorAll('button,a,li,span')).filter(function(e){ return vis(e) && e.children.length === 0 && txt(e) === '50'; })[0];
+        if (b50 && rowChecks().length < 50 && rowChecks().length < (total() || 0)) { b50.click(); await sleep(1200); cb = tickHere(code, art); }
+      }
+      for (var n = 1; !cb && n <= 60; n++) {
+        if (!await openPage(n)) break;
+        cb = tickHere(code, art);
+      }
+      if (!cb) return false;
+      var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
+      try { host.scrollIntoView({ block: 'center' }); } catch (x) {}
+      if (!isChecked(cb)) {
+        host.click(); await sleep(300);
+        if (!isChecked(cb)) { tap(host); await sleep(350); }
+      }
+      return isChecked(cb);
+    }
+    window.__cgMark = function(id, code, art){
+      if (busy || q.length) return 'busy';
+      busy = true;
+      (async function(){
+        var ok = false;
+        try { ok = await markPaged(code, art); } catch (e) {}
+        busy = false;
+        try { window.WmsBridge.markDone(id, ok); } catch (x) {}
+        pump();
+      })();
+      return 'started';
+    };
+
     window.__cgGtinScan = function(id, code, art){
       if (busy || q.length) return 'busy';
       q.push({ id: id, code: String(code), art: String(art || '') });
@@ -2353,6 +2404,10 @@
       if (!b) return;
       var t = (b.innerText || b.textContent || b.value || '').replace(/\s+/g, ' ').trim();
       buchenAt = 0;
+      // «Сбросить» / Zurücksetzen: только нажатие пальцем (свои нажатия скриптов не считаются)
+      if (ev.isTrusted && /^(сбросить|сброс|zurücksetzen|reset)$/i.test(t)) {
+        try { window.WmsBridge.resetClick(); } catch (x) {}
+      }
       // «Провести» / Buchen: запоминаем, сколько позиций на странице (приложение дополнит своими цифрами)
       if (/(^|\s)(buchen|провести|проводить)(\s|$|\()/i.test(t)) {
         var nrows = 0;

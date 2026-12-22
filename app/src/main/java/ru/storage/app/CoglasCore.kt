@@ -122,6 +122,20 @@ class CgBridge {
         main.post { CoglasWeb.onBuchenClick(rows) }
     }
 
+    /** Открытая на сайте запись: номер EB… или "-", когда запись закрыта. */
+    @JavascriptInterface
+    fun recordState(id: String) {
+        if (quiet) return
+        main.post { CoglasWeb.onRecord(id) }
+    }
+
+    /** Пользователь нажал на сайте «Сбросить» / Zurücksetzen: запомненные сканы забываем. */
+    @JavascriptInterface
+    fun resetClick() {
+        if (quiet) return
+        main.post { CoglasWeb.onResetClick() }
+    }
+
     /** Сайт показал зелёное уведомление «накладная проведена» (на любом языке сайта). */
     @JavascriptInterface
     fun posted(text: String) {
@@ -146,7 +160,7 @@ class CgBridge {
     /** Итог скана, запущенного приложением в окнах «Заказы» / «Накладные» (OrderScan). */
     @JavascriptInterface
     fun gtinResult(json: String) {
-        main.post { OrderScan.onSiteResult(json) }
+        main.post { if (!ScanMarker.gtinResult(json)) OrderScan.onSiteResult(json) }
     }
 
     /** Короткое сообщение от страницы (например, «товар не найден»). */
@@ -172,6 +186,11 @@ class CgBridge {
     fun buchenPresent(on: Boolean) {
         if (quiet) return
         main.post { CoglasWeb.buchenOnPage = on }
+    }
+
+    @JavascriptInterface
+    fun markDone(id: Int, ok: Boolean) {
+        main.post { ScanMarker.marked(id, ok) }
     }
 
     /** Сайт открыл заказ (orders) или накладную (notes): приложение читает все её позиции в фоне. */
@@ -716,9 +735,22 @@ object CoglasWeb {
                 sendScanToSite(code.trim())
                 return@post
             }
-            runJs("window.__cgReceiptOpen && window.__cgReceiptOpen() ? 'receipt' : (window.__cgScanCtx ? window.__cgScanCtx() : '')") { k ->
+            runJs("(window.__cgRec ? window.__cgRec() : '') + '|' + (window.__cgReceiptOpen && window.__cgReceiptOpen() ? 'receipt' : (window.__cgScanCtx ? window.__cgScanCtx() : ''))") { res ->
                 val c = appCtx
-                if (c != null && k == "receipt" && code.trim().matches(Regex("\\d{8}|\\d{12,14}"))) {
+                val rec = res.substringBefore('|', "")
+                val k = res.substringAfter('|')
+                if (c != null && rec.startsWith("EB")) ScanSession.open(c, rec)
+                if (c != null && (k == "order" || k == "note") && (SiteIndex.matches(k) || SiteIndex.loading)) {
+                    // список позиций у приложения: считаем сразу, галочка на сайте — в очереди
+                    val clean = code.trim()
+                    ScanSession.record(c, clean)
+                    ScanSession.markSent(clean)
+                    val n = ScanSession.items.firstOrNull { it.code == clean }?.count ?: 1
+                    if (SiteIndex.ready) SiteIndex.lookup(c, clean) { h ->
+                        if (h != null) { scanLocalFound(h.name, n); OrderScan.big(n, true) }
+                    }
+                    ScanMarker.add(c, clean)
+                } else if (c != null && k == "receipt" && code.trim().matches(Regex("\\d{8}|\\d{12,14}"))) {
                     countOnReceipt(c, code.trim())
                 } else if (c != null && appNotices && (k == "order" || k == "note")) {
                     val clean = code.trim()
@@ -751,6 +783,14 @@ object CoglasWeb {
                         }
                     }
                 } else {
+                    // внутри открытой записи считаем; вне записи (поиск, меню) ничего не запоминаем
+                    val inRecord = k == "order" || k == "note" ||
+                        (rec != "-" && ScanSession.current.isNotEmpty() && code.trim().matches(Regex("\\d{8}|\\d{12,14}")))
+                    if (c != null && inRecord) {
+                        ScanSession.record(c, code)
+                        val n = ScanSession.items.firstOrNull { it.code == code.trim() }?.count ?: 0
+                        if (n > 1) OrderScan.big(n, true)
+                    }
                     sendScanToSite(code)
                 }
             }
@@ -763,7 +803,10 @@ object CoglasWeb {
             val article = ScanSession.items.firstOrNull { it.code == code }?.article?.ifBlank { null }
                 ?: try { ProductDb.get(c).findByBarcode(code)?.shownArticle } catch (e: Exception) { null }
             main.post {
-                if (article.isNullOrBlank()) sendScanToSite(code)   // товара нет в каталоге: как раньше
+                if (article.isNullOrBlank()) {   // товара нет в каталоге: запоминаем и вводим на сайт
+                    ScanSession.record(c, code)
+                    sendScanToSite(code)
+                }
                 else runJs("window.__cgReceiptHas(" + JSONObject.quote(article) + ")") { r ->
                     if (r == "yes") {
                         try { ScanSession.record(c, code); ScanSession.markSent(code) } catch (e: Exception) { }
@@ -784,7 +827,18 @@ object CoglasWeb {
 
     fun carryScan(code: String) {
         val clean = code.trim()
-        if (ScanSession.wasSent(clean)) sendScanToSite(clean) else deliverScan(clean)
+        runJs("window.__cgRec ? window.__cgRec() : ''") { rec ->
+            val c = appCtx
+            if (c != null && rec.startsWith("EB")) ScanSession.open(c, rec)
+            // этот код в записи уже посчитан: только отметка на сайте
+            if (ScanSession.items.any { it.code == clean }) {
+                ScanSession.markSent(clean)
+                sendScanToSite(clean)
+            } else {
+                ScanSession.seed(clean)
+                deliverScan(clean)
+            }
+        }
     }
 
     private fun sendScanToSite(code: String) {
@@ -821,14 +875,34 @@ object CoglasWeb {
         finishMissing(c, code)
     }
 
+    /** Кода нет среди позиций открытой записи: на сайт не вводим, показываем ошибку. */
+    fun notInRecord(c: Context, code: String) {
+        ScanSession.unmarkSent(code)
+        OrderScan.big(0, false)
+        MissingBarcodes.touch(code)
+        finishMissing(c, code)
+    }
+
     fun onBuchenClick(rows: Int) { try { BuchenLog.snapshot(rows) } catch (e: Exception) { } }
+
+    fun onRecord(id: String) {
+        val c = appCtx ?: return
+        if (id.startsWith("EB")) ScanSession.open(c, id)
+        else if (id == "-") { ScanSession.close(c); OrderScan.hideBig() }
+    }
+
+    fun onResetClick() {
+        val c = appCtx ?: return
+        try { ScanSession.clear(c) } catch (e: Exception) { }
+        OrderScan.hideBig()
+    }
 
     fun onPosted(text: String) {
         val c = appCtx ?: return
         MoveAll.visible = true   // после «Buchen» появляется плавающая кнопка «Переместить всё»
         try { BuchenLog.posted(c, text) } catch (e: Exception) { }
         // партия закрыта и тогда, когда вспомогательные уведомления выключены
-        try { ScanSession.clear(c) } catch (e: Exception) { }
+        try { ScanSession.forgetAfterPost(c); ScanSession.clear(c) } catch (e: Exception) { }
         try { MissingBarcodes.endSession(c) } catch (e: Exception) { }
     }
 

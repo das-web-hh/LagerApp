@@ -1,0 +1,155 @@
+package ru.storage.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+
+/*
+ * Очередь отметок: скан считается сразу, а галочки на сайте ставятся потом, по одной.
+ * Код уходит из очереди только после поставленной галочки (или если его нет в записи). Очередь переживает перезапуск.
+ */
+object ScanMarker {
+    data class Task(val rec: String, val code: String)
+
+    val queue = mutableStateListOf<Task>()
+    var done by mutableIntStateOf(0)
+        private set
+    var waiting by mutableStateOf(false)
+        private set
+
+    private val main = Handler(Looper.getMainLooper())
+    private var ctx: Context? = null
+    private var active: Task? = null
+    private var activeId = 0
+    private var article = ""
+    private var nextId = 1_000_000_000
+
+    fun record(): String = SiteIndex.kind + ":" + SiteIndex.id
+
+    private fun sp(c: Context) = c.getSharedPreferences("scan_marker", Context.MODE_PRIVATE)
+
+    fun init(c: Context) {
+        if (ctx != null) return
+        ctx = c.applicationContext
+        try {
+            val a = JSONArray(sp(c).getString("queue", "[]"))
+            for (i in 0 until a.length()) a.getJSONObject(i).let { queue.add(Task(it.getString("rec"), it.getString("code"))) }
+        } catch (e: Exception) {
+        }
+        pump()
+    }
+
+    private fun save() {
+        val a = JSONArray()
+        queue.forEach { a.put(JSONObject().put("rec", it.rec).put("code", it.code)) }
+        ctx?.let { sp(it).edit().putString("queue", a.toString()).apply() }
+    }
+
+    fun add(c: Context, code: String) {
+        init(c)
+        val t = Task(record(), code)
+        if (queue.isEmpty()) done = 0
+        if (t !in queue) { queue.add(t); save() }
+        pump()
+    }
+
+    fun clear() {
+        queue.clear(); active = null; done = 0; waiting = false
+        save()
+    }
+
+    private fun later(ms: Long) {
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, ms)
+    }
+
+    private val tick = Runnable { pump() }
+
+    private fun pump() {
+        val c = ctx ?: return
+        if (active != null || queue.isEmpty()) return
+        val t = queue.firstOrNull { it.rec == record() }
+        if (t == null || !SiteIndex.ready) { waiting = !SiteIndex.loading; later(1000); return }
+        active = t
+        val id = nextId++
+        activeId = id
+        CoglasWeb.runJs("window.__cgScanCtx ? window.__cgScanCtx() : ''") { k ->
+            if (activeId != id) return@runJs
+            if (!SiteIndex.matches(k)) { waiting = true; release(1500); return@runJs }
+            waiting = false
+            SiteIndex.lookup(c, t.code) { h ->
+                if (activeId != id) return@lookup
+                if (h == null) {
+                    queue.remove(t); save()
+                    CoglasWeb.notInRecord(c, t.code)
+                    release(100)
+                } else {
+                    article = h.article
+                    ScanSession.refineCode(c, t.code, h.article, h.name)
+                    CoglasWeb.runJs("window.__cgMark ? window.__cgMark($id, ${JSONObject.quote(t.code)}, ${JSONObject.quote(h.article)}) : 'nohook'") { r ->
+                        // страница занята или перезагружается — повторим; нет ответа дольше 2 минут — тоже
+                        if (r != "started") release(700) else main.postDelayed({ if (activeId == id && active != null) release(100) }, 120_000)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun release(ms: Long) {
+        active = null
+        activeId = 0
+        later(ms)
+    }
+
+    private fun finish(ok: Boolean) {
+        val t = active ?: return
+        queue.remove(t)
+        if (ok) done++ else queue.add(t)   // не получилось: в конец очереди, код не теряется
+        save()
+        release(if (ok) 100 else 3000)
+    }
+
+    /** Ответ страницы. Не нашли по листам — запасной путь: фильтр самого сайта. */
+    fun marked(id: Int, ok: Boolean) {
+        val t = active ?: return
+        if (id != activeId) return
+        if (ok) finish(true)
+        else CoglasWeb.runJs("window.__cgGtinScan(${id}, ${JSONObject.quote(t.code)}, ${JSONObject.quote(article)})") { r ->
+            if (r != "started" && r != "ok") finish(false)
+        }
+    }
+
+    /** true — это ответ на запрос очереди. */
+    fun gtinResult(json: String): Boolean {
+        val o = try { JSONObject(json) } catch (e: Exception) { return false }
+        val id = o.optInt("id")
+        if (id < 1_000_000_000) return false
+        if (id == activeId) finish(o.optString("v") == "ok")
+        return true
+    }
+}
+
+@Composable
+fun ScanMarkerBar(modifier: Modifier = Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) { ScanMarker.init(ctx) }
+    val left = ScanMarker.queue.size
+    if (left == 0) return
+    val all = ScanMarker.done + left
+    Column(modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Text(
+            (if (ScanMarker.waiting) "Пауза: откройте эту запись. " else "Отмечаю на сайте: ") + "${ScanMarker.done} из $all, осталось $left",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+        LinearProgressIndicator(progress = { ScanMarker.done.toFloat() / all }, modifier = Modifier.fillMaxWidth().padding(top = 3.dp))
+    }
+}
