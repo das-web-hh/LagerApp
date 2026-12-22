@@ -374,7 +374,7 @@ private fun ReceivedGoodsList(onOpen: (String) -> Unit) {
     LaunchedEffect(Unit) {
         try { Cloud.runReceipts(db, sync, false) } catch (e: Exception) { }
     }
-    LaunchedEffect(sync.version, Media.version, SendState.version) {
+    LaunchedEffect(sync.version, Media.version, SendState.version, ReceiptsLive.version) {
         list = withContext(Dispatchers.IO) { db.allReceipts() }
     }
     Spacer(Modifier.height(8.dp))

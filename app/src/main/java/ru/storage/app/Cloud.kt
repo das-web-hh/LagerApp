@@ -295,6 +295,14 @@ object Cloud {
         )
     }
 
+    /** Изменения приёмок, пришедшие из базы сами (см. ReceiptsLive). Более новую запись телефона старой не затираем. */
+    fun applyRemote(db: ProductDb, docs: List<DocumentSnapshot>) {
+        applyReceipts(db, docs.filter { d ->
+            val local = db.getReceipt(d.id)
+            local == null || local.updatedAt <= (d.getLong("updatedAt") ?: 0L)
+        })
+    }
+
     private fun applyProducts(db: ProductDb, docs: List<DocumentSnapshot>) {
         val upserts = ArrayList<Product>()
         for (d in docs) {
@@ -436,7 +444,9 @@ object Cloud {
         st.busy = true
         KeepAlive.begin(null, "Загрузка истории приёмок…")
         try {
-            val localMax = withContext(Dispatchers.IO) { db.maxReceiptUpdated() }
+            // не по самой новой записи телефона: своя приёмка «перепрыгивала» чужие, ещё не скачанные
+            val since = ReceiptsLive.since()
+            val localMax = if (since > 0L) since else withContext(Dispatchers.IO) { db.maxReceiptUpdated() }
             // при пустой истории берём только последние 50 приёмок (5 страниц по 10)
             val pages = if (localMax == 0L) 5 else Int.MAX_VALUE
             val added = incremental(fs.collection("receipts"), localMax, pages) { applyReceipts(db, it) }

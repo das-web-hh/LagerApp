@@ -153,7 +153,8 @@ object BuchenLog {
                         }
                     }
                     val day = ScanLog.dayKey(now)
-                    val id = "site-" + (if (order.isNotBlank()) order else ref).ifBlank { now.toString() }.replace(Regex("[^A-Za-z0-9А-Яа-я_-]"), "") + "-" + day
+                    val id = "site-" + (if (order.isNotBlank()) order else ref).ifBlank { now.toString() }.replace(Regex("[^A-Za-z0-9А-Яа-я_-]"), "") + "-" + day +
+                        "-" + Integer.toHexString((Session.login + its.joinToString { it.name + "|" + it.qty + "|" + it.expiry }).hashCode())
                     Cloud.saveReceipt(
                         db,
                         Receipt(id = id, sender = sender, orderNo = order, receivedAt = now, receiver = Session.displayName, items = its, photos = emptyList(), invoices = emptyList(), updatedAt = now),
@@ -176,6 +177,7 @@ object BuchenLog {
      */
     private fun addToToday(app: Context, its: List<ReceiptItem>, arts: Map<String, String>) {
         val sess = ManualHolder.today(app)
+        if (sess.receiver.isBlank()) sess.receiver = Session.displayName   // чтобы было видно, кто принял
         for (i in its) {
             val q = parseQ(i.qty)
             if (q <= 0) continue

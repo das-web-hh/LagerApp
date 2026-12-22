@@ -147,7 +147,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
             if (Cloud.migrateOrdersToLatin(db) > 0) sync.version++
         } catch (e: Exception) { }
     }
-    LaunchedEffect(sync.version, Media.version, SendState.version) {
+    LaunchedEffect(sync.version, Media.version, SendState.version, ReceiptsLive.version) {
         withContext(Dispatchers.IO) {
             all = db.allReceipts()
             productCount = db.countProducts()
@@ -262,7 +262,7 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
     val ddd = dayDocsDay
     if (ddd != null) {
         // имя принимающего — как в накладных этого дня (по нему отбирается журнал сканов)
-        val rcv = DayDocs.items.firstOrNull { it.day == ddd && it.receiver.isNotBlank() }?.receiver ?: userName
+        val rcv = Session.displayName
         DayDocsScreen(rcv, onBack = { dayDocsDay = null }, initialDay = ddd)
         return
     }
@@ -736,13 +736,15 @@ private fun Dashboard(
 ) {
     val now = System.currentTimeMillis()
     val today = dayStart(now)
-    val cur = all.filter { it.receivedAt >= today && it.receivedAt < addDays(today, 1) }
+    // для подсчётов: проведённое на сайте не считается второй раз
+    val counted = TeamCount.countable(all)
+    val cur = counted.filter { it.receivedAt >= today && it.receivedAt < addDays(today, 1) }
     val st = statsOf(cur)
     val monthStart = Calendar.getInstance().apply {
         timeInMillis = now; set(Calendar.DAY_OF_MONTH, 1)
         set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
     }.timeInMillis
-    val month = all.filter { it.receivedAt >= monthStart }
+    val month = counted.filter { it.receivedAt >= monthStart }
 
     val topProducts = month.flatMap { it.items }
         .groupBy { it.name }
@@ -757,7 +759,7 @@ private fun Dashboard(
     val bars = (6 downTo 0).map { k ->
         val s = addDays(today, -k)
         val e = addDays(s, 1)
-        val v = all.filter { it.receivedAt >= s && it.receivedAt < e }.sumOf { receiptUnits(it) }
+        val v = counted.filter { it.receivedAt >= s && it.receivedAt < e }.sumOf { receiptUnits(it) }
         Pair(s, v)
     }
     val recent = all.take(5)
@@ -769,7 +771,9 @@ private fun Dashboard(
         Text(dateText, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(12.dp))
 
-        PeriodWidget(all, now)
+        PeriodWidget(counted, now)
+        Spacer(Modifier.height(12.dp))
+        TeamCountCard(counted)
         SectionTitle("Последние операции")
         Card(
             Modifier.fillMaxWidth(),
@@ -947,6 +951,10 @@ private fun PeriodWidget(all: List<Receipt>, now: Long) {
                             fmtNum(units),
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                             color = Color.White, maxLines = 1, softWrap = false
+                        )
+                        Text(
+                            "вы: " + fmtNum(cur.filter { TeamCount.isMe(it.receiver) }.sumOf { receiptUnits(it) }),
+                            style = MaterialTheme.typography.bodySmall, color = Color.White, fontWeight = FontWeight.Bold
                         )
                         Text("приёмок: ${cur.size}", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
                     }

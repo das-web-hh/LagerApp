@@ -64,8 +64,64 @@ object DayDocs {
 
     fun today(): String = ScanLog.dayKey(System.currentTimeMillis())
 
-    /** Удалять можно только в день скана. */
-    fun canDelete(d: DayDoc): Boolean = d.day == today()
+    /** Удалять можно только в день скана и только свой документ (администратор — любой). */
+    fun canDelete(d: DayDoc): Boolean = d.day == today() &&
+        (Session.isAdmin || d.receiver.isBlank() || d.receiver.trim().equals(Session.displayName.trim(), ignoreCase = true))
+
+    // ---------------------------------------------------------------- документы других пользователей
+
+    private var reg: com.google.firebase.firestore.ListenerRegistration? = null
+
+    /** Пока человек в приложении, записи о документах всех пользователей приходят из базы сами; файл качается с Диска при открытии. */
+    fun listen(ctx: Context) {
+        unlisten()
+        load(ctx)
+        val sp = ctx.applicationContext.getSharedPreferences("daydocs_live", Context.MODE_PRIVATE)
+        val mark = sp.getLong("mark", 0L)
+        // в первый раз — все документы; потом только изменения, с запасом в 3 дня на телефоны без интернета
+        val from = if (mark == 0L) 0L else mark - 3L * 24 * 3600 * 1000
+        reg = FirebaseFirestore.getInstance().collection("daydocs")
+            .whereGreaterThan("updatedAt", from)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val changes = snap.documentChanges
+                    .filter { it.type != com.google.firebase.firestore.DocumentChange.Type.REMOVED }
+                    .map { it.document }
+                val newest = if (snap.metadata.isFromCache) 0L else snap.documents
+                    .filter { !it.metadata.hasPendingWrites() }
+                    .maxOfOrNull { it.getLong("updatedAt") ?: 0L } ?: 0L
+                // через main: после того как load() выложил свой список
+                main.post {
+                    var changed = false
+                    for (x in changes) {
+                        val i = items.indexOfFirst { it.id == x.id }
+                        if (x.getBoolean("deleted") == true) {
+                            if (i >= 0) { items.removeAt(i); changed = true }
+                            continue
+                        }
+                        val name = x.getString("file").orEmpty()
+                        // своя ещё не отправленная правка или своё удаление — главнее
+                        if (name.isEmpty() || x.id in gone || (i >= 0 && !items[i].sent)) continue
+                        val d = DayDoc(x.id, name, x.getLong("addedAt") ?: 0L, x.getString("receiver").orEmpty(), true,
+                            x.getString("order").orEmpty(), x.getString("sender").orEmpty())
+                        if (i >= 0) items[i] = d else items.add(d)
+                        changed = true
+                    }
+                    if (changed) {
+                        val sorted = items.sortedByDescending { it.addedAt }
+                        items.clear(); items.addAll(sorted)
+                        save()
+                    }
+                    val m = minOf(newest, System.currentTimeMillis())
+                    if (m > sp.getLong("mark", 0L)) sp.edit().putLong("mark", m).apply()
+                }
+            }
+    }
+
+    fun unlisten() {
+        reg?.remove()
+        reg = null
+    }
 
     @Synchronized
     fun load(ctx: Context) {
@@ -232,6 +288,42 @@ object DayDocs {
         return out.entries.map { (k, l) ->
             ReportLine(l.name, l.fromSite, l.article, l.barcode, l.fact, l.defect, tm[k] ?: exp[k]?.joinToString("; ") ?: l.time)
         }.sortedBy { it.name.lowercase() }
+    }
+}
+
+/**
+ * В карточке приёмки: «Скан накладной» того же дня того же человека, а также скан с тем же номером заказа (чей бы ни был).
+ * Свёрнуто, чтобы не качать файлы без нужды.
+ */
+@Composable
+fun ReceiptDayDocs(r: Receipt) {
+    val ctx = LocalContext.current
+    remember { DayDocs.load(ctx); 0 }
+    val day = ScanLog.dayKey(r.receivedAt)
+    val order = r.orderNo.trim().takeIf { it.isNotBlank() && it != "none" }
+    fun sameOrder(d: DayDoc) = order != null && d.order.trim().equals(order, ignoreCase = true)
+    val docs = DayDocs.items
+        .filter { it.file !in r.invoices }
+        .filter {
+            sameOrder(it) || (it.day == day && (it.receiver.isBlank() || r.receiver.isBlank() ||
+                it.receiver.trim().equals(r.receiver.trim(), ignoreCase = true)))
+        }
+        .sortedWith(compareByDescending<DayDoc> { sameOrder(it) }.thenBy { it.addedAt })
+    if (docs.isEmpty()) return
+    var open by remember(r.id) { mutableStateOf<String?>(null) }
+
+    Spacer(Modifier.height(20.dp))
+    Text("Сканы накладных (${docs.size})", style = MaterialTheme.typography.titleMedium)
+    docs.forEach { d ->
+        val title = listOf(d.order, d.sender).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Документ" }
+        TextButton(onClick = { open = if (open == d.id) null else d.id }, modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "$title · ${ScanLog.dayTitle(d.addedAt)} ${ScanLog.clock(d.addedAt)}" +
+                    (if (d.receiver.isNotBlank()) " · ${d.receiver}" else "") + if (open == d.id) "  ▲" else "  ▼",
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (open == d.id) InlineDoc(d.file)
     }
 }
 

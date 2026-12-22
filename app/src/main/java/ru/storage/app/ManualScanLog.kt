@@ -45,6 +45,9 @@ import java.util.Locale
 
 /** Один скан: время, штрих-код, сколько штук (+1; при ручной правке количества — разница), название на момент записи. */
 class ScanEvent(val t: Long, val code: String, val n: Double, var name: String = "", val manual: Boolean = false, var article: String = "") {
+    /** Кто сканировал — заполняется при загрузке журнала за день. */
+    var who: String = ""
+
     fun toJson(): JSONObject = JSONObject().put("t", t).put("c", code).put("n", n).put("q", name).put("m", manual).put("a", article)
 
     companion object {
@@ -156,7 +159,8 @@ object ScanLog {
                 for (x in ev) {
                     val m = x as? Map<*, *> ?: continue
                     out.add(ScanEvent((m["t"] as? Number)?.toLong() ?: 0L, m["c"]?.toString().orEmpty(),
-                        (m["n"] as? Number)?.toDouble() ?: 1.0, m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false, m["a"]?.toString().orEmpty()))
+                        (m["n"] as? Number)?.toDouble() ?: 1.0, m["q"]?.toString().orEmpty(), m["m"] as? Boolean ?: false, m["a"]?.toString().orEmpty())
+                        .also { it.who = d.getString("receiver").orEmpty() })
                 }
             }
         } catch (e: Exception) {
@@ -167,7 +171,7 @@ object ScanLog {
             reconcile(s)
             val all = s.counter.scans.toList()
             val tail = if (s.id in seenSessions) all.drop(s.scanSent) else all
-            for (e in tail) if (dayKey(e.t) == day) out.add(e)
+            for (e in tail) if (dayKey(e.t) == day) { e.who = s.receiver; out.add(e) }
         }
         return out.filter { dayKey(it.t) == day }.sortedBy { it.t }
     }

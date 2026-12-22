@@ -48,6 +48,9 @@ data class ReceiptItem(
     val barcode: String = ""
 )
 
+/** Пометка в docHash: автосохранение идущего приёма вручную, ещё не проведён. */
+const val DRAFT_MARK = "draft"
+
 data class Receipt(
     val id: String,
     val sender: String,

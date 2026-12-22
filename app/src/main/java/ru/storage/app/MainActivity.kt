@@ -242,8 +242,12 @@ fun AppRoot() {
 
     // чат, задачи, уведомления: подписки работают, пока пользователь вошёл
     DisposableEffect(current?.login, loggedIn) {
-        if (loggedIn && current != null) Live.start(context, current)
-        onDispose { if (loggedIn) Live.stop() }
+        if (loggedIn && current != null) {
+            Live.start(context, current)
+            ReceiptsLive.start(context)   // приёмки всех пользователей приходят сами
+            DayDocs.listen(context)       // и сканы накладных
+        }
+        onDispose { if (loggedIn) { Live.stop(); ReceiptsLive.stop(); DayDocs.unlisten() } }
     }
     // изменения в профиле (должность) и удаление аккаунта подхватываем из Firebase
     DisposableEffect(current?.login, loggedIn) {

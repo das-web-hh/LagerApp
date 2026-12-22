@@ -491,6 +491,7 @@ fun ReceiptCardScreen(id: String, focus: ((ReceiptItem) -> Boolean)? = null, onC
                 Spacer(Modifier.height(16.dp))
             }
         }
+        ReceiptDayDocs(r)
         if (r.photos.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
             Text("Фото", style = MaterialTheme.typography.labelLarge, color = onSurfaceVar)

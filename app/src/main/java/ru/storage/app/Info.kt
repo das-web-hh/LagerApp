@@ -210,13 +210,13 @@ fun InfoScreen(onBack: () -> Unit) {
             tick++
         }
     }
-    LaunchedEffect(period, anchor, SendState.version, sync.version, Media.version, tick) {
+    LaunchedEffect(period, anchor, SendState.version, sync.version, Media.version, ReceiptsLive.version, tick) {
         data = withContext(Dispatchers.IO) {
             val from = iAddDays(anchor, -(periodDays[period] - 1))
             val to = iAddDays(anchor, 1)
             val prevFrom = iAddDays(from, -periodDays[period])
-            val live = ManualLive.receipts()   // идущие сеансы «Приёма вручную» (ещё не сохранены)
-            val prev = ManualLive.merge(live.filter { it.receivedAt >= prevFrom && it.receivedAt < from }, db.receiptsBetween(prevFrom, from))
+                        // только проведённое («Buchen» или «Сохранить приём»), без двойного счёта
+            val prev = TeamCount.countable(db.receiptsBetween(prevFrom, from))
             // новые товары: название, которое за этот период встретилось в истории впервые (по всем приёмкам из базы)
             val firstSeen = HashMap<String, Long>()
             db.allReceipts().forEach { r ->
@@ -230,7 +230,7 @@ fun InfoScreen(onBack: () -> Unit) {
             }
             val journal = try { Journal.entries(ctx).filter { it.t >= from && it.t < to } } catch (e: Exception) { emptyList() }
             InfoData(
-                ManualLive.merge(live.filter { it.receivedAt >= from && it.receivedAt < to }, db.receiptsBetween(from, to)).sortedByDescending { it.receivedAt },
+                TeamCount.countable(db.receiptsBetween(from, to)).sortedByDescending { it.receivedAt },
                 sdb.paketsBetween(from, to), sdb.wagenBetween(from, to),
                 prev.size, prev.sumOf { iUnits(it) },
                 firstSeen.values.count { it >= from && it < to }, journal
@@ -306,6 +306,10 @@ fun InfoScreen(onBack: () -> Unit) {
                 Column(Modifier.padding(18.dp)) {
                     Text("Принято товара", style = MaterialTheme.typography.labelLarge)
                     Text("${iFmt(units)} шт", fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "из них вы: ${iFmt(d.receipts.filter { TeamCount.isMe(it.receiver) }.sumOf { iUnits(it) })} шт",
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold
+                    )
                     val delta = units - d.prevUnits
                     val cmp = when {
                         d.prevReceipts == 0 && d.prevUnits == 0.0 -> "в прошлом периоде приёмок не было"
@@ -318,6 +322,8 @@ fun InfoScreen(onBack: () -> Unit) {
                     Text(cmp, style = MaterialTheme.typography.bodySmall)
                 }
             }
+            Spacer(Modifier.height(10.dp))
+            TeamPeople(d.receipts, iAddDays(anchor, -(periodDays[period] - 1)), iAddDays(anchor, 1))
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricTile("Приёмок", d.receipts.size.toString(), Modifier.weight(1f))
@@ -461,13 +467,6 @@ fun InfoScreen(onBack: () -> Unit) {
                 topSenders.forEach { TopLine(it.first, iFmt(it.second) + " шт") }
                 SectionHead("Топ товаров")
                 topProducts.forEach { TopLine(it.key, iFmt(it.value) + " шт") }
-                val byWho = d.receipts.filter { it.receiver.isNotBlank() }.groupBy { it.receiver }
-                    .map { Triple(it.key, it.value.size, it.value.sumOf { r -> iUnits(r) }) }
-                    .sortedByDescending { it.third }.take(5)
-                if (byWho.isNotEmpty()) {
-                    SectionHead("Кто принимал")
-                    byWho.forEach { TopLine(it.first + " · приёмок " + it.second, iFmt(it.third) + " шт") }
-                }
                 SectionHead("Приёмки")
             }
             val shown = if (showAll) d.receipts else d.receipts.take(30)

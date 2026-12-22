@@ -158,7 +158,7 @@ object ManualHolder {
                     val r = ManualLive.autoReceipt(s) ?: continue
                     val h = listOf(r.items, r.sender, r.orderNo, r.receivedAt, r.photos).hashCode()
                     if (h == s.autoHash) continue
-                    Cloud.saveReceipt(db, r, auto = true)
+                    Cloud.saveReceipt(db, r.copy(docHash = DRAFT_MARK), auto = true)
                     Media.uploadPending(ctx, db)
                     s.autoHash = h
                 } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e }
