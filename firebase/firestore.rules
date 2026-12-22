@@ -213,6 +213,11 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // «Регистр»: общий список товаров для напоминания и признак «включён»; добавлять и убирать может любой работник
+    match /register/{id} {
+      allow read, create, update, delete: if isCurrent();
+    }
+
     // всё остальное закрыто
     match /{document=**} {
       allow read, write: if false;

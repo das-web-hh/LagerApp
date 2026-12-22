@@ -33,12 +33,10 @@
   var INPUT = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=button]):not([type=submit]),textarea';
 
   function nextAfter(lab, selector, root){
-    var l = all(selector, root);
-    for (var i = 0; i < l.length; i++) {
-      var e = l[i];
-      if (e !== lab && (lab.compareDocumentPosition(e) & 4)) return e;
-    }
-    return null;
+    var l = all(selector, root).filter(function(e){ return e !== lab && (lab.compareDocumentPosition(e) & 4); });
+    // на широком экране в разметке может быть скрытая копия списка: берём видимый
+    if (selector === 'select') { var v = l.filter(vis); if (v.length) return v[0]; }
+    return l[0] || null;
   }
   function labelEl(rx, root){
     var c = all('label,div,span,td,th,dt,p,b,strong,h5,h6', root).filter(function(e){
@@ -229,30 +227,93 @@
     return !!((b.plus && touched.get(b.plus)) || (b.minus && touched.get(b.minus)));
   }
 
-  // Как человек: сначала «Ladeeinheit» = A, когда сайт откроет «Typ» — EURO. Проверяется постоянно:
-  // сайт может очистить «Typ» уже после выбора. true — строка ещё не готова.
+  // Приложение ставит «Ladeeinheit» = A и «Typ» = EURO само. Что человек выбрал в списке сам — то и остаётся:
+  // выбор запоминается по накладной и артикулу (а не по элементу страницы: сайт может перерисовать строку и вернуть A).
+  var hand = {};              // ключ строки -> { unit: 'b', type: 'karton' }
+  var states = {};            // ключ строки -> счётчики попыток
+  var absent = 0;             // сколько проверок подряд окна «Оприходование» нет
+  function noWindow(){ if (++absent >= 3) { hand = {}; states = {}; done = new WeakMap(); } }
+  function setKeys(rows){
+    var m = /(?:nummer|номер)\s*:?\s*([a-z0-9][a-z0-9\-\/_.]{4,})/i.exec((document.body && document.body.innerText) || '');
+    var doc = m ? m[1] : '', total = {}, seen = {};
+    rows.forEach(function(r){ var a = norm(r.article); total[a] = (total[a] || 0) + 1; });
+    rows.forEach(function(r){
+      var a = norm(r.article); seen[a] = (seen[a] || 0) + 1;
+      r.split = total[a] > 1;
+      // после «Разделить» строк становится больше — это уже новые строки
+      r.key = doc + '|' + a + '#' + seen[a] + '/' + total[a];
+    });
+    return rows;
+  }
+  function rowOfSelect(sel){
+    var rows = setKeys(collectRows());
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].unit === sel) return { r: rows[i], field: 'unit' };
+      if (rows[i].type === sel) return { r: rows[i], field: 'type' };
+    }
+    return null;
+  }
+  // пока человек открыл список и выбирает, приложение в эту строку не вмешивается
+  var holdUntil = 0;
+  ['pointerdown', 'touchstart', 'mousedown', 'focusin'].forEach(function(t){
+    document.addEventListener(t, function(e){
+      if (e.isTrusted && e.target && e.target.tagName === 'SELECT') holdUntil = Date.now() + 8000;
+    }, true);
+  });
+  ['input', 'change'].forEach(function(t){
+    document.addEventListener(t, function(e){
+      if (!e.isTrusted || !e.target || e.target.tagName !== 'SELECT') return;
+      holdUntil = Date.now() + 1000;
+      var hit = rowOfSelect(e.target);
+      if (!hit) return;
+      var h = hand[hit.r.key] || (hand[hit.r.key] = {});
+      h[hit.field] = selText(e.target);
+      states[hit.r.key] = null;
+    }, true);
+  });
+  function exact(sel, text){
+    var o = [].slice.call(sel.options || []);
+    for (var i = 0; i < o.length; i++) if (norm(o[i].text) === text) return o[i];
+    return null;
+  }
+  var RX_PH = /bitte w|выберите|^$/;
+
+  // Сначала «Ladeeinheit», когда сайт откроет «Typ» — тип. true — строка ещё не готова.
   function pickStep(r, st){
-    if (!r.unit || byHand(r.unit) || byHand(r.type)) return false;
+    if (!r.unit) return false;
     var now = Date.now();
+    if (now < holdUntil) return true;
     if (now - st.at < 1200) return true;          // ждём, пока сайт обновит строку
-    if (!RX_A.test(selText(r.unit))) {
-      var uo = pickOption(r.unit, RX_A);
-      if (!uo || st.unitTries >= 10) return false;
+    var h = hand[r.key] || {};
+    var cur = selText(r.unit);
+    var uo = null;
+    if (h.unit !== undefined) {                   // выбрано человеком
+      if (!RX_PH.test(h.unit) && cur !== h.unit) uo = exact(r.unit, h.unit);
+    } else if (!RX_A.test(cur) && (!r.split || RX_PH.test(cur))) {
+      uo = pickOption(r.unit, RX_A);              // в разделённой строке букву, назначенную сайтом, не меняем
+    }
+    if (uo) {
+      if (st.unitTries >= 10) return false;
       st.unitTries++; st.at = now; st.stable = 0;
       setSelect(r.unit, uo);
       return true;
     }
     if (!r.type) return false;
+    if (h.type !== undefined && RX_PH.test(h.type)) return false;
+    var ok = function(){ var t = selText(r.type); return h.type !== undefined ? t === h.type : RX_EURO.test(t); };
     if (r.type.disabled) {
       // заблокированное «EURO» ещё не значит, что выбрано: сайт может открыть поле пустым. Ждём до ~8 с
       st.stable = 0;
-      return !(RX_EURO.test(selText(r.type)) && ++st.locked >= 9);
+      return !(ok() && ++st.locked >= 9);
     }
-    if (RX_EURO.test(selText(r.type))) return ++st.stable < 3;
+    if (ok()) return ++st.stable < 3;
     st.stable = 0;
-    var to = pickOption(r.type, RX_EURO);
+    var to = h.type !== undefined ? exact(r.type, h.type) : pickOption(r.type, RX_EURO);
     if (!to) return ++st.wait < 15;
-    if (st.typeTries >= 10) return false;
+    if (st.typeTries >= 10) {                     // сайт упорно очищает «Typ»: пауза и снова, насовсем не бросаем
+      if (now - st.at < 15000) return false;
+      st.typeTries = 0;
+    }
     st.typeTries++; st.at = now;
     setSelect(r.type, to);
     return true;
@@ -297,18 +358,25 @@
       try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) return; } catch (x) {}
       if (openManual()) return;
       if (asking && !document.querySelector('select')) closeAsk();
-      if (!document.querySelector('select')) return;
+      // окно «Оприходование» закрыто — забываем всё: в следующей накладной ставится заново
+      if (!document.querySelector('select')) { noWindow(); return; }
       var rows = collectRows();
-      if (!rows.some(function(r){ return r.unit; })) return;   // это не окно «Оприходование»
+      if (!rows.some(function(r){ return r.unit; })) { noWindow(); return; }   // это не окно «Оприходование»
+      absent = 0;
+      setKeys(rows);
       loadCounts();
       var perArticle = {};
       rows.forEach(function(r){ var k = norm(r.article); perArticle[k] = (perArticle[k] || 0) + 1; });
       var busyRow = false;
       rows.forEach(function(r){
-        var st = done.get(r.el);
-        if (!st) { st = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0, qtyTries: 0, qtyAt: 0 }; done.set(r.el, st); }
+        var pk = states[r.key] || (states[r.key] = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0 });
+        // сайт построил список заново — попытки считаем с нуля (выбор человека при этом помнится в hand)
+        if (pk.sel !== r.type) { pk.sel = r.type; pk.unitTries = 0; pk.typeTries = 0; pk.stable = 0; pk.locked = 0; pk.wait = 0; }
+        var qk = r.qty || r.el;                   // счётчики количества — на само поле
+        var st = done.get(qk);
+        if (!st || st.article !== r.article) { st = { article: r.article, qtyTries: 0, qtyAt: 0 }; done.set(qk, st); }
         if (busyRow) return;                      // по одной строке за раз
-        busyRow = pickStep(r, st);
+        busyRow = pickStep(r, pk);
         // разделённые строки не трогаем: общее количество в одну из них не вписываем
         if (!busyRow && perArticle[norm(r.article)] === 1) qtyStep(r, st);
       });

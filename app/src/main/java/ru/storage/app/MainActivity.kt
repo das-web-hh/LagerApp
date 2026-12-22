@@ -246,8 +246,9 @@ fun AppRoot() {
             Live.start(context, current)
             ReceiptsLive.start(context)   // приёмки всех пользователей приходят сами
             DayDocs.listen(context)       // и сканы накладных
+            Register.listen(context)      // и общий список «Регистра»
         }
-        onDispose { if (loggedIn) { Live.stop(); ReceiptsLive.stop(); DayDocs.unlisten() } }
+        onDispose { if (loggedIn) { Live.stop(); ReceiptsLive.stop(); DayDocs.unlisten(); Register.unlisten() } }
     }
     // изменения в профиле (должность) и удаление аккаунта подхватываем из Firebase
     DisposableEffect(current?.login, loggedIn) {

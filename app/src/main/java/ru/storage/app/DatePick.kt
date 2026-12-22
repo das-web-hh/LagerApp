@@ -20,7 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -150,9 +152,14 @@ fun ExpiryPickerDialog(initial: String, onPick: (String) -> Unit, onDismiss: () 
     val daysBg = MaterialTheme.colorScheme.secondaryContainer              // дни — свой, насыщенный фон с рамкой
     val daysBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
 
+    // планшет: окно не растягиваем на весь экран, столбик месяцев чуть шире
+    val tablet = LocalConfiguration.current.screenWidthDp >= 600
+    val monthW = if (tablet) 128.dp else 108.dp
+    val density = LocalDensity.current
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.96f),
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.96f),
             shape = RoundedCornerShape(24.dp),
             tonalElevation = 6.dp
         ) {
@@ -238,7 +245,7 @@ fun ExpiryPickerDialog(initial: String, onPick: (String) -> Unit, onDismiss: () 
                     }
                   } else {
                     // месяцы — столбик-барабан слева
-                    Box(Modifier.width(108.dp).height(GRID_H).clip(RoundedCornerShape(16.dp)).background(monthsBg)) {
+                    Box(Modifier.width(monthW).height(GRID_H).clip(RoundedCornerShape(16.dp)).background(monthsBg)) {
                         val st = rememberLazyListState(initialFirstVisibleItemIndex = month - 1)
                         LaunchedEffect(Unit) {
                             snapshotFlow { centerIndex(st) }.collect { i ->
@@ -268,11 +275,13 @@ fun ExpiryPickerDialog(initial: String, onPick: (String) -> Unit, onDismiss: () 
                                 ) {
                                     Text(
                                         if (numbersOnly) "%02d".format(i + 1) else "%02d %s".format(i + 1, name),
-                                        fontSize = if (numbersOnly) (if (sel) 20.sp else 16.sp) else (if (sel) 16.sp else 13.sp),
+                                        // в dp: крупный системный шрифт не должен вытеснять название («Сентябрь») из столбика
+                                        fontSize = with(density) { (if (numbersOnly) (if (sel) 20.dp else 16.dp) else (if (sel) 14.dp else 13.dp)).toSp() },
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                                         color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
