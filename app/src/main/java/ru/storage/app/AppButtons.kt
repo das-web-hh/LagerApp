@@ -50,7 +50,8 @@ object AppButtons {
         AppButton("bluetooth", "Bluetooth", BtnIcons.Bluetooth, "sec", "Bluetooth", 1),
         AppButton("qrphoto", "Фото по QR", BtnIcons.Qr, "sec", "Фото по QR", 1),
         AppButton("check", "Сверка товаров", BtnIcons.Scales, "sec", "Сверка товаров", 1),
-        AppButton("total", "Итог приёма", BtnIcons.Total, "sec", "Итог приёма", 1)
+        AppButton("total", "Итог приёма", BtnIcons.Total, "sec", "Итог приёма", 1),
+        AppButton("waiting", "Ожидание", BtnIcons.Hourglass, "sec", "Ожидание", 1, count = { Waiting.count() })
     )
 
     /** id кнопки → окно (0 — «Работа», 1 — «Прочее»); только то, что отличается от умолчания. */
@@ -62,6 +63,7 @@ object AppButtons {
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun load(c: Context) {
+        Waiting.load(c)
         if (loaded) return
         loaded = true
         try {

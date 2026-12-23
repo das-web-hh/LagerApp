@@ -437,6 +437,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = { langDlg = false }) { Text("Закрыть") } }
         )
     }
+    // уведомление и список пропущенных при подсчёте; на вкладке «Сайт» следим за окном подсчёта
+    SkippedDialogs()
+    LaunchedEffect(tab) { if (tab == 1) watchSiteCount(ctx.applicationContext) }
     // справка «Info»: на весь экран (сайт на это время уходит под неё), «Назад» закрывает справку
     if (helpOpen) {
         CoglasHelp(onClose = { helpOpen = false })
@@ -537,6 +540,11 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 // плавающие кнопки «Назад» и «Скан» приложения: включаются в настройках, перетаскиваются пальцем куда угодно
                 // в портрете «Скан» стоит в шапке сайта (жёлто-оранжевая кнопка), плавающей остаётся только «Назад»
                 FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
+            }
+
+            if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty()) {
+                // плавающие стрелки выключены: кнопка пропущенных внизу слева
+                SkippedButton(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 16.dp))
             }
 
             if (tab == 1 && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
@@ -1511,7 +1519,9 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
                 }
             }
         }) else null
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next) {
+        // под стрелками «← →»
+        val skipped: (@Composable () -> Unit)? = if (Skipped.list.isNotEmpty()) ({ SkippedButton() }) else null
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
         if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
@@ -1538,7 +1548,8 @@ private fun MoveAllFab(modifier: Modifier) {
 @Composable
 private fun DragFab(
     sp: android.content.SharedPreferences, key: String, defX: Float, defY: Float,
-    w: Float, h: Float, onClick: () -> Unit, next: (@Composable () -> Unit)? = null, content: @Composable () -> Unit
+    w: Float, h: Float, onClick: () -> Unit, next: (@Composable () -> Unit)? = null, below: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
 ) {
     val tick = CoglasWeb.fabResetTick
     var fx by remember(key, tick) { androidx.compose.runtime.mutableFloatStateOf(sp.getFloat(key + "_x", defX)) }
@@ -1547,11 +1558,25 @@ private fun DragFab(
     val maxX = (w - sizePx).coerceAtLeast(1f)
     val maxY = (h - sizePx).coerceAtLeast(1f)
     val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { 104.dp.toPx() } else sizePx
+    // место под кнопкой, что висит ниже: у нижнего края стрелки чуть приподнимаются, чтобы она поместилась
+    val belowPx = if (below != null) with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() } else 0f
+    val belowWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 220.dp.toPx() }
+    fun top() = (fy.coerceIn(0f, 1f) * maxY).coerceAtMost((maxY - belowPx).coerceAtLeast(0f))
+    if (below != null) {
+        Box(
+            Modifier.offset {
+                androidx.compose.ui.unit.IntOffset(
+                    (fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - belowWidth).coerceAtLeast(0f)).toInt(),
+                    (top() + sizePx + 8.dp.toPx()).toInt()
+                )
+            }
+        ) { below() }
+    }
     Row(
         Modifier.offset {
             androidx.compose.ui.unit.IntOffset(
                 (fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - rowPx).coerceAtLeast(0f)).toInt(),
-                (fy.coerceIn(0f, 1f) * maxY).toInt()
+                top().toInt()
             )
         },
         horizontalArrangement = Arrangement.spacedBy(8.dp)

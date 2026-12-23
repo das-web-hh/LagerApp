@@ -106,6 +106,7 @@ fun SectionDestination(name: String, prefs: Prefs, receiver: String, onBack: () 
         "Сборка" -> AssemblyScreen(prefs, receiver.ifBlank { Session.user?.name.orEmpty() }) { onBack() }
         "Отчёт инвентаризации" -> InvReportScreen { onBack() }
         "Списки с iPhone" -> IosListsScreen { onBack() }
+        "Ожидание" -> WaitingScreen { onBack() }
         else -> return false
     }
     return true

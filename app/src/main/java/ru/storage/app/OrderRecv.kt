@@ -104,6 +104,7 @@ object OrderRecv {
     var bookOk by mutableStateOf(false)
     var bookedDoc by mutableStateOf("")          // документ, по которому «Провести» уже нажато: повторно не нажимаем
     private var pendingRecs: List<NoteLinks.Rec>? = null
+    private var pendingNote = ""                 // накладная, для которой ждём открытия окна подсчёта
 
     private var docKey = ""
     private val openByArt = HashMap<String, Int>()
@@ -175,6 +176,7 @@ object OrderRecv {
 
     fun openDialog(ctx: Context) {
         pendingRecs = null
+        pendingNote = ""
         open = true
         refresh(ctx)
     }
@@ -183,8 +185,9 @@ object OrderRecv {
      * После создания накладной или кнопки в окне «Накладные»: окно оприходования открывается само.
      * recs — товары сеанса окна (у них приоритет над связкой накладной при расчёте количества).
      */
-    fun armAfterNote(ctx: Context, recs: List<NoteLinks.Rec>? = null) {
+    fun armAfterNote(ctx: Context, recs: List<NoteLinks.Rec>? = null, note: String = "") {
         pendingRecs = recs
+        pendingNote = note
         open = true
         refresh(ctx, waitMs = 25000L)
     }
@@ -210,6 +213,7 @@ object OrderRecv {
                 "receipt" -> loadReceipt(app)
                 "position" -> loadEdit(app, null)
                 else -> {
+                    if (waitMs > 0 && pendingNote.isNotEmpty()) Waiting.notOpened(app, pendingNote)
                     phase = "idle"
                     error = "На сайте не открыто окно «Оприходование» или «Приход товара». Откройте его на вкладке «Сайт» и нажмите «Обновить»."
                 }
@@ -269,7 +273,16 @@ object OrderRecv {
         }
         prepareAll(app)
         r = readCollect(app)
-        if (r != null && r.str("kind") == "collect") applyRead(r)
+        if (r != null && r.str("kind") == "collect") {
+            applyRead(r)
+            checkWaiting(app)
+        }
+    }
+
+    /** «Ожидание»: сверяем отмеченные товары накладной с тем, что сейчас стоит в окне подсчёта. */
+    private fun checkWaiting(app: Context) {
+        val list = rows.map { WaitRow(it.article, it.name, it.qty.toIntOrNull(), it.mhd) }
+        Waiting.check(app, docNumber, list, canAdd = true, recs = pendingRecs)
     }
 
     /** Количество: товар отсканирован больше одного раза — число сканов, иначе как предлагает сайт. */
@@ -363,10 +376,14 @@ object OrderRecv {
             if (v != (r.qty.toIntOrNull() ?: -1)) {
                 busy = "Записываю количество (${r.idx + 1}/${rows.size})…"
                 if (!setQtyVerified(app, r, v)) return false
+                Waiting.manual(app, docNumber, r.article)
             }
         }
         val rr = readCollect(app)
-        if (rr != null && rr.str("kind") == "collect") applyRead(rr)
+        if (rr != null && rr.str("kind") == "collect") {
+            applyRead(rr)
+            checkWaiting(app)
+        }
         return true
     }
 
@@ -658,6 +675,7 @@ object OrderRecv {
                 return@guard
             }
             OrderScan.js("window.__cgRecvActive=false")
+            Skipped.clear(docNumber)
             warn = ""
             loadReceipt(app)
         }
@@ -680,6 +698,8 @@ object OrderRecv {
             val o = arr.optJSONObject(i) ?: continue
             items.add(RItem(o.optInt("idx", i), o.str("article"), o.str("name"), o.str("qty"), o.str("mhd"), o.str("barcode"), o.str("type")))
         }
+        val list = items.map { WaitRow(it.article, it.name, Regex("\\d+").find(it.qty)?.value?.toIntOrNull(), it.mhd) }
+        Waiting.check(app, docNumber, list, canAdd = false)
         if (items.isEmpty()) warn = "Позиций в списке не нашёл. Проверьте вкладку «Сайт»."
     }
 
@@ -835,6 +855,7 @@ object OrderRecv {
                 if (s == null || !s.optBoolean("ok")) { error = s?.str("msg").orEmpty().ifEmpty { "Сайт не ответил." }; return@guard }
                 delay(700)
                 if (verifyEdit(app)?.str("qty") != e.qty) bad.add("количество")
+                else Waiting.manual(app, docNumber, e.item.article)
             }
             // 5) тип: нужен EURO
             if (!e.euro) {
@@ -919,6 +940,7 @@ fun RecvDialog() {
                         Text("  " + s.busy + " Не закрывайте окно.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                if (s.phase == "collect") SkippedButton(Modifier.fillMaxWidth())
                 if (s.error.isNotEmpty()) Text(s.error, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                 if (s.warn.isNotEmpty()) Text(s.warn, fontSize = 13.sp, color = Color(0xFFB26A00))
                 if (s.info.isNotEmpty() && s.error.isEmpty()) Text(s.info, fontSize = 13.sp, color = Color(0xFF2E7D32))

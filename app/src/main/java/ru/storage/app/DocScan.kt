@@ -30,7 +30,7 @@ private fun Context.activity(): Activity? {
 
 /**
  * Сканер документа (до 30 листов → PDF) для главного поиска и виджета.
- * После «Далее» скан ставится в очередь на Google Диск и открывается мини-окно: «Автоприём» или «По наименованию».
+ * После «Далее» скан ставится в очередь на Google Диск и открывается мини-окно: «Автоприём», «По накладной» или «Приём товаров» (только сохранить документ).
  * Дальше всё как у любого файла: распознавание номера заказа и отправителя, автосохранение или список для подсчёта.
  * Возвращает функцию запуска сканера.
  */
@@ -58,7 +58,7 @@ fun rememberDocScanner(): () -> Unit {
                 Media.uploadPending(ctx, db)
                 if (inv != null) DayDocs.add(ctx, inv, Session.displayName) // партия документов дня
                 // startMode = null → файл попадает в очередь выбора, на экране появляется окно с двумя кнопками
-                Incoming.accept(ctx, pdf, null, driveName = inv ?: "")
+                Incoming.accept(ctx, pdf, null, driveName = inv ?: "", fromWidget = fromWidget)
             }
         }
     }
@@ -74,7 +74,7 @@ fun rememberDocScanner(): () -> Unit {
             val inv = Media.importUri(ctx, pdf, db, "IN")
             Media.uploadPending(ctx, db)
             if (inv != null) DayDocs.add(ctx, inv, Session.displayName) // партия документов дня
-            Incoming.accept(ctx, pdf, null, driveName = inv ?: "")
+            Incoming.accept(ctx, pdf, null, driveName = inv ?: "", fromWidget = fromWidget)
         }
     }
     return start@{

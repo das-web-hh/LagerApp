@@ -934,6 +934,12 @@ object CoglasWeb {
     fun onProcessed(doc: String, json: String) {
         val c = appCtx ?: return
         try { BuchenLog.processed(c, doc, json) } catch (e: Exception) { }
+        try {
+            val a = JSONArray(json)
+            Waiting.processed(c, doc, (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+                WaitRow(it.optString("article"), "", it.optString("qty").toIntOrNull(), it.optString("expiry"))
+            })
+        } catch (e: Exception) { }
     }
 
     fun onPosted(text: String) {

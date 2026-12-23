@@ -18,7 +18,8 @@ import java.util.UUID
 import kotlin.concurrent.thread
 
 /** driveName — имя файла в медиа-папке, если накладную уже поставили в очередь на Google Диск при сканировании (повторно не грузим). */
-data class IncomingFile(val name: String, val path: String, val driveName: String = "")
+/** fromWidget — скан сделан кнопкой виджета: после «Приём товаров» приложение сворачивается обратно. */
+data class IncomingFile(val name: String, val path: String, val driveName: String = "", val fromWidget: Boolean = false)
 
 /** Файлы, пришедшие через «Поделиться» / «Открыть через приложение» / выбор из «Приёма». */
 object Incoming {
@@ -57,6 +58,35 @@ object Incoming {
         }
     }
 
+    /**
+     * «Приём товаров» в окне выбора: документ только сохраняется, как скан в «Приёме товаров» (телефон, Диск, база,
+     * «Документы дня»), партия не создаётся. Скан с камеры уже записан — тогда повторной копии не будет.
+     */
+    fun saveAsDocument(ctx: Context, f: IncomingFile, onDone: (Boolean) -> Unit) {
+        pending.remove(f)
+        val app = ctx.applicationContext
+        thread {
+            val saved = try {
+                val db = ProductDb.get(app)
+                val name = f.driveName.ifBlank { Media.importFile(app, File(f.path), db, "IN").orEmpty() }
+                if (name.isNotBlank()) {
+                    Media.uploadPending(app, db)
+                    DayDocs.add(app, name, Session.displayName) // то же имя второй раз не добавляется
+                    File(f.path).delete()
+                }
+                name.isNotBlank()
+            } catch (e: Exception) {
+                false
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                // не сохранилось: файл остаётся, окно выбора появится снова
+                if (!saved) pending.add(f)
+                Toast.makeText(app, if (saved) "Документ сохранён" else "Документ не сохранён", Toast.LENGTH_LONG).show()
+                onDone(saved)
+            }
+        }
+    }
+
     private fun displayName(ctx: Context, uri: Uri): String? = try {
         ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -70,7 +100,7 @@ object Incoming {
      * У каждого файла своя папка — два файла с одинаковым именем не затирают друг друга, партии не путаются.
      * startMode == null — спросить способ приёма; "auto"/"name" — сразу создать партию (open — открыть её на экране).
      */
-    fun accept(ctx: Context, uri: Uri, startMode: String? = null, open: Boolean = true, driveName: String = "") {
+    fun accept(ctx: Context, uri: Uri, startMode: String? = null, open: Boolean = true, driveName: String = "", fromWidget: Boolean = false) {
         try {
             val app = ctx.applicationContext
             val name = displayName(app, uri) ?: "file.pdf"
@@ -78,7 +108,7 @@ object Incoming {
             val target = File(dir, name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
             val ins = app.contentResolver.openInputStream(uri) ?: return
             ins.use { i -> target.outputStream().use { o -> i.copyTo(o) } }
-            val f = IncomingFile(name, target.path, driveName)
+            val f = IncomingFile(name, target.path, driveName, fromWidget)
             if (startMode == null) pending.add(f) else start(app, f, startMode, open)
         } catch (e: Exception) {
         }
@@ -159,6 +189,15 @@ fun IncomingChoiceDialog(f: IncomingFile) {
                 OutlinedButton(onClick = { Incoming.start(ctx, f, "name") }, modifier = Modifier.fillMaxWidth()) {
                     Text("По накладной")
                 }
+                OutlinedButton(
+                    onClick = {
+                        var c: Context? = ctx
+                        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+                        val act = c as? android.app.Activity
+                        Incoming.saveAsDocument(ctx, f) { ok -> if (ok && f.fromWidget) act?.moveTaskToBack(true) }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Приём товаров") }
             }
         },
         confirmButton = { TextButton(onClick = { Incoming.discardPending(f) }) { Text("Отмена") } }

@@ -253,6 +253,7 @@ object OrderNote {
         var injected = false
         var submitted = false
         var created = false
+        var createdNumber = ""
         var lastPhase = ""
         var go = false
         val warns = LinkedHashSet<String>()
@@ -261,6 +262,8 @@ object OrderNote {
         suspend fun fail(msg0: String) {
             val msg = if (lastDbg.isEmpty()) msg0 else "$msg0 [страница: $lastDbg]"
             if (!submitted) abort()
+            // накладная уже создана, а до окна подсчёта не дошли
+            if (created) Waiting.notOpened(app, createdNumber)
             s.noteError = when {
                 created -> "Накладная создана, но товары не отмечены автоматически: $msg Откройте её на вкладке «Сайт» и продолжите вручную."
                 submitted -> "$msg Накладная могла создаться: проверьте список накладных этого заказа на сайте, прежде чем повторять."
@@ -289,7 +292,8 @@ object OrderNote {
             if (!created && o.optBoolean("created")) {
                 // накладная создана: запоминаем связку сразу, дальше идёт отметка товаров
                 created = true
-                NoteLinks.save(app, o.optString("number"), s.number, snapshot)
+                createdNumber = o.optString("number")
+                NoteLinks.save(app, createdNumber, s.number, snapshot)
                 s.items.clear()
                 s.extra.clear()
                 s.banner = ""
@@ -332,10 +336,12 @@ object OrderNote {
                         s.items.clear()
                         s.extra.clear()
                         s.banner = ""
-                        try { OrderRecv.armAfterNote(app, null) } catch (e: Exception) { }
+                        Waiting.track(app, number, recs)
+                        try { OrderRecv.armAfterNote(app, null, number) } catch (e: Exception) { }
                     } else {
                         s.noteDone = if (direct) "Открыто окно оприходования." else "Товары отмечены, на сайте открыто окно оприходования."
-                        try { OrderRecv.armAfterNote(app, sessionRecs) } catch (e: Exception) { }
+                        Waiting.track(app, s.number, recs)
+                        try { OrderRecv.armAfterNote(app, sessionRecs, s.number) } catch (e: Exception) { }
                     }
                     return
                 }

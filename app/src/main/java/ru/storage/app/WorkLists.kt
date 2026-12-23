@@ -431,6 +431,7 @@ private fun ScanPanel(s: OrderScan.Sess, picks: List<Pair<String, Int>> = emptyL
         // «Накладные» — отмечает запомненные товары и нажимает «Ручное оприходование (поз.)»;
         // если на сайте уже открыто «Оприходование», «Приход товара» или форма позиции — просто открывает окно приложения
         val rctx = LocalContext.current
+        SkippedButton(Modifier.fillMaxWidth())
         Button(
             onClick = {
                 if (s.kind == "orders") {

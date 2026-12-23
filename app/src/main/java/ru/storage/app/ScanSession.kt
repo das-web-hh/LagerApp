@@ -263,8 +263,12 @@ object ScanSession {
         private set
 
     fun wasSent(code: String): Boolean = sentToSite.contains(code.trim())
-    fun markSent(code: String) { sentToSite.add(code.trim()) }
-    fun unmarkSent(code: String) { sentToSite.remove(code.trim()) }
+    fun markSent(code: String) { sentToSite.add(code.trim()); notTaken.remove(code.trim()) }
+    fun unmarkSent(code: String) { sentToSite.remove(code.trim()); notTaken.add(code.trim()) }
+
+    /** Коды, которые сайт не нашёл или не обработал: галочки у них нет. */
+    private val notTaken = HashSet<String>()
+    fun rejected(code: String): Boolean = notTaken.contains(code.trim())
 
     /** Buchen, «Сбросить» на сайте или «Очистить»: забываем подсчёт только открытой записи. */
     fun clear(ctx: Context) {
