@@ -107,7 +107,7 @@ private fun siteTicked(app: Context, number: String): List<NoteLinks.Rec> {
 }
 
 private suspend fun siteRecv(app: Context, cmd: String): JSONObject? {
-    val script = "(window.__cgRecvVer === 4 && window.__cgRecv ? window.__cgRecv('$cmd','{}') : 'nohook')"
+    val script = "(window.__cgRecvVer === 4 && window.__cgRecv ? window.__cgRecv('$cmd','{\"passive\":1}') : 'nohook')"
     var raw = siteJs(script)
     if (raw == "nohook") {
         siteJs(CoglasWeb.asset(app, "recv.js"))

@@ -954,10 +954,12 @@
     return { text: out.slice(0, 3).join(' | ') };
   };
 
-  window.__cgRecv = function(cmd, argsJson){ window.__cgAutoLast = Date.now();
+  window.__cgRecv = function(cmd, argsJson){
     try {
       var a = {};
       try { a = argsJson ? JSON.parse(argsJson) : {}; } catch (x) {}
+      // чтение для «Ожидания» (passive) — не автоматика: не мешает заполнению «Ext. Nummer» и переносу скана
+      if (!a.passive) window.__cgAutoLast = Date.now();
       var f = CMD[cmd];
       if (!f) return JSON.stringify({ ok: false, msg: 'неизвестная команда ' + cmd });
       return JSON.stringify(f(a));
