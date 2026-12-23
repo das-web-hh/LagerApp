@@ -20,6 +20,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -30,18 +34,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -211,22 +218,26 @@ object AppLock {
         BiometricManager.from(ctx).canAuthenticate(AUTH) == BiometricManager.BIOMETRIC_SUCCESS
 
     /** Только отпечаток / лицо (пароль телефона не подходит). onFail(null) — отменили или нажали «PIN-код». */
-    fun systemPrompt(activity: FragmentActivity, onOk: () -> Unit, onFail: (String?) -> Unit) {
+    fun systemPrompt(
+        activity: FragmentActivity, onOk: () -> Unit, onFail: (String?) -> Unit,
+        negative: String = "PIN-код", onNegative: (() -> Unit)? = null
+    ) {
         val prompt = BiometricPrompt(
             activity, ContextCompat.getMainExecutor(activity),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onOk()
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode == BiometricPrompt.ERROR_USER_CANCELED || errorCode == BiometricPrompt.ERROR_CANCELED ||
+                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON && onNegative != null) onNegative()
+                    else if (errorCode == BiometricPrompt.ERROR_USER_CANCELED || errorCode == BiometricPrompt.ERROR_CANCELED ||
                         errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
                     ) onFail(null) else onFail(errString.toString())
                 }
             }
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Разблокировать Warehouse")
+            .setTitle("Warehouse")
             .setSubtitle("Приложите палец или посмотрите в камеру")
-            .setNegativeButtonText("PIN-код")
+            .setNegativeButtonText(negative)
             .setAllowedAuthenticators(AUTH)
             .build()
         prompt.authenticate(info)
@@ -548,14 +559,19 @@ fun SetupLockScreen(user: AppUser, cancelable: Boolean, onDone: () -> Unit) {
 
 // ============================================================ разблокировка
 
+/*
+ * Вход: сначала заставка (логотип и название), поверх неё — системный запрос отпечатка / лица.
+ * «Войти с паролем» в системном окне открывает свою цифровую клавиатуру.
+ */
 @Composable
 fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
     val ctx = LocalContext.current
     val login = user.login
     val hasPin = remember { AppLock.hasPin(ctx, login) }
     val hasPat = remember { AppLock.hasPattern(ctx, login) }
-    val canSys = remember { AppLock.canSystemAuth(ctx) }
-    var mode by remember { mutableStateOf(if (hasPin) "pin" else "pattern") }
+    val bio = remember { AppLock.canSystemAuth(ctx) && AppLock.bioOn(ctx, login) }
+    var keypad by remember { mutableStateOf(!bio) }
+    var pattern by remember { mutableStateOf(!hasPin) }
     var pin by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
@@ -575,62 +591,120 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
 
     fun system() {
         val act = ctx.findFragmentActivity() ?: return
-        AppLock.systemPrompt(act, { AppLock.unlockedNow(); onUnlocked() }, { e -> if (e != null) msg = e })
+        AppLock.systemPrompt(
+            act,
+            { AppLock.unlockedNow(); onUnlocked() },
+            // ошибка датчика (например, слишком много попыток) — остаётся пароль
+            { e -> if (e != null) { msg = e; keypad = true } },
+            negative = "Войти с паролем",
+            onNegative = { msg = ""; keypad = true }
+        )
     }
 
     // отпечаток предлагается сам, если включён в защите
     LaunchedEffect(AppLock.leaveCount) {
+        keypad = !bio
+        pin = ""
+        msg = ""
         delay(300)
         val act = ctx.findFragmentActivity()
-        if (act != null && act.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) &&
-            AppLock.bioOn(ctx, login) && canSys
-        ) system()
+        if (bio && act != null && act.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) system()
     }
 
-    BackHandler { }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(40.dp))
-        Text("🔒", fontSize = 56.sp)
-        Spacer(Modifier.height(8.dp))
-        Text("Приложение заблокировано", fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(4.dp))
-        Text(user.name, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(20.dp))
-        if (mode == "pin") {
-            val len = AppLock.pinLen(ctx, login)
-            PinField(
-                value = pin, label = "PIN-код",
-                onChange = { n ->
-                    pin = n; msg = ""; bad = false
-                    if (len > 0 && n.length == len) handle(AppLock.checkPin(ctx, login, n))
-                },
-                onDone = { if (pin.isNotEmpty()) handle(AppLock.checkPin(ctx, login, pin)) }
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { if (pin.isNotEmpty()) handle(AppLock.checkPin(ctx, login, pin)) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Открыть")
+    BackHandler { if (keypad && bio) { keypad = false; pin = ""; msg = "" } }
+
+    if (!keypad) {
+        // заставка: сплошной фон, значок и название приложения
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Image(painterResource(R.drawable.app_logo), contentDescription = null, modifier = Modifier.size(160.dp))
+                Spacer(Modifier.height(16.dp))
+                Text("Warehouse", fontSize = 30.sp, fontWeight = FontWeight.Bold)
             }
-        } else if (hasPat) {
-            PatternPad(error = bad) { p -> handle(AppLock.checkPattern(ctx, login, p)) }
-        }
-        if (msg.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            Text(msg, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-        }
-        Spacer(Modifier.height(12.dp))
-        if (hasPin && hasPat) {
-            TextButton(onClick = { mode = if (mode == "pin") "pattern" else "pin"; msg = ""; bad = false }) {
-                Text(if (mode == "pin") "Графический ключ" else "PIN-код")
+            // если системное окно закрыли, отсюда его можно открыть снова
+            Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(onClick = { system() }, modifier = Modifier.size(64.dp)) {
+                    Icon(painterResource(R.drawable.ic_fingerprint), contentDescription = "Отпечаток / лицо", modifier = Modifier.size(44.dp))
+                }
+                TextButton(onClick = { keypad = true; msg = "" }) { Text("Войти с паролем") }
             }
         }
-        if (canSys && AppLock.bioOn(ctx, login)) {
-            OutlinedButton(onClick = { system() }, modifier = Modifier.fillMaxWidth()) { Text("Отпечаток / лицо") }
+    } else {
+        val len = AppLock.pinLen(ctx, login)
+        val max = if (len > 0) len else 8
+
+        fun press(d: String) {
+            if (pin.length >= max) return
+            val n = pin + d
+            pin = n; msg = ""; bad = false
+            if (len > 0 && n.length == len) handle(AppLock.checkPin(ctx, login, n))
         }
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { confirmForget = true }) { Text("Забыли код? Выйти из аккаунта") }
+
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            val low = maxHeight < 600.dp
+            val keyH = if (low) 52.dp else 80.dp
+            Column(
+                Modifier.widthIn(max = 440.dp).fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Spacer(Modifier.height(if (low) 8.dp else 56.dp))
+                Text(
+                    if (pattern) "Нарисуйте графический ключ" else "Введите ваш пароль",
+                    fontSize = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.weight(1f))
+                if (pattern && hasPat) {
+                    PatternPad(error = bad) { p -> handle(AppLock.checkPattern(ctx, login, p)) }
+                } else {
+                    // точки: сколько цифр в пароле и сколько уже набрано
+                    Row(horizontalArrangement = Arrangement.spacedBy(if (max > 5) 14.dp else 26.dp)) {
+                        repeat(if (len > 0) len else maxOf(4, pin.length)) { i ->
+                            Box(
+                                Modifier.size(18.dp).clip(CircleShape).background(
+                                    if (i < pin.length) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(msg, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                if (hasPin && hasPat) {
+                    TextButton(onClick = { pattern = !pattern; pin = ""; msg = ""; bad = false }) {
+                        Text(if (pattern) "PIN-код" else "Графический ключ")
+                    }
+                }
+                if (!pattern && len <= 0 && pin.length >= 4) {
+                    TextButton(onClick = { handle(AppLock.checkPin(ctx, login, pin)) }) { Text("Открыть") }
+                }
+                Spacer(Modifier.weight(1f))
+                if (!pattern) {
+                    listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9")).forEach { row ->
+                        Row(Modifier.fillMaxWidth()) {
+                            row.forEach { d -> PinKey(keyH, { press(d) }) { Text(d, fontSize = 32.sp) } }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    PinKey(keyH, { confirmForget = true }) { Text("Забыли?", fontSize = 18.sp) }
+                    if (!pattern) PinKey(keyH, { press("0") }) { Text("0", fontSize = 32.sp) }
+                    else Spacer(Modifier.weight(1f))
+                    // пока ничего не набрано — отпечаток, после первой цифры — стереть
+                    if (!pattern && pin.isNotEmpty()) {
+                        PinKey(keyH, { pin = pin.dropLast(1) }) { Text("⌫", fontSize = 28.sp) }
+                    } else if (bio) {
+                        PinKey(keyH, { system() }) {
+                            Icon(painterResource(R.drawable.ic_fingerprint), contentDescription = "Отпечаток / лицо", modifier = Modifier.size(38.dp))
+                        }
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
     }
     if (confirmForget) {
         AlertDialog(
@@ -641,6 +715,14 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Отмена") } }
         )
     }
+}
+
+@Composable
+private fun RowScope.PinKey(height: Dp, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.weight(1f).height(height).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { content() }
 }
 
 // ============================================================ информирование
