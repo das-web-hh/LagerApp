@@ -1,4 +1,6 @@
 // 1) кнопка «→» приложения нажимает «Lieferschein mit offener Bestellmenge hinzufügen (Pos)»
+//    или «Manuelle Vereinnahmung (Pos) offener Menge» — что есть на странице,
+//    или «Verarbeiten»
 // 2) страница, уехавшая под шапку или недорисованная до низа, возвращается на место
 (function(){
   if (window.__cgFit) return;
@@ -20,7 +22,63 @@
     }
     return null;
   }
-  window.__cgAddDn = function(){ var e = find(); if (e && !e.disabled) e.click(); };
+  // форма нового Lieferschein: видны поле «Ext. Nummer» и кнопка «Lieferschein hinzufügen»
+  function shown(e){ return e.getClientRects().length > 0; }
+  function formButton(){
+    var lab = [].filter.call(document.querySelectorAll('label,span,div,td,th,dt,b,strong,p'), function(e){
+      return !e.children.length && /^(ext\.? ?nummer|внешн\S* номер)\s*[*:]?$/i.test(String(e.textContent || '').trim()) && shown(e);
+    })[0];
+    if (!lab) return null;
+    var root = lab.closest('.modal,[role=dialog]') || document;
+    var b = [].filter.call(root.querySelectorAll('button,a.btn,[role=button],input[type=submit]'), shown);
+    function pick(rx){
+      return b.filter(function(e){
+        var t = (source(e) + ' ' + (e.value || '')).trim();
+        return rx.test(t) && !/\(pos/i.test(t);
+      }).pop() || null;
+    }
+    return pick(/(lieferschein|delivery note|накладн).*(hinzufügen|add|добав)|(add|добавить).*(delivery note|накладн)/i)
+      || pick(/^(hinzufügen|add|добавить)$/i);
+  }
+  // «Manuelle Vereinnahmung (Pos) offener Menge»: сама кнопка, не «▼» у её края
+  var RX_MAN = /(manuelle vereinnahmung|ручное оприходование)\s*\(\s*(pos|поз)/i;
+  function manual(){
+    var b = document.querySelectorAll('button,a.btn,[role=button]');
+    // открыто окно поверх страницы: кнопку под ним не нажимаем
+    var modal = [].filter.call(document.querySelectorAll('.modal,[role=dialog]'), shown)[0];
+    for (var i = 0; i < b.length; i++) {
+      var e = b[i];
+      if (/dropdown-toggle/.test(String(e.className)) || !RX_MAN.test(source(e))) continue;
+      if (modal && !modal.contains(e)) continue;
+      if (e.getClientRects().length || e.closest('[data-cghd]')) return e;
+    }
+    return null;
+  }
+  // «Verarbeiten» (с переводом — «Обработать»); если открыто окно поверх страницы, только в нём
+  var RX_PROC = /(^|\s)(verarbeiten|обработать)(\s|$)/i, procSince = 0, procAt = 0;
+  function proc(){
+    if (window.__cgRecvActive) return null;   // идёт автоприёмка приложения
+    var b = document.querySelectorAll('button,a.btn,[role=button],input[type=submit],input[type=button]');
+    var modal = [].filter.call(document.querySelectorAll('.modal,[role=dialog]'), shown)[0];
+    for (var i = 0; i < b.length; i++) {
+      var e = b[i];
+      if (/dropdown-toggle/.test(String(e.className)) || !RX_PROC.test(source(e) + ' ' + (e.value || ''))) continue;
+      if (modal && !modal.contains(e)) continue;
+      if (shown(e)) return e;
+    }
+    return null;
+  }
+  var pressedAt = 0;
+  window.__cgAddDn = function(){
+    var f = formButton(), v = f ? null : proc(), e = f || v || find() || manual();
+    if (!e || e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className))) return;
+    // двойное нажатие на форме не должно создать две накладные
+    if (f) { if (Date.now() - pressedAt < 3000) return; pressedAt = Date.now(); }
+    // стрелка стоит на том же месте, что и для прошлой кнопки: двойной тап не должен сразу «Verarbeiten»,
+    // и повторно в течение 3 секунд не нажимаем
+    if (v) { if (!procSince || Date.now() - procSince < 1000 || Date.now() - procAt < 3000) return; procAt = Date.now(); }
+    e.click();
+  };
 
   function fit(){
     var H = window.innerHeight, W = window.innerWidth;
@@ -47,7 +105,9 @@
   }
   setInterval(function(){
     try {
-      var on = !!find();
+      var v = proc();
+      if (!v) procSince = 0; else if (!procSince) procSince = Date.now();
+      var on = !!(v || formButton() || find() || manual());
       // повторяем раз в несколько секунд: приложение могло перезапустить окно
       if (on !== sent || Date.now() - sentAt > 3000) { sent = on; sentAt = Date.now(); window.WmsBridge.dnPresent(on); }
       fit();

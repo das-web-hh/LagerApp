@@ -2690,6 +2690,25 @@
       'opacity:' + (dis ? '.5' : '1') + '!important;user-select:none;-webkit-user-select:none;touch-action:manipulation;cursor:pointer;';
     placePin();
   }
+  // кнопка «→» приложения: первый тап (жёлтая) запоминает открытую запись, второй (зелёная) нажимает «Buchen».
+  // Если между тапами открыли другую страницу или запись — не нажимаем.
+  var armed = null;
+  function pageKey(){
+    var doc = null;
+    try { doc = /(?:Nummer|Номер|Bestellung)\s*:?\s*(EB\d{7})/i.exec(document.body.innerText || ''); } catch (x) {}
+    return location.href + '|' + (doc ? doc[1].toUpperCase() : '');
+  }
+  window.__cgBuchenArm = function(){ armed = pageKey(); };
+  window.__cgBuchenGo = function(){
+    var key = armed; armed = null;
+    var el = findBuchen();
+    if (!el) return 'none';
+    if (key !== pageKey()) return 'changed';
+    if (isDisabled(el)) return 'disabled';
+    try { el.scrollIntoView({ block: 'center' }); } catch (x) {}
+    el.click();
+    return 'ok';
+  };
   var raf = 0;
   function sched(){ if (raf) return; raf = requestAnimationFrame(function(){ raf = 0; placePin(); }); }
   try {

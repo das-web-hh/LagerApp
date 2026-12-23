@@ -18,8 +18,9 @@ import kotlin.coroutines.resume
 /*
  * Кнопка «Переместить всё»: появляется сразу после успешного «Buchen» (зелёное уведомление сайта).
  * Нажимает на сайте три места: номер палеты → «Gesamten Bestand umlagern» → надпись «Klicken für Start Scan»; дальше человек сканирует сам.
+ * После скана сам нажимает «Umlagern», как только сайт показывает эту кнопку.
  * Между шагами ждёт, пока сайт откроет следующее окно (опрос каждые 250 мс), без лишних пауз.
- * «Umlagern» (само перемещение) и «Buchen» приложение не нажимает.
+ * «Buchen» приложение здесь не нажимает.
  */
 object MoveAll {
     var visible by mutableStateOf(false)
@@ -46,6 +47,7 @@ object MoveAll {
         if (running) return
         val app = ctx.applicationContext
         running = true
+        job?.cancel()   // прошлое ожидание «Umlagern» больше не нужно
         job = scope.launch {
             try {
                 js(CoglasWeb.asset(app, "moveall.js"))
@@ -63,6 +65,23 @@ object MoveAll {
                 visible = false
             } finally {
                 running = false
+            }
+            finishAfterScan(app)
+        }
+    }
+
+    /** Ждём, пока человек отсканирует код цели и появится «Umlagern», и нажимаем её (один раз). Не дольше 3 минут. */
+    private suspend fun finishAfterScan(app: Context) {
+        if (!until("arm", 3000)) return
+        val t0 = System.currentTimeMillis()
+        var noForm = 0
+        while (System.currentTimeMillis() - t0 < 180_000L) {
+            delay(250)
+            when (js("(window.__cgMove ? window.__cgMove('finish') : 'nohook')")) {
+                "ok" -> { fail(app, "«Umlagern» нажата — проверьте сообщение сайта."); return }
+                // форму закрыли (или страницу перезагрузили) — больше не ждём
+                "noform", "nohook" -> if (++noForm >= 8) return
+                else -> noForm = 0
             }
         }
     }

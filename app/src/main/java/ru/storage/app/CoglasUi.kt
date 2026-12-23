@@ -539,12 +539,25 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             if (tab == 1 && CoglasWeb.fabs && CoglasWeb.loadError.isEmpty()) {
                 // плавающие кнопки «Назад» и «Скан» приложения: включаются в настройках, перетаскиваются пальцем куда угодно
                 // в портрете «Скан» стоит в шапке сайта (жёлто-оранжевая кнопка), плавающей остаётся только «Назад»
-                FloatingButtons(onBack = stepBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
+                // плавающая «←»: нажимает «Zurück» на сайте; нет такой кнопки — главная страница сайта
+                val siteArrowBack: () -> Unit = { CoglasWeb.siteBack { clicked -> if (!clicked) CoglasWeb.home() } }
+                FloatingButtons(onBack = siteArrowBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
             }
 
             if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty()) {
                 // плавающие стрелки выключены: кнопка пропущенных внизу слева
                 SkippedButton(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 16.dp))
+                // и «→» для «Buchen» внизу справа (выше запасной кнопки «Скан», если она есть)
+                if (CoglasWeb.buchenOnPage || CoglasWeb.dnOnPage) {
+                    val scanBelow = !landscape && !CoglasWeb.siteBar
+                    Row(
+                        Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (scanBelow) 72.dp else 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (CoglasWeb.buchenOnPage) BuchenArrow()
+                        if (CoglasWeb.dnOnPage) SiteArrow()
+                    }
+                }
             }
 
             if (tab == 1 && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
@@ -1506,25 +1519,66 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         // «→» стоит рядом с «←» и перемещается вместе с ней
-        val next: (@Composable () -> Unit)? = if (CoglasWeb.dnOnPage) ({
-            Surface(
-                onClick = { CoglasWeb.addDeliveryNote() },
-                modifier = Modifier.size(48.dp),
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shadowElevation = 6.dp
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Создать Lieferschein (Pos)")
-                }
-            }
+        // ещё одна «→» — на окне с кнопкой «Buchen»
+        val dn = CoglasWeb.dnOnPage
+        val buchen = CoglasWeb.buchenOnPage
+        val next: (@Composable () -> Unit)? = if (dn || buchen) ({
+            if (buchen) BuchenArrow()
+            if (dn) SiteArrow()
         }) else null
         // под стрелками «← →»
         val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped) {
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, if (dn && buchen) 2 else 1) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
         if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
+    }
+}
+
+/** «→»: нажимает на сайте «Lieferschein … hinzufügen (Pos)», «Manuelle Vereinnahmung (Pos) offener Menge» или «Verarbeiten». */
+@Composable
+private fun SiteArrow(modifier: Modifier = Modifier) {
+    Surface(
+        onClick = { CoglasWeb.addDeliveryNote() },
+        modifier = modifier.size(48.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shadowElevation = 6.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Нажать кнопку сайта")
+        }
+    }
+}
+
+/**
+ * «→» вместо нажатия «Buchen» на сайте: тап — жёлто-оранжевая, ещё тап — зелёная и «Buchen» нажимается.
+ * Убрали с экрана (другое окно, кнопки «Buchen» больше нет) — снова обычная.
+ */
+@Composable
+private fun BuchenArrow(modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val step = CoglasWeb.buchenStep
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { CoglasWeb.buchenStep = 0 } }
+    Surface(
+        onClick = { CoglasWeb.buchenArrowTap(ctx) },
+        modifier = modifier.size(48.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = when (step) {
+            1 -> Color(0xFFFFA000)
+            2 -> Color(0xFF2E7D32)
+            else -> MaterialTheme.colorScheme.primaryContainer
+        },
+        contentColor = when (step) {
+            1 -> Color.Black
+            2 -> Color.White
+            else -> MaterialTheme.colorScheme.onPrimaryContainer
+        },
+        shadowElevation = 6.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Провести (Buchen)")
+        }
     }
 }
 
@@ -1549,6 +1603,7 @@ private fun MoveAllFab(modifier: Modifier) {
 private fun DragFab(
     sp: android.content.SharedPreferences, key: String, defX: Float, defY: Float,
     w: Float, h: Float, onClick: () -> Unit, next: (@Composable () -> Unit)? = null, below: (@Composable () -> Unit)? = null,
+    nextCount: Int = 1,
     content: @Composable () -> Unit
 ) {
     val tick = CoglasWeb.fabResetTick
@@ -1557,7 +1612,7 @@ private fun DragFab(
     val sizePx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     val maxX = (w - sizePx).coerceAtLeast(1f)
     val maxY = (h - sizePx).coerceAtLeast(1f)
-    val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { 104.dp.toPx() } else sizePx
+    val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { (48 + 56 * nextCount).dp.toPx() } else sizePx
     // место под кнопкой, что висит ниже: у нижнего края стрелки чуть приподнимаются, чтобы она поместилась
     val belowPx = if (below != null) with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() } else 0f
     val belowWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 220.dp.toPx() }

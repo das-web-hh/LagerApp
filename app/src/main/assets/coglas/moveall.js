@@ -4,12 +4,14 @@
  *   pallet — нажать ссылку с номером палеты (NVE) в списке позиций прихода;
  *   move   — на странице палеты нажать «Gesamten Bestand umlagern»;
  *   form   — проверить, что открылась форма перемещения («Quelllagereinheit» / «Ziellagereinheit»).
- * «Buchen» и «Umlagern» скрипт не нажимает: остаётся только отсканировать код цели.
+ *   arm    — запомнить форму до сканирования кода цели;
+ *   finish — после скана нажать «Umlagern», когда кнопка появилась (или стала активной).
+ * «Buchen» скрипт не нажимает.
  */
 (function(){
-  if (window.__cgMoveVer === 3) return;
-  window.__cgMoveVer = 3;
-  var tappedAt = 0, tries = 0, shown = null;
+  if (window.__cgMoveVer === 4) return;
+  window.__cgMoveVer = 4;
+  var tappedAt = 0, tries = 0, shown = null, armed = null;
 
   function vis(e){ try { var r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; var cs = getComputedStyle(e); return cs.visibility !== 'hidden' && cs.display !== 'none'; } catch (x) { return false; } }
   function txt(e){ return String((e.innerText || e.textContent || e.value || '')).replace(/[\u00AD\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase(); }
@@ -51,6 +53,25 @@
     } catch (x) { return false; }
   }
 
+  // только сама «Umlagern» (не «Gesamten Bestand umlagern» и не пункты меню)
+  var RX_UML = /^(umlagern|переместить|переложить|перенести)$/;
+  function umlButton(){
+    var b = document.querySelectorAll('button,a.btn,[role=button],input[type=submit]');
+    for (var i = 0; i < b.length; i++) {
+      var e = b[i], src = String(e.__cgSrc || (e.firstElementChild && e.firstElementChild.__cgSrc) || '').trim().toLowerCase();
+      if (!vis(e) || (!RX_UML.test(txt(e)) && !RX_UML.test(src))) continue;
+      if (e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className)) || e.getAttribute('aria-disabled') === 'true') continue;
+      if (e.closest('nav,.navbar,.topbar,.sidebar')) continue;
+      return e;
+    }
+    return null;
+  }
+  // что изменит скан: значения полей и длинные коды на странице (перевод надписей на это не влияет)
+  function signature(){
+    var v = [].slice.call(document.querySelectorAll('input:not([type=hidden]),textarea,select')).filter(vis).map(function(e){ return e.value; });
+    return v.join('|') + '#' + (String(document.body.innerText || '').match(/\d{15,20}/g) || []).join(',');
+  }
+
   window.__cgMove = function(step){
     try {
       if (step === 'pallet') {
@@ -85,6 +106,22 @@
         if (tries++ % 2 !== 0 || !finger(f)) tap(f.el);
         setTimeout(function(){ window.__cgNoCam = false; window.__wmsAllowFocus = false; }, 4000);
         return 'wait';
+      }
+      if (step === 'arm') {
+        armed = { had: !!umlButton(), sig: signature(), seen: 0 };
+        return 'ok';
+      }
+      if (step === 'finish') {
+        if (!armed || !RX_FORM.test(txt(document.body || document.documentElement))) return 'noform';
+        var u = umlButton();
+        if (!u) { armed.had = false; armed.seen = 0; return 'wait'; }
+        // кнопка была ещё до скана: ждём, пока скан что-то изменит в форме
+        if (armed.had && signature() === armed.sig) return 'wait';
+        // три опроса подряд: сайт успевает дописать форму после скана
+        if (++armed.seen < 3) return 'wait';
+        armed = null;
+        tap(u);
+        return 'ok';
       }
       if (step === 'form') {
         return RX_FORM.test(txt(document.body || document.documentElement)) ? 'ok' : 'wait';

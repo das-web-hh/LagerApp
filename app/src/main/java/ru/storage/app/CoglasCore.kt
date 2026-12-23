@@ -393,6 +393,38 @@ object CoglasWeb {
     /** Кнопка «Buchen» видна на текущей странице сайта: только тогда показывается «Переместить всё». */
     var buchenOnPage by mutableStateOf(false)
 
+    /** Кнопка «→» для «Buchen»: 0 — обычная, 1 — жёлто-оранжевая (готова), 2 — зелёная (нажимает сайт). */
+    var buchenStep by mutableIntStateOf(0)
+    fun buchenArrowTap(ctx: Context) {
+        val w = web ?: return
+        when (buchenStep) {
+            0 -> {
+                w.evaluateJavascript("window.__cgBuchenArm && window.__cgBuchenArm()", null)
+                buchenStep = 1
+            }
+            1 -> {
+                buchenStep = 2
+                val app = ctx.applicationContext
+                // короткая пауза, чтобы было видно, что кнопка стала зелёной
+                main.postDelayed({
+                    // за это время кнопку могли убрать с экрана (другое окно) — тогда не нажимаем
+                    if (buchenStep != 2) return@postDelayed
+                    w.evaluateJavascript("window.__cgBuchenGo ? window.__cgBuchenGo() : 'none'") { res ->
+                        val msg = when (res?.trim('"')) {
+                            "ok" -> ""
+                            "changed" -> "Открыта другая запись — нажмите «→» заново"
+                            "disabled" -> "Кнопка «Buchen» на сайте сейчас неактивна"
+                            else -> "Кнопка «Buchen» на странице не найдена"
+                        }
+                        if (msg.isNotEmpty()) android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_SHORT).show()
+                        // зелёная держится немного: повторный тап в это время ничего не нажимает
+                        main.postDelayed({ buchenStep = 0 }, if (msg.isEmpty()) 2000L else 0L)
+                    }
+                }, 350L)
+            }
+        }
+    }
+
     var dnOnPage by mutableStateOf(false)
     fun addDeliveryNote() { web?.evaluateJavascript("window.__cgAddDn && window.__cgAddDn()", null) }
     var progress by mutableIntStateOf(0)
