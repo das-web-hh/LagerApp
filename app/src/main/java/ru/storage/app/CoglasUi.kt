@@ -44,6 +44,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -1496,7 +1497,21 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack) {
+        // «→» стоит рядом с «←» и перемещается вместе с ней
+        val next: (@Composable () -> Unit)? = if (CoglasWeb.dnOnPage) ({
+            Surface(
+                onClick = { CoglasWeb.addDeliveryNote() },
+                modifier = Modifier.size(48.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shadowElevation = 6.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Создать Lieferschein (Pos)")
+                }
+            }
+        }) else null
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
         if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
@@ -1523,7 +1538,7 @@ private fun MoveAllFab(modifier: Modifier) {
 @Composable
 private fun DragFab(
     sp: android.content.SharedPreferences, key: String, defX: Float, defY: Float,
-    w: Float, h: Float, onClick: () -> Unit, content: @Composable () -> Unit
+    w: Float, h: Float, onClick: () -> Unit, next: (@Composable () -> Unit)? = null, content: @Composable () -> Unit
 ) {
     val tick = CoglasWeb.fabResetTick
     var fx by remember(key, tick) { androidx.compose.runtime.mutableFloatStateOf(sp.getFloat(key + "_x", defX)) }
@@ -1531,9 +1546,18 @@ private fun DragFab(
     val sizePx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     val maxX = (w - sizePx).coerceAtLeast(1f)
     val maxY = (h - sizePx).coerceAtLeast(1f)
+    val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { 104.dp.toPx() } else sizePx
+    Row(
+        Modifier.offset {
+            androidx.compose.ui.unit.IntOffset(
+                (fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - rowPx).coerceAtLeast(0f)).toInt(),
+                (fy.coerceIn(0f, 1f) * maxY).toInt()
+            )
+        },
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
     Surface(
         modifier = Modifier
-            .offset { androidx.compose.ui.unit.IntOffset((fx.coerceIn(0f, 1f) * maxX).toInt(), (fy.coerceIn(0f, 1f) * maxY).toInt()) }
             .size(48.dp)
             .pointerInput(key, tick) {
                 detectTapGestures(onTap = { onClick() })
@@ -1552,6 +1576,8 @@ private fun DragFab(
         shadowElevation = 6.dp
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
+    }
+    next?.invoke()
     }
 }
 

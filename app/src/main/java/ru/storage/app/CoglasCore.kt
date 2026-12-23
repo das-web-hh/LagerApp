@@ -208,6 +208,13 @@ class CgBridge {
         main.post { CoglasWeb.buchenOnPage = on }
     }
 
+    /** На странице есть кнопка «Lieferschein mit offener Bestellmenge hinzufügen (Pos)». */
+    @JavascriptInterface
+    fun dnPresent(on: Boolean) {
+        if (quiet) return
+        main.post { CoglasWeb.dnOnPage = on }
+    }
+
     @JavascriptInterface
     fun markDone(id: Int, ok: Boolean) {
         main.post { ScanMarker.marked(id, ok) }
@@ -382,6 +389,9 @@ object CoglasWeb {
 
     /** Кнопка «Buchen» видна на текущей странице сайта: только тогда показывается «Переместить всё». */
     var buchenOnPage by mutableStateOf(false)
+
+    var dnOnPage by mutableStateOf(false)
+    fun addDeliveryNote() { web?.evaluateJavascript("window.__cgAddDn && window.__cgAddDn()", null) }
     var progress by mutableIntStateOf(0)
     var canGoBack by mutableStateOf(false)
     var loadError by mutableStateOf("")
@@ -1019,7 +1029,7 @@ object CoglasWeb {
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
         // sitesearch.js: поисковик сайта на самом верху (кроме заказов и накладных).
         // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "scanbtn.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js")
+        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "scanbtn.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "fit.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),

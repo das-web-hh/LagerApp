@@ -61,6 +61,18 @@ object ScanMarker {
         pump()
     }
 
+    /** «Продолжить подсчёт»: сайт сбросил галочки — ставим их заново по всем посчитанным кодам. */
+    fun remark(c: Context, rec: String, codes: List<String>, tries: Int = 0) {
+        init(c)
+        if (ScanSession.openId != rec) return
+        // список записи на сайте ещё не прочитан: ждём, чтобы не привязать коды к чужой записи
+        if (!SiteIndex.ready) {
+            if (tries < 60) main.postDelayed({ remark(c, rec, codes, tries + 1) }, 500)
+            return
+        }
+        codes.forEach { add(c, it) }
+    }
+
     fun clear() {
         queue.clear(); active = null; done = 0; waiting = false
         save()

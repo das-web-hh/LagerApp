@@ -177,7 +177,11 @@ object ScanSession {
         seeded = ""
         version++
         save(ctx)
+        ScanMarker.remark(ctx, current, items.map { it.code })
     }
+
+    /** Номер открытой записи. */
+    val openId: String get() = current
 
     /** Ответ «Новый подсчёт»: старое стираем. */
     fun startNew(ctx: Context) {

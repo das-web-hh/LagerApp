@@ -123,6 +123,7 @@
       if (!guard()) return;
       cnt.set(n, c + 1);
       orig.set(n, out);
+      p.__cgSrc = cur;
       n.nodeValue = out;
     }
   }
