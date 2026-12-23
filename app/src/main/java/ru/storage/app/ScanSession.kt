@@ -45,6 +45,21 @@ object ScanSession {
     private var lastClosed = ""
     private var lastClosedAt = 0L
 
+    /** Номер Lieferschein из формы создания → номер заказа. Сканы заказа переходят в эту накладную. */
+    private val links = HashMap<String, String>()
+
+    fun link(ctx: Context, order: String, note: String) {
+        load(ctx)
+        if (links[note] == order) return
+        // пока номер набирают, остаётся только последний вариант
+        links.entries.removeAll { it.value == order }
+        links[note] = order
+        save(ctx)
+    }
+
+    private fun orderOf(note: String): String? =
+        links[note] ?: Regex("^(EB\\d{7})-\\d{2,3}$").find(note)?.groupValues?.get(1)
+
     private fun today() = ScanLog.dayKey(System.currentTimeMillis())
 
     private fun toJson(list: List<ScanEntry>): JSONArray {
@@ -79,6 +94,8 @@ object ScanSession {
                 val r = ar.getJSONObject(id)
                 if (r.optString("day") == day) archive[id] = Saved(day, fromJson(r.getJSONArray("items")))
             }
+            val ln = o.optJSONObject("links") ?: JSONObject()
+            ln.keys().forEach { links[it] = ln.getString(it) }
             version++
         } catch (e: Exception) {
         }
@@ -89,6 +106,7 @@ object ScanSession {
             val ar = JSONObject()
             archive.forEach { (id, r) -> ar.put(id, JSONObject().put("day", r.day).put("items", toJson(r.items))) }
             val o = JSONObject().put("day", today()).put("current", current).put("items", toJson(items)).put("archive", ar)
+                .put("links", JSONObject(links as Map<*, *>))
             file(ctx).writeText(o.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
         }
@@ -110,7 +128,19 @@ object ScanSession {
         if (current.isNotEmpty()) close(ctx)
         archive.entries.removeAll { it.value.day != today() }
         current = id
-        resumeAsk = if (archive.containsKey(id)) id else null
+        val fromOrder = orderOf(id)?.let { archive.remove(it) }
+        if (fromOrder != null) {
+            // сканы заказа переносятся (не копируются) в накладную: следующая накладная их повторно не получит
+            val merged = (archive.remove(id)?.items ?: emptyList()).toMutableList()
+            fromOrder.items.forEach { e ->
+                val i = merged.indexOfFirst { it.code == e.code }
+                if (i < 0) merged.add(e) else merged[i] = merged[i].copy(count = merged[i].count + e.count)
+            }
+            items.clear()
+            items.addAll(merged)
+            version++
+            resumeAsk = null
+        } else resumeAsk = if (archive.containsKey(id)) id else null
         save(ctx)
     }
 

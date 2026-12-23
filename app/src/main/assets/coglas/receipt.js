@@ -486,7 +486,7 @@
     progBox().style.display = '';
     if (failed) paint(Math.floor(ok * 100 / total), '#f5a623', '!', 'Закончено, но не всё',
       'Заполнено ' + ok + ' из ' + total + '. Проверьте вручную: ' + failed + '. ' + (why || ''), true);
-    else paint(100, '#2e9e44', '\u2713', 'Готово!', 'Все позиции заполнены: ' + total + ' из ' + total + '.', true);
+    else paint(100, '#2e9e44', '\u2713', 'Готово!', 'A / EURO заполнены: ' + total + '. Количество из сканов: ' + scanned + ' из ' + total + '.', true);
   }
   // что сейчас стоит в строке: то ли это, что должно быть
   function selectsOk(r){
@@ -498,7 +498,7 @@
   }
 
   // ---- значок у каждого «Menge», счётчик внизу и проверка перед проведением ----
-  var badges = [], passing = false, jumpAt = -1;
+  var scanned = 0, badges = [], passing = false, jumpAt = -1;
   var LOOK = { ok: '#2e9e44', wait: '#e69500', bad: '#d32f2f', none: '#8a9099' };
   function rowStates(rows){
     var per = {}, sum = {};
@@ -585,12 +585,12 @@
     var card = document.createElement('div');
     card.style.cssText = 'background:#fff;color:#111;border-radius:14px;padding:18px;width:86%;max-width:380px;max-height:80vh;overflow:auto;font:16px/1.4 sans-serif';
     var head = document.createElement('b');
-    head.textContent = 'Количество не совпадает: ' + list.length;
+    head.textContent = 'Проверьте количество: ' + list.length;
     card.appendChild(head);
     list.forEach(function(x){
       var line = document.createElement('div');
       line.style.marginTop = '10px';
-      line.textContent = x.r.article + ': ' + (x.k === 'wait' ? 'ещё ставится, сканов ' + entryFor(x.r).count : x.t.replace('! ', ''));
+      line.textContent = x.r.article + ': ' + (x.k === 'none' ? 'не сканирован, на сайте ' + qtyOf(x.r.qty) : x.k === 'wait' ? 'ещё ставится, сканов ' + entryFor(x.r).count : x.t.replace('! ', ''));
       card.appendChild(line);
     });
     [['Исправить', '#0099d0'], ['Продолжить с этими числами', '#667']].forEach(function(o, i){
@@ -614,7 +614,7 @@
       var b = e.target && e.target.closest && e.target.closest('button,a.btn,[role=button],input[type=submit]');
       if (!b || !/verarbeiten|обработать|buchen|провести/.test(txt(b) || norm(b.value))) return;
       loadCounts();
-      var wrong = rowStates(setKeys(collectRows())).filter(function(x){ return x.k === 'bad' || x.k === 'wait'; });
+      var wrong = rowStates(setKeys(collectRows())).filter(function(x){ return x.k === 'bad' || x.k === 'wait' || (x.k === 'none' && !byHand(x.r.qty)); });
       if (!wrong.length) return;
       e.preventDefault(); e.stopImmediatePropagation();
       stopDialog(wrong, function(){ passing = true; try { b.click(); } finally { passing = false; } });
@@ -686,6 +686,7 @@
         return r.article + ': ' + (!RX_A.test(selText(r.unit)) ? 'не выбрана «A»' : t.disabled ? 'поле Typ заблокировано сайтом' :
           !pickOption(t, RX_EURO) ? 'в списке Typ нет EURO' : 'сайт не сохранил EURO');
       }).join('; ');
+      scanned = rows.filter(function(r){ var e = r.unit && entryFor(r); return e && e.count > 0; }).length;
       showProg(total, ok, settled, working, why);
       drawBadges(rows);
     } catch (x) {}

@@ -138,6 +138,12 @@ class CgBridge {
 
     /** Открытая на сайте запись: номер EB… или "-", когда запись закрыта. */
     @JavascriptInterface
+    fun newNote(order: String, note: String) {
+        if (quiet) return
+        main.post { CoglasWeb.onNewNote(order, note) }
+    }
+
+    @JavascriptInterface
     fun recordState(id: String) {
         if (quiet) return
         main.post { CoglasWeb.onRecord(id) }
@@ -753,7 +759,7 @@ object CoglasWeb {
                 val c = appCtx
                 val rec = res.substringBefore('|', "")
                 val k = res.substringAfter('|')
-                if (c != null && rec.startsWith("EB")) ScanSession.open(c, rec)
+                if (c != null && rec.length > 1) ScanSession.open(c, rec)
                 if (c != null && (k == "order" || k == "note") && (SiteIndex.matches(k) || SiteIndex.loading)) {
                     // список позиций у приложения: считаем сразу, галочка на сайте — в очереди
                     val clean = code.trim()
@@ -843,7 +849,7 @@ object CoglasWeb {
         val clean = code.trim()
         runJs("window.__cgRec ? window.__cgRec() : ''") { rec ->
             val c = appCtx
-            if (c != null && rec.startsWith("EB")) ScanSession.open(c, rec)
+            if (c != null && rec.length > 1) ScanSession.open(c, rec)
             // этот код в записи уже посчитан: только отметка на сайте
             if (ScanSession.items.any { it.code == clean }) {
                 ScanSession.markSent(clean)
@@ -899,9 +905,13 @@ object CoglasWeb {
 
     fun onBuchenClick(rows: Int) { try { BuchenLog.snapshot(appCtx, rows) } catch (e: Exception) { } }
 
+    fun onNewNote(order: String, note: String) {
+        appCtx?.let { ScanSession.link(it, order, note) }
+    }
+
     fun onRecord(id: String) {
         val c = appCtx ?: return
-        if (id.startsWith("EB")) ScanSession.open(c, id)
+        if (id.length > 1) ScanSession.open(c, id)
         else if (id == "-") { ScanSession.close(c); OrderScan.hideBig() }
     }
 

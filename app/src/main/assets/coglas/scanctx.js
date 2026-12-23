@@ -186,6 +186,37 @@
   }
 
   // Какая запись открыта: 'EB1234567[-01]' по строке «Nummer»; '-' — закрыта (в шапке нет «назад»); '' — неизвестно.
+  function notes(){ try { return JSON.parse(localStorage.getItem('__cgNotes')) || {}; } catch (e) { return {}; } }
+  // значение поля рядом с подписью в форме
+  function field(rx){
+    var els = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i];
+      if (e.children.length || !rx.test(txt(e)) || !vis(e)) continue;
+      var x = e.parentElement;
+      for (var k = 0; k < 3 && x; k++, x = x.parentElement) {
+        var inp = x.querySelectorAll('input');
+        if (inp.length === 1) return String(inp[0].value || '').trim();
+        if (inp.length > 1) break;
+      }
+    }
+    return '';
+  }
+  var noteSent = '';
+  setInterval(function(){
+    try {
+      var order = field(/^(ext\.? ?nummer|внешн\S* номер):?$/).toUpperCase();
+      if (!/^EB\d{7}$/.test(order)) return;
+      var note = field(/^(nummer|номер):?$/).toUpperCase();
+      if (note.length < 2 || note === order || note + order === noteSent) return;
+      var map = notes();
+      Object.keys(map).forEach(function(k){ if (map[k] === order) delete map[k]; });
+      map[note.toLowerCase()] = order;
+      localStorage.setItem('__cgNotes', JSON.stringify(map));
+      window.WmsBridge.newNote(order, note);
+      noteSent = note + order;
+    } catch (e) {}
+  }, 500);
   window.__cgRec = function(){
     try {
       var els = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
@@ -196,6 +227,9 @@
         for (var k = 0; k < 3 && x; k++, x = x.parentElement) {
           var m = /^(?:nummer|номер):? ?(eb\d{7}(?:-\d{2})?)$/.exec(txt(x));
           if (m) return m[1].toUpperCase();
+          // номер Lieferschein, который человек изменил в форме создания
+          var own = /^(?:nummer|номер):? ?(.+)$/.exec(txt(x));
+          if (own && notes()[own[1]]) return own[1].toUpperCase();
         }
       }
       var back = [].slice.call(document.querySelectorAll('.btn-back')).some(vis);
