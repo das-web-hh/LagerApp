@@ -90,8 +90,10 @@ object BtScan {
     }
 
     fun post(code: String) {
-        val c = code.trim()
-        if (c.isEmpty()) return
+        val scanned = code.trim()
+        if (scanned.isEmpty()) return
+        // 2D-код GS1 превращаем в обычный штрихкод товара ещё до фильтра типов (в окне проверки виден исходный код)
+        val c = if (testing) scanned else Gs1.gtin(scanned) ?: scanned
         // «Регистр» смотрит на код до фильтра типов (например, EAN-8 при режиме «Только EAN-13»)
         if (!testing) app?.let { Register.check(it, c) }
         // не те коды (QR сайтов, DataMatrix, Code 128 с буквами…) — молча пропускаем; в окне «Bluetooth» они видны с пометкой
@@ -142,7 +144,7 @@ object BtScan {
         // сканер без Enter в конце: цифровой код из 6+ знаков, после которого 200 мс тишины, считаем завершённым
         val c = buf.toString()
         buf.setLength(0)
-        if (c.length >= 4 && c.all { it.isDigit() }) post(c)
+        if (c.length >= 4 && (c.all { it.isDigit() } || Gs1.gtin(c) != null)) post(c)
     }
 
     private val seen = StringBuilder()

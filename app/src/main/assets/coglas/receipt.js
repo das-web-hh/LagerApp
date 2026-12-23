@@ -237,7 +237,7 @@
   }
   // «Verarbeiten» с неподтверждённым количеством не проходит: сначала вопрос
   document.addEventListener('click', function(e){
-    if (!e.isTrusted || !unconfirmed || !e.target.closest) return;
+    if (passing || !e.isTrusted || !unconfirmed || !e.target.closest) return;
     var b = e.target.closest('button,a.btn,[role=button]');
     if (!b || !/verarbeiten|обработать/.test(txt(b))) return;
     var r = unconfirmed.r, st = unconfirmed.st;
@@ -250,7 +250,7 @@
   var RX_MHD = /^(mhd|mindesthaltbarkeit(sdatum)?|срок годности)$/;
   document.addEventListener('click', function(e){
     try {
-      if (!e.isTrusted || !e.target.closest) return;
+      if ((!e.isTrusted && !passing) || !e.target.closest) return;
       var b = e.target.closest('button,a.btn,[role=button],input[type=submit]');
       if (!b || !/verarbeiten|обработать/.test(txt(b))) return;
       var m = /(?:nummer|номер)\s*:?\s*(eb\d{7}(?:-\d{2,3})?)/i.exec(document.body.innerText || '');
@@ -427,7 +427,7 @@
       var css = document.createElement('style');
       css.id = '__cgProgCss';
       css.textContent = '@keyframes __cgSpin{to{transform:rotate(360deg)}}'
-        + '#__cgProg{position:fixed;left:12px;right:12px;bottom:12px;z-index:2147483600;background:#fff;color:#111;border-radius:16px;'
+        + '#__cgProg{position:fixed;left:12px;right:12px;bottom:66px;z-index:2147483600;background:#fff;color:#111;border-radius:16px;'
         + 'box-shadow:0 4px 24px rgba(0,0,0,.35);padding:14px;display:flex;align-items:center;gap:14px;font-size:16px;line-height:1.35}'
         + '#__cgProg svg{flex:0 0 72px}#__cgProg .spin{transform-origin:36px 36px;animation:__cgSpin 1.2s linear infinite}'
         + '#__cgProg .arc{transition:stroke-dashoffset .6s}'
@@ -497,12 +497,136 @@
     return h.type !== undefined ? (RX_PH.test(h.type) || t === h.type) : RX_EURO.test(t);
   }
 
+  // ---- значок у каждого «Menge», счётчик внизу и проверка перед проведением ----
+  var badges = [], passing = false, jumpAt = -1;
+  var LOOK = { ok: '#2e9e44', wait: '#e69500', bad: '#d32f2f', none: '#8a9099' };
+  function rowStates(rows){
+    var per = {}, sum = {};
+    rows.forEach(function(r){ var a = norm(r.article); per[a] = (per[a] || 0) + 1; sum[a] = (sum[a] || 0) + (r.qty ? qtyOf(r.qty) : 0); });
+    return rows.filter(function(r){ return r.unit && r.qty; }).map(function(r){
+      var a = norm(r.article), e = entryFor(r), cur = qtyOf(r.qty), st = done.get(r.qty), k, t;
+      if (!e || !(e.count > 0)) { k = 'none'; t = '○ не сканирован'; }
+      else if (per[a] > 1) {
+        k = sum[a] === e.count ? 'ok' : 'bad';
+        t = k === 'ok' ? '✓ всего ' + e.count : '! всего ' + sum[a] + ' / сканов ' + e.count;
+      } else if (byHand(r.qty)) {
+        if (cur === e.count) { k = 'ok'; t = '✓ ' + cur; }
+        else if (st && st.okQty === cur) { k = 'ok'; t = '✓ вручную ' + cur + ' (сканов ' + e.count + ')'; }
+        else { k = 'bad'; t = '! сайт ' + cur + ' / сканов ' + e.count; }
+      } else {
+        var fresh = st && Date.now() - (st.qtyAt || 0) < 2500;
+        if (cur === e.count && !fresh) { k = 'ok'; t = '✓ ' + cur; }
+        else if (fresh || !st || st.qtyTries < 3) { k = 'wait'; t = '⏳ ' + e.count; }
+        else { k = 'bad'; t = '! сайт ' + cur + ' / сканов ' + e.count; }
+      }
+      return { r: r, k: k, t: t };
+    });
+  }
+  // значок живёт в shadow DOM: его текст не попадает в innerText строки и не мешает читать сайт
+  function chip(host){
+    if (!host.shadowRoot) host.attachShadow({ mode: 'open' }).appendChild(document.createElement('span'));
+    return host.shadowRoot.firstChild;
+  }
+  function paintChip(el, color, text){
+    if (el.textContent === text && el.getAttribute('data-c') === color) return;
+    el.textContent = text; el.setAttribute('data-c', color);
+    el.style.cssText = 'display:inline-block;margin:6px 0;padding:5px 12px;border-radius:14px;font:700 16px/1.3 sans-serif;color:#fff;background:' + color;
+  }
+  function qtyBox(inp){
+    var b = qtyButtons(inp), box = inp.parentElement;
+    while (box && box.parentElement && ((b.plus && !box.contains(b.plus)) || (b.minus && !box.contains(b.minus)))) box = box.parentElement;
+    return box || inp;
+  }
+  var bar = null;
+  function removeBadges(){
+    badges.forEach(function(b){ b.host.remove(); }); badges = [];
+    if (bar) bar.remove(); bar = null;
+  }
+  function drawBadges(rows){
+    var list = rowStates(rows), keep = [], n = { ok: 0, wait: 0, bad: 0, none: 0 };
+    list.forEach(function(x){
+      n[x.k]++;
+      var b = badges.filter(function(y){ return y.inp === x.r.qty; })[0];
+      if (!b) b = { inp: x.r.qty, host: document.createElement('span') };
+      if (!b.host.isConnected) {
+        var box = qtyBox(x.r.qty);
+        b.host.style.cssText = 'display:block;pointer-events:none';
+        box.parentNode.insertBefore(b.host, box.nextSibling);
+      }
+      paintChip(chip(b.host), LOOK[x.k], x.t);
+      keep.push(b);
+    });
+    badges.forEach(function(b){ if (keep.indexOf(b) < 0) b.host.remove(); });
+    badges = keep;
+    if (!bar || !bar.isConnected) {
+      bar = document.createElement('div');
+      bar.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483500';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.style.cssText = 'border:0;border-radius:20px;padding:10px 16px;font:700 17px sans-serif;color:#fff;box-shadow:0 3px 14px rgba(0,0,0,.35)';
+      btn.onclick = function(ev){
+        ev.preventDefault(); ev.stopPropagation();
+        var bad = rowStates(setKeys(collectRows())).filter(function(x){ return x.k === 'bad'; });
+        if (!bad.length) return;
+        jumpAt = (jumpAt + 1) % bad.length;
+        bad[jumpAt].r.el.scrollIntoView({ block: 'center' });
+      };
+      bar.appendChild(btn);
+      document.body.appendChild(bar);
+    }
+    var b0 = bar.firstChild, text = '✓ ' + n.ok + ' · ⏳ ' + n.wait + ' · ! ' + n.bad + ' · ○ ' + n.none;
+    if (b0.textContent !== text) b0.textContent = text;
+    b0.style.background = n.bad ? LOOK.bad : n.wait ? LOOK.wait : '#37474f';
+  }
+  function stopDialog(list, go){
+    closeAsk();
+    var box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.55);z-index:2147483647;display:flex;align-items:center;justify-content:center';
+    var card = document.createElement('div');
+    card.style.cssText = 'background:#fff;color:#111;border-radius:14px;padding:18px;width:86%;max-width:380px;max-height:80vh;overflow:auto;font:16px/1.4 sans-serif';
+    var head = document.createElement('b');
+    head.textContent = 'Количество не совпадает: ' + list.length;
+    card.appendChild(head);
+    list.forEach(function(x){
+      var line = document.createElement('div');
+      line.style.marginTop = '10px';
+      line.textContent = x.r.article + ': ' + (x.k === 'wait' ? 'ещё ставится, сканов ' + entryFor(x.r).count : x.t.replace('! ', ''));
+      card.appendChild(line);
+    });
+    [['Исправить', '#0099d0'], ['Продолжить с этими числами', '#667']].forEach(function(o, i){
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = o[0];
+      b.style.cssText = 'display:block;width:100%;margin-top:12px;padding:12px;font-size:17px;border:0;border-radius:8px;color:#fff;background:' + o[1];
+      b.onclick = function(ev){
+        ev.preventDefault(); ev.stopPropagation(); box.remove();
+        if (i === 1) go(); else if (list[0].r.el.isConnected) list[0].r.el.scrollIntoView({ block: 'center' });
+      };
+      card.appendChild(b);
+    });
+    box.appendChild(card);
+    document.body.appendChild(box);
+  }
+  // на window, чтобы сработать раньше остальных обработчиков (журнал проведения не должен записать отменённое нажатие);
+  // копия кнопки «Buchen» сверху нажимает сайт скриптом, поэтому isTrusted здесь не проверяется
+  window.addEventListener('click', function(e){
+    try {
+      if (passing || window.__cgRecvActive || (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning())) return;
+      var b = e.target && e.target.closest && e.target.closest('button,a.btn,[role=button],input[type=submit]');
+      if (!b || !/verarbeiten|обработать|buchen|провести/.test(txt(b) || norm(b.value))) return;
+      loadCounts();
+      var wrong = rowStates(setKeys(collectRows())).filter(function(x){ return x.k === 'bad' || x.k === 'wait'; });
+      if (!wrong.length) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      stopDialog(wrong, function(){ passing = true; try { b.click(); } finally { passing = false; } });
+    } catch (x) {}
+  }, true);
+
   var manualAt = 0;
   function tick(){
     try {
       if (document.visibilityState === 'hidden') return;
-      if (window.__cgRecvActive) { hideProg(); return; }
-      try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) { hideProg(); return; } } catch (x) {}
+      if (window.__cgRecvActive) { hideProg(); removeBadges(); return; }
+      try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) { hideProg(); removeBadges(); return; } } catch (x) {}
       // открытие «Manuelle Vereinnahmung» идёт в прежнем темпе
       if (pending()) {
         if (Date.now() - manualAt < 900) return;
@@ -511,9 +635,9 @@
       }
       if (asking && !document.querySelector('select')) closeAsk();
       // окно «Оприходование» закрыто — забываем всё: в следующей накладной ставится заново
-      if (!document.querySelector('select')) { noWindow(); return; }
+      if (!document.querySelector('select')) { removeBadges(); noWindow(); return; }
       var rows = collectRows();
-      if (!rows.some(function(r){ return r.unit; })) { noWindow(); return; }   // это не окно «Оприходование»
+      if (!rows.some(function(r){ return r.unit; })) { removeBadges(); noWindow(); return; }   // это не окно «Оприходование»
       absent = 0;
       setKeys(rows);
       loadCounts();
@@ -563,6 +687,7 @@
           !pickOption(t, RX_EURO) ? 'в списке Typ нет EURO' : 'сайт не сохранил EURO');
       }).join('; ');
       showProg(total, ok, settled, working, why);
+      drawBadges(rows);
     } catch (x) {}
   }
 

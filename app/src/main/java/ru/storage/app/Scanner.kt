@@ -89,7 +89,7 @@ private fun validValue(list: List<Barcode>): String? = list.firstOrNull { b ->
     v != null && v.isNotEmpty() && (
         (b.format != Barcode.FORMAT_EAN_13 && b.format != Barcode.FORMAT_EAN_8 && b.format != Barcode.FORMAT_UPC_A) || gtinOk(v)
         )
-}?.rawValue?.trim()
+}?.rawValue?.trim()?.let { Gs1.gtin(it) ?: it }
 
 private fun ownerOf(ctx: android.content.Context): LifecycleOwner? {
     var c: android.content.Context? = ctx
