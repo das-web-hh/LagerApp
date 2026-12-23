@@ -1086,6 +1086,7 @@
   };
 
   window.__cgScanResult = function(code){
+    try { if (window.__cgListScan) window.__cgListScan(code); } catch (e) {}
     // форма перемещения: код вводится через значок клавиатуры и галочку (scanctx.js)
     try { if (window.__cgTransferScan && window.__cgTransferScan(code)) return 'ok'; } catch (e) {}
     try {
@@ -1993,8 +1994,8 @@
       var all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p'), out = [];
       for (var i = 0; i < all.length; i++) {
         var e = all[i];
-        if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],script,style,template')) continue;
-        if (nt(e) === txt && vis(e)) out.push(e);
+        if ([].some.call(e.children, function(c){ return nt(c).replace(/[*:]/g, '') !== ''; }) || e.closest('.navbar,.topbar,[data-cgrow],script,style,template')) continue;
+        if (nt(e).replace(/\s*[*:]+$/, '') === txt && vis(e)) out.push(e);
       }
       return out;
     }
@@ -2030,12 +2031,18 @@
         if (!numLab) return;
         var numIn = inputFor(numLab, extLab), extIn = inputFor(extLab, numLab);
         if (!numIn || !extIn || numIn === extIn || !vis(extIn)) return;
-        if (extIn.getAttribute('data-cgext')) return;            // один раз для этого поля
         if (String(extIn.value || '').trim() !== '') return;     // уже что-то введено — не трогаем
         var m = String(numIn.value || '').trim().match(/^(EB\d{7})(?!\d)/i);
         if (!m) return;
-        extIn.setAttribute('data-cgext', '1');
-        setVal(extIn, m[1].toUpperCase());
+        var no = m[1].toUpperCase();
+        if (extIn.__cgUser === no) return;                       // человек сам менял или стёр поле — не возвращаем
+        if (!extIn.__cgWatch) {
+          extIn.__cgWatch = true;
+          extIn.addEventListener('input', function(ev){ if (ev.isTrusted) extIn.__cgUser = extIn.__cgNo; });
+        }
+        var first = extIn.__cgNo !== no;                         // сайт очистил поле после заполнения — вписываем снова
+        extIn.__cgNo = no;
+        setVal(extIn, no);
         function sel(){
           try {
             if (!extIn.isConnected) return;
@@ -2043,11 +2050,13 @@
             extIn.setSelectionRange(0, extIn.value.length);
           } catch (x) {}
         }
-        sel(); setTimeout(sel, 150); setTimeout(sel, 450);
+        if (first) { sel(); setTimeout(sel, 150); setTimeout(sel, 450); }
       } catch (x) {}
     }
     function schedule(){ clearTimeout(timer); timer = setTimeout(run, 350); }
     try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
+    // номер в «Nummer» сайт может вписать уже после отрисовки формы: значение поля не меняет DOM, поэтому проверяем и по таймеру
+    setInterval(run, 800);
     if (document.body) schedule(); else document.addEventListener('DOMContentLoaded', schedule);
   })();
 
@@ -2086,12 +2095,12 @@
   (function(){
     if (window.__cgCarryInit) return;
     window.__cgCarryInit = true;
-    var carry = null, tries = 0, timer = 0;
+    var carry = null, timer = 0, listScan = null;
     function nt(e){ return String((e && (e.textContent || '')) || '').replace(/[\u00AD\u200B]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
     function vis(e){ try { return !!e && e.isConnected && e.getClientRects().length > 0; } catch (x) { return false; } }
     function hasKopf(){
       var all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p,a,li,h1,h2,h3,h4,h5,h6');
-      for (var i = 0; i < all.length; i++) if (all[i].children.length === 0 && nt(all[i]) === 'kopf') return true;
+      for (var i = 0; i < all.length; i++) if (all[i].children.length === 0 && nt(all[i]) === 'kopf' && vis(all[i])) return true;   // скрытые вкладки не в счёт
       return false;
     }
     function searchInput(){
@@ -2110,6 +2119,11 @@
       }
       return false;
     }
+    // код, отсканированный в списке: запоминаем сразу, поле поиска сайт может очистить
+    window.__cgListScan = function(code){
+      var c = String(code || '').trim();
+      listScan = !hasKopf() && /^\d{8,14}$/.test(c) ? { code: c, t: Date.now() } : null;
+    };
     function inResultRow(t){
       var x = t;
       for (var k = 0; k < 8 && x && x !== document.body; k++, x = x.parentElement) {
@@ -2140,13 +2154,16 @@
         // код может стоять и в строке фильтра «Artikel GTIN»
         if (!/^\d{8,14}$/.test(code)) code = [].slice.call(document.querySelectorAll('input')).filter(vis)
           .map(function(i){ return String(i.value || '').trim(); }).filter(function(v){ return /^\d{8,14}$/.test(v); })[0] || '';
+        if (!/^\d{8,14}$/.test(code) && listScan && Date.now() - listScan.t < 120000) code = listScan.code;
         if (!/^\d{8,14}$/.test(code)) return;                      // только штрих-код, не номер заказа
+        listScan = null;
         carry = { code: code, t: Date.now(), done: false };
-        tries = 0;
         schedule();
       } catch (x) {}
     }, true);
     try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
+    // страница могла догрузиться быстрее 0,6 с и больше не меняться: добиваемся по таймеру
+    setInterval(run, 500);
   })();
 
   // ---------- тёмная тема сайта ----------
