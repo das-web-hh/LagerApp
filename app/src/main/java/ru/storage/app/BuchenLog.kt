@@ -16,7 +16,7 @@ object BuchenLog {
     private const val MAX = 300
     private const val SNAP_TTL = 10L * 60L * 1000L
 
-    private class Snap(val at: Long, val positions: Int, val pieces: Double, val ref: String, val sender: String = "", val order: String = "", val items: List<ReceiptItem> = emptyList(), val arts: Map<String, String> = emptyMap())
+    private class Snap(val at: Long, val positions: Int, val pieces: Double, val ref: String, val sender: String = "", val order: String = "", val items: List<ReceiptItem> = emptyList(), val arts: Map<String, String> = emptyMap(), val doc: String = "")
 
     private class PageItem(val article: String, val name: String, val barcode: String, val qty: Double, val expiry: String)
     @Volatile private var page: List<PageItem> = emptyList()
@@ -32,6 +32,80 @@ object BuchenLog {
         }
         page = out
         pageAt = System.currentTimeMillis()
+    }
+
+    // ---- количества с сайта: то, что стояло в окне приёма при «Verarbeiten» (человек мог изменить число) ----
+    @Volatile private var pageDoc = ""   // «EB1234567» открытой при Buchen записи
+
+    fun setPageDoc(doc: String) { pageDoc = doc }
+
+    private fun siteStore(c: Context) = c.applicationContext.getSharedPreferences("site_qty", Context.MODE_PRIVATE)
+
+    /** Нажато «Verarbeiten»: doc — номер накладной (EB1234567-03), rows — [{article,qty,expiry}]. */
+    fun processed(c: Context, doc: String, json: String) {
+        if (doc.length < 9) return
+        val o = JSONObject().put("doc", doc).put("at", System.currentTimeMillis()).put("rows", JSONArray(json))
+        siteStore(c).edit().putString(doc.take(9), o.toString()).apply()
+    }
+
+    private fun captured(c: Context, base: String): List<PageItem> {
+        if (base.isEmpty()) return emptyList()
+        val s = siteStore(c).getString(base, null) ?: return emptyList()
+        val o = JSONObject(s)
+        if (System.currentTimeMillis() - o.optLong("at") > 12L * 60L * 60L * 1000L) return emptyList()
+        val a = o.getJSONArray("rows")
+        return (0 until a.length()).map { i ->
+            val r = a.getJSONObject(i)
+            PageItem(r.optString("article"), "", "", parseQ(r.optString("qty")), r.optString("expiry"))
+        }.filter { it.article.isNotBlank() && it.qty > 0 }
+    }
+
+    /**
+     * Количество из приложения (сканы) заменяется количеством с сайта: один скан и «17» на сайте — записывается 17.
+     * Главнее числа из окна «Verarbeiten», затем строки страницы при «Buchen»; товары, которых там нет, остаются как были.
+     */
+    private fun withSiteQty(c: Context, s: Snap): Snap {
+        val fresh = System.currentTimeMillis() - pageAt < 60_000L
+        val done = captured(c, s.doc)
+        val doneArts = done.map { key(it.article).lowercase() }.toSet()
+        val site = done + (if (fresh) page.filter { it.qty > 0 && it.article.isNotBlank() && key(it.article).lowercase() !in doneArts } else emptyList())
+        if (site.isEmpty()) return s
+
+        val scans = ScanSession.items.toList()
+        val scanByArt = scans.filter { it.article.isNotBlank() }.associateBy { key(it.article).lowercase() }
+        val codeByArt = HashMap<String, String>()
+        try { OrderScan.gtinByArticle().forEach { (a, code) -> codeByArt[key(a).lowercase()] = code } } catch (e: Exception) { }
+        scanByArt.forEach { (a, e) -> codeByArt[a] = e.code }
+        s.arts.forEach { (code, a) -> codeByArt[key(a).lowercase()] = code }
+        val pageByArt = (if (fresh) page else emptyList()).associateBy { key(it.article).lowercase() }
+
+        val used = HashSet<ReceiptItem>()
+        val arts = HashMap(s.arts)
+        val items = ArrayList<ReceiptItem>()
+        site.groupBy { key(it.article).lowercase() to it.expiry.trim() }.forEach { (k, g) ->
+            val a = k.first
+            val article = g.first().article.trim()
+            val code = g.first().barcode.trim().ifBlank { pageByArt[a]?.barcode?.trim().orEmpty() }.ifBlank { codeByArt[a].orEmpty() }
+            val name = g.first().name.trim().ifBlank { pageByArt[a]?.name?.trim().orEmpty() }.ifBlank { scanByArt[a]?.name?.trim().orEmpty() }
+            // та же позиция в прежнем списке: берём из неё название, срок, брак
+            val old = s.items.filter { i ->
+                i !in used && ((code.isNotEmpty() && key(i.barcode) == key(code)) || (name.isNotEmpty() && i.name.trim().equals(name, ignoreCase = true)))
+            }
+            used.addAll(old)
+            val prev = old.firstOrNull()
+            val title = prev?.name?.trim()?.ifBlank { null } ?: name.ifBlank { article }
+            val expiry = k.second.ifBlank { prev?.expiry.orEmpty() }
+            val qty = fmtQ(g.sumOf { it.qty })
+            items.add(prev?.copy(name = title, qty = qty, expiry = expiry) ?: ReceiptItem("", title, qty, "", "", expiry, code))
+            if (code.isNotEmpty()) arts[code] = article
+        }
+        // позиции, которых в числах сайта нет (например, другая страница списка); сканы без артикула не добавляем, чтобы не задвоить
+        val siteArts = site.map { key(it.article).lowercase() }.toSet()
+        s.items.filter { it !in used }.forEach { i ->
+            val a = key(arts[i.barcode.trim()] ?: scans.firstOrNull { it.code == i.barcode.trim() }?.article.orEmpty()).lowercase()
+            if (a.isNotEmpty() && a !in siteArts) items.add(i)
+        }
+        return Snap(s.at, items.size, items.sumOf { parseQ(it.qty) }, s.ref, s.sender, s.order, items, arts, s.doc)
     }
 
     @Volatile private var snap: Snap? = null
@@ -96,12 +170,15 @@ object BuchenLog {
             }
         }
         if (pos == 0 && pageRows > 0) pos = pageRows
-        return Snap(System.currentTimeMillis(), pos, pcs, ref, sender, order, items, arts)
+        return Snap(System.currentTimeMillis(), pos, pcs, ref, sender, order, items, arts, pageDoc)
     }
 
     /** Нажата кнопка «Провести» / Buchen: запоминаем, сколько товаров в партии. Главный поток. */
-    fun snapshot(pageRows: Int) {
-        snap = try { measure(pageRows) } catch (e: Exception) { null }
+    fun snapshot(ctx: Context?, pageRows: Int) {
+        snap = try {
+            val m = measure(pageRows)
+            if (ctx == null) m else try { withSiteQty(ctx, m) } catch (e: Exception) { m }
+        } catch (e: Exception) { null }
     }
 
     /** Сайт показал зелёное «накладная проведена»: записываем. Главный поток. */
@@ -109,8 +186,9 @@ object BuchenLog {
         val now = System.currentTimeMillis()
         if (now - lastPostedAt < 8000L) return
         lastPostedAt = now
-        val s = snap?.takeIf { now - it.at < SNAP_TTL } ?: try { measure(0) } catch (e: Exception) { null }
+        val s = snap?.takeIf { now - it.at < SNAP_TTL } ?: try { withSiteQty(ctx, measure(0)) } catch (e: Exception) { null }
         snap = null
+        s?.doc?.takeIf { it.isNotEmpty() }?.let { siteStore(ctx).edit().remove(it).apply() }
         CoglasAuto.lastJob = null
         val app = ctx.applicationContext
         val pos = s?.positions ?: 0

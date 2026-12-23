@@ -625,6 +625,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                                 OutlinedButton(onClick = { helpOpen = true }, modifier = Modifier.weight(1f)) { Text("Справка Info") }
                             }
                             if (isAdmin) Box(Modifier.weight(1f)) { SettingsTab { } }
+                            // сброс сканов нужен и сотрудникам, остальные настройки — только администратору
+                            else Box(Modifier.padding(12.dp)) { ScanResetCard() }
                         }
                     }
                 }
@@ -1790,12 +1792,12 @@ private fun ScanResetCard() {
         Column(Modifier.padding(14.dp)) {
             Text("Сохранённые сканы", style = MaterialTheme.typography.titleMedium)
             Text(
-                if (codes == 0) "В памяти нет отсканированных кодов."
+                if (codes == 0 && !OrderScan.hasScans() && ScanSession.savedCount() == 0) "В памяти нет отсканированных кодов."
                 else "В памяти: кодов $codes, всего сканов ${ScanSession.totalScans()}.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { ask = true }, enabled = codes > 0 || ScanSession.savedCount() > 0, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { ask = true }, enabled = codes > 0 || ScanSession.savedCount() > 0 || OrderScan.hasScans(), modifier = Modifier.fillMaxWidth()) {
                 Text("Сбросить сканы")
             }
         }
@@ -1809,6 +1811,7 @@ private fun ScanResetCard() {
                 TextButton(onClick = {
                     ask = false
                     ScanSession.clearAll(ctx)
+                    OrderScan.clearScans()
                     OrderScan.hideBig()
                     android.widget.Toast.makeText(ctx, "Сканы сброшены", android.widget.Toast.LENGTH_SHORT).show()
                 }) { Text("Сбросить") }

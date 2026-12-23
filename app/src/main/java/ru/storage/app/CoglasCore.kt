@@ -115,6 +115,20 @@ class CgBridge {
         main.post { try { BuchenLog.pageItems(json) } catch (e: Exception) { } }
     }
 
+    /** Номер записи (EB1234567) на странице, где нажали «Buchen». */
+    @JavascriptInterface
+    fun buchenDoc(doc: String) {
+        if (quiet) return
+        main.post { BuchenLog.setPageDoc(doc) }
+    }
+
+    /** Нажато «Verarbeiten»: количества, которые стоят в окне приёма. */
+    @JavascriptInterface
+    fun processed(doc: String, json: String) {
+        if (quiet) return
+        main.post { CoglasWeb.onProcessed(doc, json) }
+    }
+
     /** Нажата кнопка «Провести» / Buchen: запоминаем количество товаров. */
     @JavascriptInterface
     fun buchenClick(rows: Int) {
@@ -883,7 +897,7 @@ object CoglasWeb {
         finishMissing(c, code)
     }
 
-    fun onBuchenClick(rows: Int) { try { BuchenLog.snapshot(rows) } catch (e: Exception) { } }
+    fun onBuchenClick(rows: Int) { try { BuchenLog.snapshot(appCtx, rows) } catch (e: Exception) { } }
 
     fun onRecord(id: String) {
         val c = appCtx ?: return
@@ -895,6 +909,11 @@ object CoglasWeb {
         val c = appCtx ?: return
         try { ScanSession.clear(c) } catch (e: Exception) { }
         OrderScan.hideBig()
+    }
+
+    fun onProcessed(doc: String, json: String) {
+        val c = appCtx ?: return
+        try { BuchenLog.processed(c, doc, json) } catch (e: Exception) { }
     }
 
     fun onPosted(text: String) {
@@ -1007,6 +1026,8 @@ object CoglasWeb {
         s.mediaPlaybackRequiresUserGesture = false
         s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         s.textZoom = 100
+        // планшет: большая страница не успевала дорисоваться и оставалась пустая нижняя часть
+        if (android.os.Build.VERSION.SDK_INT >= 23) s.offscreenPreRaster = true
         mobileUa = s.userAgentString
         // десктопный User-Agent: без "Android", "Mobile" и "wv"
         desktopUa = mobileUa
@@ -1025,6 +1046,7 @@ object CoglasWeb {
                     v.parent?.requestDisallowInterceptTouchEvent(false)
                     // страница у верхней/нижней границы: лишний толчок перерисовки, чтобы не оставалась пустая полоса
                     v.postInvalidateDelayed(120L)
+                    v.postInvalidateDelayed(600L)
                 }
             }
             false

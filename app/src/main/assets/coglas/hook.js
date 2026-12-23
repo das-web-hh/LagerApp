@@ -2413,6 +2413,11 @@
         var nrows = 0;
         try { nrows = [].slice.call(document.querySelectorAll('table tbody tr')).filter(vis).length; } catch (x) {}
         // позиции страницы: артикул, название, штрих-код, количество, срок годности (если окно приёма в приложении пустое)
+        try {
+          var page = document.body.innerText || '';
+          var doc = /(?:Nummer|Номер|Bestellung)\s*:?\s*(EB\d{7})/i.exec(page);
+          window.WmsBridge.buchenDoc(doc ? doc[1].toUpperCase() : '');
+        } catch (x) {}
         try { window.WmsBridge.buchenItems(JSON.stringify(scrapeRows())); } catch (x) {}
         try { window.WmsBridge.buchenClick(nrows); } catch (x) {}
       }
@@ -2624,7 +2629,17 @@
   function isDisabled(e){
     try { return !!e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className)) || e.getAttribute('aria-disabled') === 'true'; } catch (x) { return false; }
   }
-  function removePin(){ try { if (pinEl) pinEl.remove(); } catch (x) {} pinEl = null; real = null; }
+  function removePin(){ try { if (pinEl) pinEl.remove(); } catch (x) {} pinEl = null; real = null; room(false); }
+  // под копией освобождается место, иначе она закрывает верхние кнопки страницы («Zurück»)
+  function room(on){
+    var s = document.getElementById('__cgBuchenRoom');
+    if (!on) { if (s) s.remove(); return; }
+    if (s) return;
+    s = document.createElement('style');
+    s.id = '__cgBuchenRoom';
+    s.textContent = (document.getElementById('page-wrapper') ? '#page-wrapper' : 'body') + '{margin-top:44px!important}';
+    (document.head || document.documentElement).appendChild(s);
+  }
   // та же подгонка под масштаб страницы, что у шапки сайта (pin.js)
   function placePin(){
     if (!pinEl || !pinEl.isConnected) return;
@@ -2653,6 +2668,7 @@
       }, true);
       (document.body || document.documentElement).appendChild(pinEl);
     }
+    room(true);
     var cs = getComputedStyle(el);
     var bg = cs.backgroundColor;
     if (!bg || /rgba\(\s*0,\s*0,\s*0,\s*0\s*\)|transparent/.test(bg)) bg = '#28a745';

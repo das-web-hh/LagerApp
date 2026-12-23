@@ -105,6 +105,23 @@ object OrderScan {
         return m
     }
 
+    /** Есть ли запомненные сканы в окнах «Заказы» / «Накладные». */
+    fun hasScans(): Boolean = map.values.any { it.items.isNotEmpty() }
+
+    /** «Сбросить сканы» в настройках: коды и количества из окон «Заказы» / «Накладные». */
+    fun clearScans() {
+        map.values.forEach { s ->
+            if (s.noteRunning) return@forEach   // идёт создание накладной: список сейчас нужен
+            s.queue.clear()
+            s.items.clear()
+            s.arts.clear()
+            s.extra.clear()
+            s.picked.clear()
+            s.cands = emptyList()
+            s.candCode = ""
+        }
+    }
+
     fun sess(kind: String, id: Long, number: String): Sess = map.getOrPut("$kind:$id") { Sess(kind, id, number) }
 
     private fun q(s: String) = JSONObject.quote(s)

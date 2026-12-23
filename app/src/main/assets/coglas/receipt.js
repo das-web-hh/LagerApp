@@ -29,7 +29,7 @@
   var RX_ART = /^(артикул|artikel)$/;
   var RX_QTY = /^(количество|menge)$/;
   var RX_UNIT = /^(грузовая единица|ladeeinheit|lagereinheit|ladungsträger|ladungstraeger)$/;
-  var RX_TYPE = /^(тип|typ)$/;
+  var RX_TYPE = /^(тип|typ|type)$/;
   var INPUT = 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=button]):not([type=submit]),textarea';
 
   function nextAfter(lab, selector, root){
@@ -48,21 +48,22 @@
     });
     return c.length ? c[0] : null;
   }
-  function rowOfLabel(lab){
+  function rowOfLabel(lab, leaves){
     var a = lab, last = lab;
     while (a.parentElement && a.parentElement !== document.body) {
       var n = 0;
-      all('*', a.parentElement).forEach(function(e){ if (RX_ART.test(txt(e)) && e.children.length === 0) n++; });
+      for (var i = 0; i < leaves.length && n < 2; i++) if (a.parentElement.contains(leaves[i])) n++;
       if (n > 1) break;
       a = a.parentElement; last = a;
     }
     return last;
   }
   function collectRows(){
-    var labs = all('label,div,span,td,th,b,strong,p').filter(function(e){ return vis(e) && e.children.length === 0 && RX_ART.test(txt(e)); });
+    var leaves = all('*').filter(function(e){ return e.children.length === 0 && RX_ART.test(txt(e)); });
+    var labs = leaves.filter(function(e){ return /^(label|div|span|td|th|b|strong|p)$/i.test(e.tagName) && vis(e); });
     var rows = [];
     labs.forEach(function(l){
-      var el = rowOfLabel(l);
+      var el = rowOfLabel(l, leaves);
       var m = /(?:артикул|artikel)\s*:?\s*([A-Za-z0-9._\-]+)/i.exec(el.innerText || '');
       var unitLab = labelEl(RX_UNIT, el), typeLab = labelEl(RX_TYPE, el), qtyLab = labelEl(RX_QTY, el);
       var qty = qtyLab ? nextAfter(qtyLab, INPUT, el) : null;
@@ -72,6 +73,13 @@
         unit: unitLab ? nextAfter(unitLab, 'select', el) : null,
         type: typeLab ? nextAfter(typeLab, 'select', el) : null
       });
+      // на планшете разметка другая: если поле по подписи не нашлось, берём следующий за «A» список, где есть EURO
+      var row = rows[rows.length - 1];
+      if (row.unit && (!row.type || row.type === row.unit)) {
+        row.type = all('select', el).filter(function(s){
+          return s !== row.unit && (row.unit.compareDocumentPosition(s) & 4) && vis(s) && pickOption(s, RX_EURO);
+        })[0] || null;
+      }
     });
     return rows;
   }
@@ -113,16 +121,40 @@
     tapEmpty();
     setTimeout(function(){ window.__wmsAllowFocus = false; }, 700);
   }
+  // «+» и «−» бывают текстом, значком (класс plus / minus) или пустой кнопкой слева / справа от поля
+  var STEP = 'button,a.btn,[role=button],.btn,.input-group-addon';
+  function stepSign(b){
+    var t = txt(b);
+    if (/^\+$/.test(t)) return 1;
+    if (/^[\u2212\u2013\u2014-]$/.test(t)) return -1;
+    var c = [b].concat(all('*', b)).map(function(e){ return String(e.getAttribute('class') || '') + ' ' + String(e.getAttribute('data-icon') || ''); }).join(' ');
+    if (/(^|[\s_-])plus($|[\s_-])/i.test(c)) return 1;
+    if (/(^|[\s_-])minus($|[\s_-])/i.test(c)) return -1;
+    return 0;
+  }
   function qtyButtons(inp){
     var box = inp.parentElement, plus = null, minus = null;
     for (var up = 0; up < 3 && box && !(plus && minus); up++, box = box.parentElement) {
-      all('button,a.btn,[role=button]', box).forEach(function(b){
-        var t = txt(b);
-        if (!plus && /^\+$/.test(t)) plus = b;
-        if (!minus && /^[\u2212\u2013\u2014-]$/.test(t)) minus = b;
+      var list = all(STEP, box);
+      list.forEach(function(b){
+        var s = stepSign(b);
+        if (!plus && s > 0) plus = b;
+        if (!minus && s < 0) minus = b;
       });
+      if (!plus && !minus && up < 2 && list.length === 2 &&
+          (list[0].compareDocumentPosition(inp) & 4) && (inp.compareDocumentPosition(list[1]) & 4)) { minus = list[0]; plus = list[1]; }
     }
     return { plus: plus, minus: minus };
+  }
+  // нажата кнопка «+» / «−»: какое поле количества она меняет (null — это другая кнопка)
+  function stepInput(btn){
+    var box = btn.parentElement;
+    for (var up = 0; up < 3 && box; up++, box = box.parentElement) {
+      var inp = all(INPUT, box);
+      if (inp.length > 1) return null;
+      if (inp.length === 1) { var q = qtyButtons(inp[0]); return q.plus === btn || q.minus === btn ? inp[0] : null; }
+    }
+    return null;
   }
   function qtyOf(inp){ var n = parseInt(String(inp.value).replace(/[^\d\-]/g, ''), 10); return isNaN(n) ? 0 : n; }
   function setQty(inp, target){
@@ -213,11 +245,34 @@
     e.preventDefault(); e.stopImmediatePropagation();
     ask(r, st);
   }, true);
+  // «Verarbeiten»: запоминаем количества такими, какими они стоят на сайте (их мог изменить человек).
+  // Обработчик стоит после вопроса выше: пока число не подтверждено, сюда нажатие не доходит.
+  var RX_MHD = /^(mhd|mindesthaltbarkeit(sdatum)?|срок годности)$/;
+  document.addEventListener('click', function(e){
+    try {
+      if (!e.isTrusted || !e.target.closest) return;
+      var b = e.target.closest('button,a.btn,[role=button],input[type=submit]');
+      if (!b || !/verarbeiten|обработать/.test(txt(b))) return;
+      var m = /(?:nummer|номер)\s*:?\s*(eb\d{7}(?:-\d{2,3})?)/i.exec(document.body.innerText || '');
+      if (!m) return;
+      var out = [];
+      collectRows().forEach(function(r){
+        if (!r.unit || !r.qty || !r.article) return;
+        var lab = labelEl(RX_MHD, r.el), mhd = lab ? nextAfter(lab, INPUT, r.el) : null;
+        out.push({ article: r.article, qty: String(r.qty.value), expiry: mhd && mhd !== r.qty ? String(mhd.value) : '' });
+      });
+      if (out.length) window.WmsBridge.processed(m[1].toUpperCase(), JSON.stringify(out));
+    } catch (x) {}
+  }, true);
   ['change', 'input', 'click'].forEach(function(t){
     document.addEventListener(t, function(e){
       if (!e.isTrusted || !e.target || !e.target.closest) return;
-      var el = e.target.closest('select,input,button,a.btn');
-      if (el && (t !== 'click' || /^([+\u2212\u2013-])$/.test(txt(el)))) { touched.set(el, true); touchedAt = Date.now(); }
+      var el = e.target.closest('select,input,' + STEP);
+      if (!el) return;
+      if (el.tagName === 'SELECT' || el.tagName === 'INPUT') { if (t !== 'click') { touched.set(el, true); touchedAt = Date.now(); } else if (el.tagName === 'INPUT') touched.set(el, true); return; }
+      if (t !== 'click') return;
+      var inp = stepInput(el);
+      if (inp) { touched.set(el, true); touched.set(inp, true); touchedAt = Date.now(); closeAsk(); }
     }, true);
   });
   function byHand(el){
@@ -232,7 +287,10 @@
   var hand = {};              // ключ строки -> { unit: 'b', type: 'karton' }
   var states = {};            // ключ строки -> счётчики попыток
   var absent = 0;             // сколько проверок подряд окна «Оприходование» нет
-  function noWindow(){ if (++absent >= 3) { hand = {}; states = {}; done = new WeakMap(); } }
+  // Быстрый режим: за одну проверку меняется до BATCH строк. Если сайт вернул хоть одно значение назад
+  // (не успевает), до закрытия окна — по одной строке, как раньше.
+  var TICK = 300, BATCH = 10, careful = false;
+  function noWindow(){ if (++absent >= 9) { hand = {}; states = {}; done = new WeakMap(); careful = false; hideProg(); } }
   function setKeys(rows){
     var m = /(?:nummer|номер)\s*:?\s*([a-z0-9][a-z0-9\-\/_.]{4,})/i.exec((document.body && document.body.innerText) || '');
     var doc = m ? m[1] : '', total = {}, seen = {};
@@ -279,22 +337,25 @@
   var RX_PH = /bitte w|выберите|^$/;
 
   // Сначала «Ladeeinheit», когда сайт откроет «Typ» — тип. true — строка ещё не готова.
-  function pickStep(r, st){
+  function pickStep(r, st, act){
     if (!r.unit) return false;
     var now = Date.now();
     if (now < holdUntil) return true;
-    if (now - st.at < 1200) return true;          // ждём, пока сайт обновит строку
+    if (now - st.at < 800) return true;           // ждём, пока сайт обновит строку
     var h = hand[r.key] || {};
     var cur = selText(r.unit);
     var uo = null;
     if (h.unit !== undefined) {                   // выбрано человеком
       if (!RX_PH.test(h.unit) && cur !== h.unit) uo = exact(r.unit, h.unit);
     } else if (!RX_A.test(cur) && (!r.split || RX_PH.test(cur))) {
-      uo = pickOption(r.unit, RX_A);              // в разделённой строке букву, назначенную сайтом, не меняем
+      uo = exact(r.unit, 'a') || pickOption(r.unit, RX_A);              // в разделённой строке букву, назначенную сайтом, не меняем
     }
     if (uo) {
       if (st.unitTries >= 10) return false;
-      st.unitTries++; st.at = now; st.stable = 0;
+      st.stable = 0;
+      if (!act.left) return true;                 // очередь этой проверки занята
+      if (st.setU) careful = true;                // уже ставили, а сайт вернул назад
+      act.left--; st.setU = true; st.unitTries++; st.at = now;
       setSelect(r.unit, uo);
       return true;
     }
@@ -304,17 +365,21 @@
     if (r.type.disabled) {
       // заблокированное «EURO» ещё не значит, что выбрано: сайт может открыть поле пустым. Ждём до ~8 с
       st.stable = 0;
-      return !(ok() && ++st.locked >= 9);
+      if (ok()) return ++st.locked < 27;
+      return ++st.off < 90;                       // так и не открылось (~27 с): идём дальше, строка останется в «проверьте»
     }
+    st.off = 0;
     if (ok()) return ++st.stable < 3;
     st.stable = 0;
     var to = h.type !== undefined ? exact(r.type, h.type) : pickOption(r.type, RX_EURO);
-    if (!to) return ++st.wait < 15;
+    if (!to) return ++st.wait < 45;
     if (st.typeTries >= 10) {                     // сайт упорно очищает «Typ»: пауза и снова, насовсем не бросаем
       if (now - st.at < 15000) return false;
       st.typeTries = 0;
     }
-    st.typeTries++; st.at = now;
+    if (!act.left) return true;
+    if (st.setT) careful = true;
+    act.left--; st.setT = true; st.typeTries++; st.at = now;
     setSelect(r.type, to);
     return true;
   }
@@ -336,7 +401,7 @@
       var now = qtyOf(r.qty);
       if (now !== null && now !== st.count && now !== st.okQty) {
         unconfirmed = { r: r, st: st };
-        if (!asking && Date.now() - touchedAt > 1500) ask(r, st);   // дождались, пока закончат менять
+        if (!asking && Date.now() - touchedAt > 1000) ask(r, st);   // дождались, пока закончат менять
       }
       return;
     }
@@ -351,12 +416,99 @@
     return collectRows().some(function(r){ return norm(r.article) === norm(article); }) ? 'yes' : 'no';
   };
 
+  // ---- ход работы: кольцо с процентами, в конце — сообщение ----
+  var prog = null;            // { phase: 'run' | 'done', total, failed, pct, t0, ok0, box }
+  var RING = 188.5;           // длина окружности r = 30
+
+  function hideProg(){ if (prog && prog.box) prog.box.remove(); prog = null; }
+  function progBox(){
+    if (prog.box && prog.box.isConnected) return prog.box;
+    if (!document.getElementById('__cgProgCss')) {
+      var css = document.createElement('style');
+      css.id = '__cgProgCss';
+      css.textContent = '@keyframes __cgSpin{to{transform:rotate(360deg)}}'
+        + '#__cgProg{position:fixed;left:12px;right:12px;bottom:12px;z-index:2147483600;background:#fff;color:#111;border-radius:16px;'
+        + 'box-shadow:0 4px 24px rgba(0,0,0,.35);padding:14px;display:flex;align-items:center;gap:14px;font-size:16px;line-height:1.35}'
+        + '#__cgProg svg{flex:0 0 72px}#__cgProg .spin{transform-origin:36px 36px;animation:__cgSpin 1.2s linear infinite}'
+        + '#__cgProg .arc{transition:stroke-dashoffset .6s}'
+        + '#__cgProg button{margin-left:auto;border:0;border-radius:8px;padding:10px 18px;font-size:16px;color:#fff;background:#0099d0;pointer-events:auto}';
+      document.head.appendChild(css);
+    }
+    var box = document.createElement('div');
+    box.id = '__cgProg';
+    box.innerHTML = '<svg width="72" height="72" viewBox="0 0 72 72">'
+      + '<circle cx="36" cy="36" r="30" fill="none" stroke="#e3e6ea" stroke-width="7"/>'
+      + '<circle class="arc" cx="36" cy="36" r="30" fill="none" stroke="#0099d0" stroke-width="7" stroke-dasharray="' + RING + '" stroke-dashoffset="' + RING + '" transform="rotate(-90 36 36)"/>'
+      + '<circle class="spin" cx="36" cy="36" r="22" fill="none" stroke="#f5a623" stroke-width="3" stroke-dasharray="30 110"/>'
+      + '<text x="36" y="41" text-anchor="middle" font-size="15" font-weight="700" fill="#111"></text></svg>'
+      + '<div><b></b><br><small></small></div><button type="button">OK</button>';
+    box.querySelector('button').onclick = function(ev){ ev.preventDefault(); ev.stopPropagation(); box.style.display = 'none'; };
+    document.body.appendChild(box);
+    prog.box = box;
+    return box;
+  }
+  function put(el, text){ if (el.textContent !== text) el.textContent = text; }
+  function paint(pct, color, mark, title, note, finished){
+    var box = progBox(), arc = box.querySelector('.arc');
+    arc.style.strokeDashoffset = String(RING * (1 - pct / 100));
+    arc.setAttribute('stroke', color);
+    box.querySelector('.spin').style.display = finished ? 'none' : '';
+    box.querySelector('button').style.display = finished ? '' : 'none';
+    // пока идёт работа, нажатия проходят сквозь карточку: можно вводить срок годности
+    box.style.pointerEvents = finished ? 'auto' : 'none';
+    put(box.querySelector('text'), mark);
+    put(box.querySelector('b'), title);
+    put(box.querySelector('small'), note);
+  }
+  function timeLeft(sec){
+    return sec < 60 ? 'Осталось примерно ' + Math.max(5, Math.ceil(sec / 5) * 5) + ' сек.' : 'Осталось примерно ' + Math.ceil(sec / 60) + ' мин.';
+  }
+  // ok — строки, где всё стоит; settled — из них уже перепроверенные; working — приложение ещё что-то делает
+  function showProg(total, ok, settled, working, why){
+    var now = Date.now(), failed = total - ok;
+    if (prog && prog.phase === 'done') {
+      // после сообщения показываем ход снова только если появились новые незаполненные строки
+      if (total === prog.total && failed <= prog.failed) return;
+      hideProg();
+    }
+    if (!prog || prog.total !== total) {
+      var old = prog && prog.box;
+      prog = { phase: 'run', total: total, failed: 0, pct: 0, t0: now, ok0: settled, box: old };
+    }
+    if (working) {
+      prog.pct = Math.max(prog.pct, Math.min(99, Math.floor(settled * 100 / total)));
+      var made = settled - prog.ok0;
+      paint(prog.pct, '#0099d0', prog.pct + '%', 'Заполняю A / EURO…',
+        'Готово ' + settled + ' из ' + total + '. ' + (made > 0 ? timeLeft((total - settled) * (now - prog.t0) / made / 1000) : 'Считаю время…'), false);
+      return;
+    }
+    prog.phase = 'done'; prog.failed = failed;
+    progBox().style.display = '';
+    if (failed) paint(Math.floor(ok * 100 / total), '#f5a623', '!', 'Закончено, но не всё',
+      'Заполнено ' + ok + ' из ' + total + '. Проверьте вручную: ' + failed + '. ' + (why || ''), true);
+    else paint(100, '#2e9e44', '\u2713', 'Готово!', 'Все позиции заполнены: ' + total + ' из ' + total + '.', true);
+  }
+  // что сейчас стоит в строке: то ли это, что должно быть
+  function selectsOk(r){
+    var h = hand[r.key] || {}, u = selText(r.unit);
+    if (h.unit !== undefined ? !(RX_PH.test(h.unit) || u === h.unit) : !(RX_A.test(u) || (r.split && !RX_PH.test(u)))) return false;
+    if (!r.type) return true;
+    var t = selText(r.type);
+    return h.type !== undefined ? (RX_PH.test(h.type) || t === h.type) : RX_EURO.test(t);
+  }
+
+  var manualAt = 0;
   function tick(){
     try {
       if (document.visibilityState === 'hidden') return;
-      if (window.__cgRecvActive) return;
-      try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) return; } catch (x) {}
-      if (openManual()) return;
+      if (window.__cgRecvActive) { hideProg(); return; }
+      try { if (window.WmsBridge.autoRunning && window.WmsBridge.autoRunning()) { hideProg(); return; } } catch (x) {}
+      // открытие «Manuelle Vereinnahmung» идёт в прежнем темпе
+      if (pending()) {
+        if (Date.now() - manualAt < 900) return;
+        manualAt = Date.now();
+        if (openManual()) return;
+      }
       if (asking && !document.querySelector('select')) closeAsk();
       // окно «Оприходование» закрыто — забываем всё: в следующей накладной ставится заново
       if (!document.querySelector('select')) { noWindow(); return; }
@@ -367,19 +519,50 @@
       loadCounts();
       var perArticle = {};
       rows.forEach(function(r){ var k = norm(r.article); perArticle[k] = (perArticle[k] || 0) + 1; });
-      var busyRow = false;
+      // Пока ни в одной строке «A» не закрепилось, идём по одной: иначе сайт может завести несколько грузовых единиц.
+      var aReady = rows.some(function(r){ var p = states[r.key]; return r.unit && p && p.stable >= 5 && RX_A.test(selText(r.unit)); });
+      var one = careful || !aReady;
+      var busy = [], act = { left: one ? 1 : BATCH }, qtyLeft = 1;
       rows.forEach(function(r){
-        var pk = states[r.key] || (states[r.key] = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0 });
+        var pk = states[r.key] || (states[r.key] = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0, off: 0 });
         // сайт построил список заново — попытки считаем с нуля (выбор человека при этом помнится в hand)
-        if (pk.sel !== r.type) { pk.sel = r.type; pk.unitTries = 0; pk.typeTries = 0; pk.stable = 0; pk.locked = 0; pk.wait = 0; }
+        if (pk.sel !== r.type) { pk.sel = r.type; pk.unitTries = 0; pk.typeTries = 0; pk.stable = 0; pk.locked = 0; pk.wait = 0; pk.off = 0; }
         var qk = r.qty || r.el;                   // счётчики количества — на само поле
         var st = done.get(qk);
         if (!st || st.article !== r.article) { st = { article: r.article, qtyTries: 0, qtyAt: 0 }; done.set(qk, st); }
-        if (busyRow) return;                      // по одной строке за раз
-        busyRow = pickStep(r, pk);
+        // изменено рукой: спросить вовремя, даже пока в строке ещё выбираются «A / EURO»
+        if (perArticle[norm(r.article)] === 1 && byHand(r.qty)) qtyStep(r, st);
+        if (one && busy.length) return;           // по одной строке за раз
+        if (pickStep(r, pk, act)) { busy.push(r); return; }
         // разделённые строки не трогаем: общее количество в одну из них не вписываем
-        if (!busyRow && perArticle[norm(r.article)] === 1) qtyStep(r, st);
+        // количество — не больше одной строки за проверку: каждое поле сайт сохраняет отдельно
+        if (qtyLeft && perArticle[norm(r.article)] === 1) {
+          var was = st.qtyTries;
+          qtyStep(r, st);
+          if (st.qtyTries > was) qtyLeft = 0;
+        }
       });
+      var total = 0, ok = 0, settled = 0, working = busy.length > 0;
+      rows.forEach(function(r){
+        if (!r.unit) return;
+        total++;
+        var good = selectsOk(r);
+        var e = r.qty && perArticle[norm(r.article)] === 1 && !byHand(r.qty) ? entryFor(r) : null;
+        if (e && e.count > 0) {
+          var st = done.get(r.qty);
+          var fresh = st && Date.now() - (st.qtyAt || 0) < 2500;   // число только что вписано: сайт может его вернуть
+          if (qtyOf(r.qty) !== e.count) { good = false; if (!st || st.qtyTries < 3 || fresh) working = true; }
+          else if (fresh) working = true;
+        }
+        if (good) { ok++; if (busy.indexOf(r) < 0) settled++; }
+      });
+      var why = '';
+      if (!working && ok < total) why = rows.filter(function(r){ return r.unit && !selectsOk(r); }).slice(0, 3).map(function(r){
+        var t = r.type;
+        return r.article + ': ' + (!RX_A.test(selText(r.unit)) ? 'не выбрана «A»' : t.disabled ? 'поле Typ заблокировано сайтом' :
+          !pickOption(t, RX_EURO) ? 'в списке Typ нет EURO' : 'сайт не сохранил EURO');
+      }).join('; ');
+      showProg(total, ok, settled, working, why);
     } catch (x) {}
   }
 
@@ -441,5 +624,5 @@
     return true;
   }
 
-  setInterval(tick, 900);
+  setInterval(tick, TICK);
 })();
