@@ -96,6 +96,12 @@ object ScanSession {
             }
             val ln = o.optJSONObject("links") ?: JSONObject()
             ln.keys().forEach { links[it] = ln.getString(it) }
+            // приложение запустили заново: прошлый подсчёт откладываем, при входе в заказ спросим «Продолжить?»
+            if (current.isNotEmpty()) {
+                if (items.isNotEmpty()) archive[current] = Saved(day, items.toList())
+                items.clear()
+                current = ""
+            }
             version++
         } catch (e: Exception) {
         }
