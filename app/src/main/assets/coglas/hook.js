@@ -1994,21 +1994,12 @@
       var all = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p'), out = [];
       for (var i = 0; i < all.length; i++) {
         var e = all[i];
-        if ([].some.call(e.children, function(c){ return nt(c).replace(/[*:]/g, '') !== ''; }) || e.closest('.navbar,.topbar,[data-cgrow],script,style,template')) continue;
-        if (nt(e).replace(/\s*[*:]+$/, '') === txt && vis(e)) out.push(e);
+        if (e.children.length > 0 || e.closest('.navbar,.topbar,[data-cgrow],script,style,template')) continue;
+        if (nt(e) === txt && vis(e)) out.push(e);
       }
       return out;
     }
     function inputFor(lab, other){
-      // сначала по расположению: поле в той же строке справа от подписи (разметка формы не важна)
-      var lr = lab.getBoundingClientRect(), lc = lr.top + lr.height / 2, best = null, bd = 1e9;
-      [].forEach.call(document.querySelectorAll('input:not([type=checkbox]):not([type=hidden]):not([type=radio]),textarea'), function(e){
-        if (!vis(e)) return;
-        var r = e.getBoundingClientRect(), d = r.left - lr.right;
-        if (d < -6 || Math.abs(r.top + r.height / 2 - lc) > Math.max(r.height, lr.height) * 0.7) return;
-        if (d < bd) { bd = d; best = e; }
-      });
-      if (best) return best;
       var x = lab;
       for (var k = 0; k < 5 && x.parentElement; k++) {
         x = x.parentElement;
@@ -2040,18 +2031,12 @@
         if (!numLab) return;
         var numIn = inputFor(numLab, extLab), extIn = inputFor(extLab, numLab);
         if (!numIn || !extIn || numIn === extIn || !vis(extIn)) return;
+        if (extIn.getAttribute('data-cgext')) return;            // один раз для этого поля
         if (String(extIn.value || '').trim() !== '') return;     // уже что-то введено — не трогаем
         var m = String(numIn.value || '').trim().match(/^(EB\d{7})(?!\d)/i);
         if (!m) return;
-        var no = m[1].toUpperCase();
-        if (extIn.__cgUser === no) return;                       // человек сам менял или стёр поле — не возвращаем
-        if (!extIn.__cgWatch) {
-          extIn.__cgWatch = true;
-          extIn.addEventListener('input', function(ev){ if (ev.isTrusted) extIn.__cgUser = extIn.__cgNo; });
-        }
-        var first = extIn.__cgNo !== no;                         // сайт очистил поле после заполнения — вписываем снова
-        extIn.__cgNo = no;
-        setVal(extIn, no);
+        extIn.setAttribute('data-cgext', '1');
+        setVal(extIn, m[1].toUpperCase());
         function sel(){
           try {
             if (!extIn.isConnected) return;
@@ -2059,13 +2044,11 @@
             extIn.setSelectionRange(0, extIn.value.length);
           } catch (x) {}
         }
-        if (first) { sel(); setTimeout(sel, 150); setTimeout(sel, 450); }
+        sel(); setTimeout(sel, 150); setTimeout(sel, 450);
       } catch (x) {}
     }
     function schedule(){ clearTimeout(timer); timer = setTimeout(run, 350); }
     try { new MutationObserver(schedule).observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {}
-    // номер в «Nummer» сайт может вписать уже после отрисовки формы: значение поля не меняет DOM, поэтому проверяем и по таймеру
-    setInterval(run, 800);
     if (document.body) schedule(); else document.addEventListener('DOMContentLoaded', schedule);
   })();
 

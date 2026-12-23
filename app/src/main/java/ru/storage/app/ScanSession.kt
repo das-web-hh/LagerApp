@@ -220,6 +220,8 @@ object ScanSession {
 
     fun savedCount(): Int = archive.size
 
+    fun savedItems(id: String): Int = archive[id]?.items?.size ?: 0
+
     /** Один скан кода на странице заказа / накладной. Вызывать в главном потоке. */
     fun record(ctx: Context, code: String) {
         val c = code.trim()

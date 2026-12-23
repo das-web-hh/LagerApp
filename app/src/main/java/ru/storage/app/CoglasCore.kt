@@ -937,8 +937,16 @@ object CoglasWeb {
 
     fun onRecord(id: String) {
         val c = appCtx ?: return
-        if (id.length > 1) ScanSession.open(c, id)
-        else if (id == "-") { ScanSession.close(c); OrderScan.hideBig() }
+        // временные подсказки для проверки окна «Продолжить подсчёт?»
+        if (id.length > 1) {
+            ScanSession.open(c, id)
+            android.widget.Toast.makeText(c, "Открыт $id: отложено позиций ${ScanSession.savedItems(id)}", android.widget.Toast.LENGTH_LONG).show()
+        } else if (id == "-") {
+            val was = ScanSession.openId
+            val n = ScanSession.items.size
+            ScanSession.close(c); OrderScan.hideBig()
+            if (was.isNotEmpty()) android.widget.Toast.makeText(c, "Закрыт $was: посчитано позиций $n", android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     fun onResetClick() {
