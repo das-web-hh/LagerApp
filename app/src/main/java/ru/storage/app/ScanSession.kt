@@ -128,6 +128,12 @@ object ScanSession {
         if (current.isNotEmpty()) close(ctx)
         archive.entries.removeAll { it.value.day != today() }
         current = id
+        // подсчёт заказа уже переехал в Lieferschein, а открыли снова заказ: возвращаем его, чтобы спросить «Продолжить?»
+        if (!archive.containsKey(id)) {
+            archive.keys.firstOrNull { it != id && orderOf(it) == id }?.let { note ->
+                archive.remove(note)?.let { archive[id] = it }
+            }
+        }
         val fromOrder = orderOf(id)?.let { archive.remove(it) }
         if (fromOrder != null) {
             // сканы заказа переносятся (не копируются) в накладную: следующая накладная их повторно не получит

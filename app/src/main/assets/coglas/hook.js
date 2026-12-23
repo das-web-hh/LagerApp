@@ -2000,6 +2000,15 @@
       return out;
     }
     function inputFor(lab, other){
+      // сначала по расположению: поле в той же строке справа от подписи (разметка формы не важна)
+      var lr = lab.getBoundingClientRect(), lc = lr.top + lr.height / 2, best = null, bd = 1e9;
+      [].forEach.call(document.querySelectorAll('input:not([type=checkbox]):not([type=hidden]):not([type=radio]),textarea'), function(e){
+        if (!vis(e)) return;
+        var r = e.getBoundingClientRect(), d = r.left - lr.right;
+        if (d < -6 || Math.abs(r.top + r.height / 2 - lc) > Math.max(r.height, lr.height) * 0.7) return;
+        if (d < bd) { bd = d; best = e; }
+      });
+      if (best) return best;
       var x = lab;
       for (var k = 0; k < 5 && x.parentElement; k++) {
         x = x.parentElement;

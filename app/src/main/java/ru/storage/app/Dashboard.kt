@@ -280,9 +280,8 @@ fun HomeScreen(prefs: Prefs, userName: String, onOpenTab: (Int) -> Unit) {
         when (Nav.target) {
             "chat" -> section = "Чат"
             "tasks" -> section = "Задачи"
-            "scan" -> { ScanOrigin.fromWidget = true; startDocScan() }   // кнопка виджета: сразу открыть сканер документа
         }
-        if (Nav.target != null) Nav.target = null
+        if (Nav.target == "chat" || Nav.target == "tasks") Nav.target = null
     }
     val bq = browseQuery
     if (bq != null) {

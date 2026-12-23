@@ -233,11 +233,29 @@
         }
       }
       var back = [].slice.call(document.querySelectorAll('.btn-back')).some(vis);
+      // список заказов: номеров несколько, поля «Nummer» нет — запись закрыта, даже если есть кнопка «Назад»
+      var nums = {};
+      for (var j = 0; j < els.length; j++) {
+        var n = !els[j].children.length && /^(eb\d{7})(-\d{2})?$/.exec(txt(els[j]));
+        if (n && vis(els[j])) nums[n[1]] = 1;
+      }
+      if (Object.keys(nums).length >= 3) return '-';
       return back ? '' : '-';
     } catch (err) { return ''; }
   };
-  var recSent = null, closedTicks = 0;
+  var recSent = null, closedTicks = 0, leftAt = 0;
+  // «Назад» из открытой записи (кнопка сайта или телефона): сразу считаем запись закрытой
+  document.addEventListener('click', function(e){
+    try {
+      if (!e.target.closest || !e.target.closest('.btn-back')) return;
+      if (window.__cgReceiptOpen && window.__cgReceiptOpen()) return;
+      var r = window.__cgRec();
+      if (!r || r === '-') return;
+      window.WmsBridge.recordState('-'); recSent = '-'; leftAt = Date.now();
+    } catch (err) {}
+  }, true);
   setInterval(function(){
+    if (Date.now() - leftAt < 1500) return;   // старая страница ещё на экране
     var r = window.__cgRec();
     // закрытие подтверждаем дважды: во время загрузки страница бывает пустой
     closedTicks = r === '-' ? closedTicks + 1 : 0;

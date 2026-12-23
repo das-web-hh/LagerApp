@@ -856,8 +856,19 @@ object CoglasWeb {
     }
 
     fun carryScan(code: String) {
-        val clean = code.trim()
-        runJs("window.__cgRec ? window.__cgRec() : ''") { rec ->
+        carryWhenReady(code.trim(), 0)
+    }
+
+    /** Код из списка: ждём (до 15 с), пока откроется запись и прочитаются её позиции, затем считаем и показываем число. */
+    private fun carryWhenReady(clean: String, tries: Int) {
+        runJs("(window.__cgRec ? window.__cgRec() : '') + '|' + (window.__cgScanCtx ? window.__cgScanCtx() : '')") { res ->
+            val rec = res.substringBefore('|', "")
+            val k = res.substringAfter('|')
+            val ready = (k == "order" || k == "note") && !SiteIndex.loading
+            if (!ready && tries < 30) {
+                main.postDelayed({ carryWhenReady(clean, tries + 1) }, 500)
+                return@runJs
+            }
             val c = appCtx
             if (c != null && rec.length > 1) ScanSession.open(c, rec)
             // этот код в записи уже посчитан: только отметка на сайте
@@ -868,6 +879,11 @@ object CoglasWeb {
                 ScanSession.seed(clean)
                 deliverScan(clean)
             }
+            // число на экране: не на всех путях скана оно показывается само (первый скан = 1)
+            main.postDelayed({
+                val item = ScanSession.items.firstOrNull { it.code == clean || it.article == clean }
+                if (item != null && !OrderScan.bigShown && !ScanSession.rejected(clean)) OrderScan.big(item.count, true)
+            }, 1500)
         }
     }
 

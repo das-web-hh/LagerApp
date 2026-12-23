@@ -410,7 +410,15 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
         selected = i
     }
     val swipePx = with(LocalDensity.current) { 90.dp.toPx() }
-    LaunchedEffect(Nav.target) { if (Nav.target != null) selected = 0 }
+    // кнопка виджета: сканер открывается сразу, на какой бы вкладке и в каком окне ни было приложение
+    val widgetScan = rememberDocScanner()
+    LaunchedEffect(Nav.target) {
+        if (Nav.target == "scan") {
+            Nav.target = null
+            ScanOrigin.fromWidget = true
+            widgetScan()
+        } else if (Nav.target != null) selected = 0
+    }
     // пришла партия по ссылке (WhatsApp, QR): открываем «Прочее → Сборка»
     // нажатие на уведомление «Новый список с iPhone» или открытие файла LGRP-… из файлового менеджера
     LaunchedEffect(IosLists.wantOpen) {
