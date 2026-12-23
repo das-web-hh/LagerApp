@@ -542,6 +542,24 @@
     badges.forEach(function(b){ b.host.remove(); }); badges = [];
     if (bar) bar.remove(); bar = null;
   }
+  // штрихкод в той же строке, что и артикул: только стилем, текст страницы не меняется
+  function showBarcodes(rows){
+    if (!document.getElementById('__cgBcCss')) {
+      var css = document.createElement('style'); css.id = '__cgBcCss';
+      css.textContent = '[data-cgbc]::after{content:"  ·  ШК " attr(data-cgbc);font-weight:700;white-space:nowrap;user-select:text}';
+      document.head.appendChild(css);
+    }
+    rows.forEach(function(r){
+      var leaf = [].filter.call(r.el.querySelectorAll('*'), function(e){ return !e.children.length && RX_ART.test(txt(e)); })[0]
+        || (!r.el.children.length ? r.el : null);
+      if (!leaf) return;
+      var code = '';
+      try { code = String(window.WmsBridge.barcodeFor(r.article) || ''); } catch (x) {}
+      if (!code) { var e = entryFor(r); if (e && /^\d{8,14}$/.test(e.code || '')) code = e.code; }
+      if (!code) leaf.removeAttribute('data-cgbc');
+      else if (leaf.getAttribute('data-cgbc') !== code) leaf.setAttribute('data-cgbc', code);
+    });
+  }
   function drawBadges(rows){
     var list = rowStates(rows), keep = [], n = { ok: 0, wait: 0, bad: 0, none: 0 };
     list.forEach(function(x){
@@ -641,6 +659,7 @@
       absent = 0;
       setKeys(rows);
       loadCounts();
+      showBarcodes(rows);
       var perArticle = {};
       rows.forEach(function(r){ var k = norm(r.article); perArticle[k] = (perArticle[k] || 0) + 1; });
       // Пока ни в одной строке «A» не закрепилось, идём по одной: иначе сайт может завести несколько грузовых единиц.

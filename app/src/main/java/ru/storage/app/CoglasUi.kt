@@ -1520,7 +1520,7 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
             }
         }) else null
         // под стрелками «← →»
-        val skipped: (@Composable () -> Unit)? = if (Skipped.list.isNotEmpty()) ({ SkippedButton() }) else null
+        val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
         DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }

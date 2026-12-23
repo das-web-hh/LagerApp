@@ -8,7 +8,8 @@ package ru.storage.app
 /** Товар с галочкой. count — сколько посчитано; manual — количество на сайт поставил сам человек. */
 data class WaitGoods(
     val article: String, val name: String, val count: Int,
-    val mhd: String = "", val waiting: Boolean = false, val manual: Boolean = false
+    val mhd: String = "", val waiting: Boolean = false, val manual: Boolean = false,
+    val barcode: String = ""
 )
 
 /** Партия — один номер Lieferschein (EB…-02). changedAt — когда список ожидания этой партии менялся в последний раз. */
@@ -86,5 +87,7 @@ object WaitLogic {
     }
 
     /** Новые и изменённые партии сверху; партии без ожидающих товаров не показываются. */
-    fun visible(all: List<WaitBatch>): List<WaitBatch> = all.filter { it.waiting.isNotEmpty() }.sortedByDescending { it.changedAt }
+    fun visible(all: List<WaitBatch>): List<WaitBatch> = all
+        // только накладные вида EB1234567-02; заказы без тире в «Ожидании» не показываются
+        .filter { it.waiting.isNotEmpty() && Regex("EB\\d{7}-\\d+").matches(it.number.filter { c -> !c.isWhitespace() }.uppercase()) }.sortedByDescending { it.changedAt }
 }

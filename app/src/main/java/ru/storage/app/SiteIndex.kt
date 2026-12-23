@@ -58,6 +58,10 @@ object SiteIndex {
     private fun normG(x: String) = x.trim().trimStart('0')
     private fun normA(x: String) = x.trim().lowercase()
 
+    /** Штрихкод товара по артикулу из прочитанного списка записи; пусто — не знаем. */
+    fun gtinOf(article: String): String =
+        byArticle[normA(article)]?.firstOrNull { it.gtin.isNotBlank() }?.gtin.orEmpty()
+
     /** Страница приложения («order» / «note» из scanctx.js) совпадает с прочитанной записью. */
     fun matches(pageKind: String): Boolean =
         ready && ((pageKind == "order" && kind == "orders") || (pageKind == "note" && kind == "notes"))

@@ -1,6 +1,7 @@
 package ru.storage.app
 
 import android.content.Context
+import androidx.compose.runtime.remember
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -56,7 +57,7 @@ object Waiting {
             batches = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { o ->
                 val g = o.optJSONArray("goods") ?: JSONArray()
                 WaitBatch(o.optString("num"), o.optLong("at"), (0 until g.length()).mapNotNull { g.optJSONObject(it) }.map { r ->
-                    WaitGoods(r.optString("art"), r.optString("name"), r.optInt("cnt", 1), r.optString("mhd"), r.optBoolean("wait"), r.optBoolean("man"))
+                    WaitGoods(r.optString("art"), r.optString("name"), r.optInt("cnt", 1), r.optString("mhd"), r.optBoolean("wait"), r.optBoolean("man"), r.optString("bc"))
                 })
             }
         } catch (e: Exception) {
@@ -68,7 +69,7 @@ object Waiting {
         batches.forEach { b ->
             val g = JSONArray()
             b.goods.forEach {
-                g.put(JSONObject().put("art", it.article).put("name", it.name).put("cnt", it.count).put("mhd", it.mhd).put("wait", it.waiting).put("man", it.manual))
+                g.put(JSONObject().put("art", it.article).put("name", it.name).put("cnt", it.count).put("mhd", it.mhd).put("wait", it.waiting).put("man", it.manual).put("bc", it.barcode))
             }
             a.put(JSONObject().put("num", b.number).put("at", b.changedAt).put("goods", g))
         }
@@ -81,7 +82,10 @@ object Waiting {
         if (number.isBlank()) return
         load(ctx)
         val old = batches.firstOrNull { norm(it.number) == norm(number) }
-        val goods = change(old?.goods.orEmpty())
+        // штрихкод запоминаем сразу, пока список заказа прочитан
+        val goods = change(old?.goods.orEmpty()).map {
+            if (it.barcode.isNotBlank()) it else it.copy(barcode = SiteIndex.gtinOf(it.article))
+        }
         if (goods.isEmpty() || goods == old?.goods) return
         fun seen(l: List<WaitGoods>) = l.filter { it.waiting }.map { listOf(it.article, it.name, it.count, it.mhd) }
         val at = if (old != null && seen(old.goods) == seen(goods)) old.changedAt else System.currentTimeMillis()
@@ -110,6 +114,7 @@ object Waiting {
         val ticked = WaitLogic.merge(WaitLogic.merge(emptyList(), goodsOf(known)), goodsOf(recs.orEmpty()))
         update(ctx, number) { old -> WaitLogic.check(WaitLogic.merge(old, ticked), rows, canAdd) }
         if (canAdd && number.isNotBlank() && rows.any { it.article.isNotBlank() }) {
+            Skipped.openNumber = number
             val all = batches.firstOrNull { norm(it.number) == norm(number) }?.goods.orEmpty()
             Skipped.set(number, WaitLogic.missing(all, rows))
         }
@@ -166,6 +171,8 @@ fun WaitingScreen(onBack: () -> Unit) {
                     Column(Modifier.fillMaxWidth().padding(8.dp, 10.dp)) {
                         Text(g.article.ifBlank { "—" }, style = MaterialTheme.typography.titleMedium)
                         Text(g.name.ifBlank { "—" }, style = MaterialTheme.typography.bodyLarge)
+                        val code = remember(g.article, g.barcode) { barcodeOf(ctx.applicationContext, g) }
+                        Text("ШК: ${code.ifBlank { "—" }}", style = MaterialTheme.typography.titleMedium)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${g.count} шт.", style = MaterialTheme.typography.bodyMedium)
                             Text("MHD: ${g.mhd.ifBlank { "—" }}", style = MaterialTheme.typography.bodyMedium)
@@ -176,4 +183,11 @@ fun WaitingScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** Штрихкод товара: сохранённый, из списка заказа, из каталога или из сканов; пусто — нигде нет. */
+internal fun barcodeOf(app: Context, g: WaitGoods): String = g.barcode.ifBlank {
+    if (g.article.isBlank()) "" else SiteIndex.gtinOf(g.article)
+        .ifBlank { ProductDb.get(app).findByArticle(g.article)?.barcode.orEmpty() }
+        .ifBlank { ScanSession.items.firstOrNull { it.article == g.article }?.code.orEmpty() }
 }

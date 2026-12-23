@@ -186,6 +186,9 @@ class CgBridge {
     /** Короткое сообщение от страницы (например, «товар не найден»). */
     /** Сканы текущей партии для окна «Оприходование»: [{code, article, name, count}]. */
     @JavascriptInterface
+    fun barcodeFor(article: String): String = try { SiteIndex.gtinOf(article) } catch (e: Exception) { "" }
+
+    @JavascriptInterface
     fun scanCounts(): String {
         val arr = JSONArray()
         try {

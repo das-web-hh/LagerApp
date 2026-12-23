@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -35,6 +36,10 @@ object Skipped {
         private set
     var notice by mutableStateOf(false)
     var listOpen by mutableStateOf(false)
+    /** Номер накладной открытого сейчас окна подсчёта; пусто — окно подсчёта не открыто. */
+    var openNumber by mutableStateOf("")
+    /** Кнопка и список видны только в окне той накладной, где товары пропущены. */
+    val visible: Boolean get() = list.isNotEmpty() && norm(openNumber) == norm(number)
     private var told = ""
 
     private fun norm(n: String) = n.filter { !it.isWhitespace() }.lowercase()
@@ -63,7 +68,7 @@ object Skipped {
  */
 suspend fun watchSiteCount(app: Context) {
     var last = ""
-    while (true) {
+    try { while (true) {
         delay(1500)
         if (OrderRecv.open || CoglasAuto.running) continue
         try {
@@ -71,22 +76,25 @@ suspend fun watchSiteCount(app: Context) {
             if (kind == "collect") {
                 val r = siteRecv(app, "read") ?: continue
                 val number = r.optString("number")
+                Skipped.openNumber = number
                 val rows = waitRows(r.optJSONArray("rows"), "qty", "qtyShown")
                 // страница может дорисовываться: верим только двум одинаковым чтениям подряд
                 val sig = number + rows.joinToString { it.article + ":" + it.qty }
                 if (sig == last) Waiting.check(app, number, rows, canAdd = true, recs = siteTicked(app, number))
                 last = sig
             } else if (kind == "receipt") {
+                Skipped.openNumber = ""
                 val r = siteRecv(app, "receiptRead") ?: continue
                 val number = r.optString("number")
                 Waiting.check(app, number, waitRows(r.optJSONArray("items"), "qty", "qty"), canAdd = false)
                 Skipped.clear(number)
             }
+            if (kind.isNotEmpty() && kind != "collect") Skipped.openNumber = ""
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
         }
-    }
+    } } finally { Skipped.openNumber = "" }
 }
 
 private fun waitRows(a: JSONArray?, qty: String, shown: String): List<WaitRow> =
@@ -125,14 +133,14 @@ private suspend fun siteJs(code: String): String = kotlinx.coroutines.withTimeou
 
 @Composable
 fun SkippedButton(modifier: Modifier = Modifier) {
-    if (Skipped.list.isEmpty()) return
+    if (!Skipped.visible) return
     Button(onClick = { Skipped.listOpen = true }, modifier = modifier.height(44.dp)) { Text("Список пропущенных") }
 }
 
 /** Уведомление и мини-окно со списком. */
 @Composable
 fun SkippedDialogs() {
-    if (Skipped.list.isEmpty()) return
+    if (!Skipped.visible) return
     if (Skipped.notice) {
         AlertDialog(
             onDismissRequest = { Skipped.notice = false },
@@ -141,6 +149,7 @@ fun SkippedDialogs() {
             confirmButton = { TextButton(onClick = { Skipped.notice = false }) { Text("Понятно") } }
         )
     }
+    val app = LocalContext.current.applicationContext
     if (Skipped.listOpen) {
         AlertDialog(
             onDismissRequest = { Skipped.listOpen = false },
@@ -153,6 +162,7 @@ fun SkippedDialogs() {
                         Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
                             Text("${i + 1}. ${g.article}", style = MaterialTheme.typography.titleSmall)
                             Text(g.name.ifBlank { "—" })
+                            Text("ШК: ${barcodeOf(app, g).ifBlank { "—" }}", style = MaterialTheme.typography.titleMedium)
                             Text("${g.count} шт.", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
