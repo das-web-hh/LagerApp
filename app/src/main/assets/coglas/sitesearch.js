@@ -36,7 +36,7 @@
     return null;   // прокручивается сама страница
   }
 
-  var cur = '', until = 0, lostAt = 0, frame = 0;
+  var cur = '', until = 0, started = 0, lostAt = 0, frame = 0;
   ['touchstart', 'wheel'].forEach(function(t){ document.addEventListener(t, function(){ touched = true; }, { capture: true, passive: true }); });
 
   function run(){
@@ -52,9 +52,10 @@
       lostAt = 0;
       var k = key(m);
       // новое окно: другое название или номер, либо поле нарисовано заново и в нём не печатают
-      if (k !== cur || (!inp.__cgSeen && document.activeElement !== inp)) { cur = k; until = now + 1500; touched = false; }
+      if (k !== cur || (!inp.__cgSeen && document.activeElement !== inp)) { cur = k; started = now; until = now + 2500; touched = false; }
       inp.__cgSeen = true;
       if (touched || now > until) return;
+      sched();                                     // подправляем на каждом кадре: анимации сайта не меняют разметку
       var box = scroller(inp), parent = box || m || document.body;
       if (!space || space.parentNode !== parent) {
         if (space) space.remove();
@@ -67,11 +68,17 @@
       var under = h && h.getBoundingClientRect().top <= 5 ? h.getBoundingClientRect().bottom : 0;
       if (box) under = Math.max(under, box.getBoundingClientRect().top);
       var delta = inp.getBoundingClientRect().top - under - 8;
-      if (Math.abs(delta) > 3) { if (box) box.scrollTop += delta; else window.scrollBy(0, delta); }
+      if (Math.abs(delta) > 1) { if (box) box.scrollTop += delta; else window.scrollBy(0, delta); }
     } catch (x) {}
   }
   // сразу после изменения страницы, ещё до показа кадра
   function sched(){ if (!frame) frame = requestAnimationFrame(run); }
-  new MutationObserver(sched).observe(document, { childList: true, subtree: true });
+  function changed(){
+    var now = Date.now();
+    // пока сайт дорисовывает окно, держим поиск дальше (не дольше 6 секунд)
+    if (!touched && now <= until) until = Math.max(until, Math.min(started + 6000, now + 1500));
+    sched();
+  }
+  new MutationObserver(changed).observe(document, { childList: true, subtree: true });
   setInterval(sched, 300);
 })();
