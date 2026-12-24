@@ -272,6 +272,8 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
     private var idDone = false
     private var checkedOrder = ""
     private var hashCache: String? = null
+    /** Логин того, кто передал партию через чат; "" — своя. */
+    var handFrom = ""
 
     /** SHA-256 файла накладной (считается один раз). Вызывать не в главном потоке. */
     fun docHash(): String = hashCache ?: InvoiceCheck.sha256(File(file.path)).also { hashCache = it }
@@ -879,7 +881,7 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         return JSONObject().put("v", 1).put("id", draftId).put("name", file.name).put("path", file.path).put("dn", file.driveName)
             .put("nameMode", nameMode).put("step", step).put("sender", sender).put("order", order)
             .put("truck", truck).put("trailer", trailer)
-            .put("stamp", stamp).put("pagesOk", pg).put("items", arr).toString()
+            .put("stamp", stamp).put("hf", handFrom).put("h", hashCache.orEmpty()).put("pagesOk", pg).put("items", arr).toString()
     }
 
     /** Записать черновик сразу (при сворачивании приложения). */
@@ -899,6 +901,8 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         truck = o.optString("truck")
         trailer = o.optString("trailer")
         stamp = o.optString("stamp", stamp)
+        handFrom = o.optString("hf")
+        o.optString("h").takeIf { it.isNotEmpty() }?.let { hashCache = it }
         step = o.optInt("step", 0)
         val arr = o.optJSONArray("items") ?: JSONArray()
         val list = ArrayList<ItemRow>()
@@ -1386,6 +1390,7 @@ suspend fun saveJob(
         }
         job.newProductCount = newProducts.size
         job.saved = true
+        Handoff.finished(job)
         return null
     } finally {
         job.saving = false

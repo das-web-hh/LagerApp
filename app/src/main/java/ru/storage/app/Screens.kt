@@ -518,7 +518,7 @@ fun NameReceiveHub(onBack: () -> Unit) {
         if (jobs.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             Text("Партии в работе: ${jobs.size}", style = MaterialTheme.typography.titleMedium)
-            jobs.forEach { j -> JobCard(j) { deleteJob = it } }
+            jobs.forEach { j -> key(j.draftId) { JobCard(j) { deleteJob = it }; HandoffButton(j) } }
         }
     }
 

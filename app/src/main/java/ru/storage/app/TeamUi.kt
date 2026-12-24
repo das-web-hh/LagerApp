@@ -285,6 +285,8 @@ private fun Conversation(me: AppUser, peer: AppUser, onBack: () -> Unit) {
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+                        val task = Handoff.match(m.text)
+                        if (task != null) HandoffCard(m, task, me, peer) else
                         Surface(
                             shape = RoundedCornerShape(18.dp, 18.dp, if (mine) 4.dp else 18.dp, if (mine) 18.dp else 4.dp),
                             color = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
