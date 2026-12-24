@@ -30,6 +30,7 @@ object ScanMarker {
     private var active: Task? = null
     private var activeId = 0
     private var article = ""
+    private var byArticle = false
     private var nextId = 1_000_000_000
 
     fun record(): String = SiteIndex.kind + ":" + SiteIndex.id
@@ -129,14 +130,31 @@ object ScanMarker {
         release(if (ok) 100 else 3000)
     }
 
-    /** Ответ страницы. Не нашли по листам — запасной путь: фильтр самого сайта. */
+    /** Ответ страницы. Строки на экране нет (позиций больше 50) — код идёт в поиск самого сайта. */
     fun marked(id: Int, ok: Boolean) {
         val t = active ?: return
         if (id != activeId) return
         if (ok) finish(true)
-        else CoglasWeb.runJs("window.__cgGtinScan(${id}, ${JSONObject.quote(t.code)}, ${JSONObject.quote(article)})") { r ->
-            if (r != "started" && r != "ok") finish(false)
+        else {
+            byArticle = false
+            askSite(id, t.code)
         }
+    }
+
+    private fun askSite(id: Int, code: String) {
+        CoglasWeb.runJs("window.__cgGtinScan ? window.__cgGtinScan($id, ${JSONObject.quote(code)}, ${JSONObject.quote(article)}) : 'nohook'") { r ->
+            if (id == activeId && r != "started" && r != "ok") finish(false)
+        }
+    }
+
+    /** Сайт сам не может выбрать строку: повторять бесполезно, убираем из очереди и говорим человеку. */
+    private fun giveUp(text: String) {
+        val t = active ?: return
+        queue.remove(t)
+        save()
+        OrderScan.big(0, false)
+        ctx?.let { android.widget.Toast.makeText(it, text, android.widget.Toast.LENGTH_LONG).show() }
+        release(100)
     }
 
     /** true — это ответ на запрос очереди. */
@@ -144,7 +162,19 @@ object ScanMarker {
         val o = try { JSONObject(json) } catch (e: Exception) { return false }
         val id = o.optInt("id")
         if (id < 1_000_000_000) return false
-        if (id == activeId) finish(o.optString("v") == "ok")
+        val t = active
+        if (id != activeId || t == null) return true
+        val name = article.ifBlank { t.code }
+        when (o.optString("v")) {
+            "ok" -> finish(true)
+            // по штрихкоду сайт не нашёл — пробуем артикул в строке поиска
+            "zero" -> if (!byArticle && article.isNotBlank()) {
+                byArticle = true
+                askSite(id, "@A:$article")
+            } else giveUp("Сайт не нашёл товар $name. Отметьте вручную.")
+            "many" -> giveUp("Товар $name: на сайте несколько позиций. Отметьте нужную вручную.")
+            else -> finish(false)
+        }
         return true
     }
 }

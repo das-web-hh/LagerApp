@@ -646,9 +646,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                                 }
                                 OutlinedButton(onClick = { helpOpen = true }, modifier = Modifier.weight(1f)) { Text("Справка Info") }
                             }
-                            if (isAdmin) Box(Modifier.weight(1f)) { SettingsTab { } }
-                            // сброс сканов нужен и сотрудникам, остальные настройки — только администратору
-                            else Box(Modifier.padding(12.dp)) { ScanResetCard() }
+                            // сотрудники настраивают вид окна и сбрасывают сканы, остальное — только администратор
+                            Box(Modifier.weight(1f)) { SettingsTab(isAdmin) { } }
                         }
                     }
                 }
@@ -1152,7 +1151,7 @@ private fun PageCard(p: CgPage) {
 }
 
 @Composable
-private fun SettingsTab(goSite: () -> Unit) {
+private fun SettingsTab(admin: Boolean, goSite: () -> Unit) {
     val st = CoglasState
     val ctx = LocalContext.current
     var clickDialog by remember { mutableStateOf(false) }
@@ -1337,20 +1336,22 @@ private fun SettingsTab(goSite: () -> Unit) {
         }
 
         // ---- сканер ----
-        Card(
-            Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-        ) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Сканер приложения на сайте", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Когда сайт просит камеру, открывается сканер приложения (с ИИ), а код подставляется в поле страницы. Выключите, чтобы сайт использовал свою камеру.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        if (admin) {
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Сканер приложения на сайте", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Когда сайт просит камеру, открывается сканер приложения (с ИИ), а код подставляется в поле страницы. Выключите, чтобы сайт использовал свою камеру.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = CoglasWeb.nativeScan, onCheckedChange = { CoglasWeb.setNativeScan(ctx, it) })
                 }
-                Switch(checked = CoglasWeb.nativeScan, onCheckedChange = { CoglasWeb.setNativeScan(ctx, it) })
             }
         }
 
@@ -1376,6 +1377,9 @@ private fun SettingsTab(goSite: () -> Unit) {
                 }
             }
         }
+
+        // дальше — настройки работы и разработчика: сотрудникам не показываются
+        if (!admin) return@Column
 
         // ---- сканер в заказе: GTIN-фильтр ----
         Card(

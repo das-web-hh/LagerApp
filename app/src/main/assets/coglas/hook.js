@@ -946,34 +946,23 @@
     }
     window.__cgGtinFlow = function(code){ q.push(code); pump(); };
     // запуск из приложения (окна «Заказы»/«Накладные»): итог приходит в WmsBridge.gtinResult
-    // ---- отметка по списку приложения: строка ищется на странице и на других листах, фильтр сайта не нужен ----
-    function pageSig(){ return rowChecks().map(cardText).join('|'); }
-    function pageLink(label){
-      return [].slice.call(document.querySelectorAll('[class*=pagin] a,[class*=pagin] button,[class*=pagin] li,.page-link,[class*=pager] a,[class*=pager] button'))
-        .filter(function(e){ return vis(e) && txt(e) === label; }).pop() || null;
-    }
-    async function openPage(n){
-      var el = pageLink(String(n));
-      if (!el) return false;
-      var was = pageSig();
-      el.click();
-      await waitFor(function(){ var s = pageSig(); return s && s !== was; }, n === 1 ? 2000 : 8000, 100);
-      await sleep(200);
-      return true;
-    }
+    // ---- отметка по списку приложения. Листы не перелистываются ----
+    // До 50 позиций строка ставится сразу на странице; больше 50 — false, и приложение отдаёт код поиску самого сайта.
     function tickHere(code, art){
       var l = localMatches(code, art, false);
       return l.filter(function(c){ return !isChecked(c); })[0] || l[0] || null;
     }
-    async function markPaged(code, art){
+    async function markHere(code, art){
+      var t = total();
+      if (t !== null && t > 50) return false;
       var cb = tickHere(code, art);
-      if (!cb) {
+      if (!cb && t !== null && rowChecks().length < t) {
         var b50 = [].slice.call(document.querySelectorAll('button,a,li,span')).filter(function(e){ return vis(e) && e.children.length === 0 && txt(e) === '50'; })[0];
-        if (b50 && rowChecks().length < 50 && rowChecks().length < (total() || 0)) { b50.click(); await sleep(1200); cb = tickHere(code, art); }
-      }
-      for (var n = 1; !cb && n <= 60; n++) {
-        if (!await openPage(n)) break;
-        cb = tickHere(code, art);
+        if (b50) {
+          b50.click();
+          await waitFor(function(){ return rowChecks().length >= t; }, 5000, 100);
+          cb = tickHere(code, art);
+        }
       }
       if (!cb) return false;
       var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
@@ -989,7 +978,7 @@
       busy = true;
       (async function(){
         var ok = false;
-        try { ok = await markPaged(code, art); } catch (e) {}
+        try { ok = await markHere(code, art); } catch (e) {}
         busy = false;
         try { window.WmsBridge.markDone(id, ok); } catch (x) {}
         pump();
