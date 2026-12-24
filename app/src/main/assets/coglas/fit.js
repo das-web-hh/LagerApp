@@ -73,7 +73,10 @@
     var f = formButton(), v = f ? null : proc(), e = f || v || find() || manual();
     if (!e || e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className))) return;
     // двойное нажатие на форме не должно создать две накладные
-    if (f) { if (Date.now() - pressedAt < 3000) return; pressedAt = Date.now(); }
+    if (f) {
+      if (Date.now() - pressedAt < 3000) return; pressedAt = Date.now();
+      if (window.__cgArmOpenManual) window.__cgArmOpenManual();
+    }
     // стрелка стоит на том же месте, что и для прошлой кнопки: двойной тап не должен сразу «Verarbeiten»,
     // и повторно в течение 3 секунд не нажимаем
     if (v) { if (!procSince || Date.now() - procSince < 1000 || Date.now() - procAt < 3000) return; procAt = Date.now(); }

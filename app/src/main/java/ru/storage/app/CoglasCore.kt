@@ -430,7 +430,7 @@ object CoglasWeb {
     var progress by mutableIntStateOf(0)
     var canGoBack by mutableStateOf(false)
     var loadError by mutableStateOf("")
-    var trOn by mutableStateOf(true)
+    var trOn by mutableStateOf(false)
     var trNote by mutableStateOf("")
     /** Сколько пакетов текста сейчас переводится (для индикатора на экране). */
     var trBusy by mutableIntStateOf(0)
@@ -1741,13 +1741,29 @@ object CoglasWeb {
 object CoglasTr {
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("coglas_tr", Context.MODE_PRIVATE)
 
-    fun enabled(ctx: Context): Boolean = sp(ctx).getBoolean("on", true)
+    // по умолчанию сайт на немецком и в мобильном виде
+    private fun defaults(ctx: Context): android.content.SharedPreferences {
+        val p = sp(ctx)
+        // один раз после обновления: сбрасываем прежний выбор языка и вида, дальше действует выбор человека
+        if (!p.getBoolean("def_de_mobile", false)) p.edit().remove("on").remove("desktop").putBoolean("def_de_mobile", true).apply()
+        return p
+    }
+    fun enabled(ctx: Context): Boolean = defaults(ctx).getBoolean("on", false)
     fun setEnabled(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("on", on).apply() }
-    fun desktop(ctx: Context): Boolean = sp(ctx).getBoolean("desktop", false)
+    fun desktop(ctx: Context): Boolean = defaults(ctx).getBoolean("desktop", false)
     fun setDesktop(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("desktop", on).apply() }
     fun dark(ctx: Context): Boolean = sp(ctx).getBoolean("dark", false)
     fun setDark(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("dark", on).apply() }
-    fun listView(ctx: Context): Int = sp(ctx).getInt("listview", 0)
+    fun listView(ctx: Context): Int {
+        val p = sp(ctx)
+        // один раз после обновления включаем компактную карточку, дальше действует выбор человека
+        if (!p.getBoolean("def_card", false)) {
+            val ed = p.edit().putBoolean("def_card", true)
+            if (p.getInt("listview", 0) == 0) ed.putInt("listview", 1)
+            ed.apply()
+        }
+        return p.getInt("listview", 1)
+    }
     fun noticeStyle(ctx: Context): Int = sp(ctx).getInt("nstyle", 1)
     fun setNoticeStyle(ctx: Context, v: Int) { sp(ctx).edit().putInt("nstyle", v).apply() }
     fun notices(ctx: Context): Boolean = sp(ctx).getBoolean("notices", true)

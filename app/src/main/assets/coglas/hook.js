@@ -1471,14 +1471,33 @@
   // Строки списка ищутся по признакам, а не по названиям классов сайта: рядом одинаковые блоки, внутри чекбокс и картинка/ссылка/«Stck».
   (function(){
     var ID = '__cgListCss';
-    var CSS =
-      'html[data-cglv] [data-cgrow]{display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:2px 6px!important;padding:4px 6px!important;min-height:0!important;height:auto!important;}' +
-      'html[data-cglv] [data-cgrow]>*{width:auto!important;max-width:100%!important;flex:0 1 auto!important;min-height:0!important;height:auto!important;margin:0!important;padding:0 2px!important;float:none!important;position:static!important;}' +
-      'html[data-cglv] [data-cgrow] input[type=checkbox]{margin:0!important;}' +
-      'html[data-cglv] [data-cgrow] img{max-height:44px!important;max-width:60px!important;width:auto!important;height:auto!important;}' +
-      'html[data-cglv] [data-cgrow] [data-cgname]{flex:1 1 55%!important;}' +
-      'html[data-cglv] [data-cgrow] [data-cgcnt],html[data-cglv] [data-cgrow] [data-cgcnt] *{display:inline!important;font-size:12px!important;line-height:1.3!important;margin:0 6px 0 0!important;padding:0!important;}' +
-      'html[data-cglv] [data-cgrow] br{display:none!important;}' +
+    // вид 1: вложенные блоки сайта «растворяются», а сами элементы строки встают в сетку (места задаёт layout):
+    // название, штрихкод, фирма, стратегия — слева; ниже количества слева и фото справа; внизу в ряд галочка, «→», корзина, статус
+    var P = 'html[data-cglv="1"] [data-cgrow][data-cgcard] ';
+    var CARD =
+      'html[data-cglv="1"] [data-cgrow][data-cgcard]{display:grid!important;align-items:center!important;column-gap:0!important;row-gap:1px!important;height:auto!important;min-height:0!important;padding:10px 10px 16px!important;border-bottom:2px solid #7d8590!important;line-height:1.3!important;}' +
+      'html[data-cglv="1"] [data-cgrow][data-cgcard]::before,html[data-cglv="1"] [data-cgrow][data-cgcard]::after,' + P + '[data-cgflat]::before,' + P + '[data-cgflat]::after{content:none!important;}' +
+      P + '[data-cgflat]:not([style*="display: none"]):not([style*="display:none"]){display:contents!important;}' +
+      P + '[data-cgflat]>br{display:none!important;}' +
+      P + '[data-cgp]{width:auto!important;max-width:100%!important;min-width:0!important;height:auto!important;min-height:0!important;margin:0!important;padding:0!important;position:static!important;float:none!important;justify-self:start!important;font-size:14px!important;line-height:1.3!important;}' +
+      P + '[data-cgp="name"],' + P + '[data-cgp="txt"]{justify-self:stretch!important;}' +
+      // нижний ряд: все предметы одной высоты; сверху 8px, снизу до линии 16px (1 : 2)
+      P + '[data-cgp="cb"],' + P + '[data-cgp="btn"],' + P + '[data-cgp="end"],' + P + '[data-cgp="st"],' + P + '[data-cgp="pos"]{margin-top:8px!important;height:36px!important;box-sizing:border-box!important;}' +
+      P + '[data-cgp="cb"] input[type=checkbox],' + P + 'input[data-cgp="cb"]{width:36px!important;height:36px!important;margin:0!important;position:static!important;}' +
+      P + 'input[data-cgp="cb"]{margin-top:8px!important;}' +
+      P + '[data-cgp="btn"],' + P + '[data-cgp="end"]{padding:0 13px!important;}' +
+      P + '[data-cgp="st"],' + P + '[data-cgp="pos"]{display:inline-flex!important;align-items:center!important;justify-content:center!important;}' +
+      P + '[data-cgp="st"]{padding:0 9px!important;}' +
+      P + '[data-cgp="pos"]{width:36px!important;border:2px solid #7d8590!important;border-radius:50%!important;font-weight:600!important;}' +
+      P + 'img[data-cgp="img"]{justify-self:end!important;max-width:72px!important;max-height:54px!important;}';
+    var CSS = CARD +
+      'html[data-cglv="2"] [data-cgrow]{display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:2px 6px!important;padding:4px 6px!important;min-height:0!important;height:auto!important;}' +
+      'html[data-cglv="2"] [data-cgrow]>*{width:auto!important;max-width:100%!important;flex:0 1 auto!important;min-height:0!important;height:auto!important;margin:0!important;padding:0 2px!important;float:none!important;position:static!important;}' +
+      'html[data-cglv="2"] [data-cgrow] input[type=checkbox]{margin:0!important;}' +
+      'html[data-cglv="2"] [data-cgrow] img{max-height:44px!important;max-width:60px!important;width:auto!important;height:auto!important;}' +
+      'html[data-cglv="2"] [data-cgrow] [data-cgname]{flex:1 1 55%!important;}' +
+      'html[data-cglv="2"] [data-cgrow] [data-cgcnt],html[data-cglv="2"] [data-cgrow] [data-cgcnt] *{display:inline!important;font-size:12px!important;line-height:1.3!important;margin:0 6px 0 0!important;padding:0!important;}' +
+      'html[data-cglv="2"] [data-cgrow] br{display:none!important;}' +
       'html[data-cglv="2"] [data-cgrow]:not([data-cgopen]) *:not([data-cgk]){display:none!important;}' +
       'html[data-cglv="2"] [data-cgrow]:not([data-cgopen]) [data-cgmain],html[data-cglv="2"] [data-cgrow]:not([data-cgopen]) [data-cgmain] *{font-size:15px!important;line-height:1.25!important;}' +
       'html[data-cglv="2"] [data-cgrow]{border-bottom:1px solid rgba(128,128,128,.35)!important;}' +
@@ -1541,6 +1560,84 @@
         });
       } catch (x) {}
     }
+    var ST = /^(In Bearbeitung|Offen|Neu|Erledigt|Abgeschlossen|Gebucht|Storniert|Teilweise\s\S+|Teilerledigt)$/i;
+    // «растворённый» блок не имеет своих размеров, и проверки «виден ли» в скриптах приложения (галочки, позиции)
+    // считали бы его скрытым: размеры берём по его содержимому
+    function boxed(el){
+      if (el.__cgBoxed) return;
+      el.__cgBoxed = true;
+      function by(name){
+        return function(){
+          if (getComputedStyle(el).display !== 'contents') return Element.prototype[name].call(el);
+          var r = document.createRange(); r.selectNodeContents(el); return r[name]();
+        };
+      }
+      el.getBoundingClientRect = by('getBoundingClientRect');
+      el.getClientRects = by('getClientRects');
+    }
+    // выбран другой вид: убираем всё, что проставил вид 1, — страница снова как на сайте
+    function uncard(){
+      [].forEach.call(document.querySelectorAll('[data-cgp],[data-cgflat],[data-cgcard]'), function(e){
+        ['data-cgp', 'data-cgflat', 'data-cgcard'].forEach(function(a){ e.removeAttribute(a); });
+        ['grid-row', 'grid-column', 'grid-template-columns', 'padding-right'].forEach(function(p){ e.style.removeProperty(p); });
+      });
+    }
+    // разметка для вида 1: ничего в странице не переносится и не скрывается, элементам только ставятся метки
+    function card(row){
+      try {
+        // окна с полями ввода (подсчёт, формы) не перестраиваются
+        if (row.querySelector('select,textarea,input:not([type=checkbox]):not([type=hidden])') || !row.querySelector('a')) { row.removeAttribute('data-cgcard'); return; }
+        var named = false;
+        function put(e, kind){ if (e.getAttribute('data-cgp') !== kind) e.setAttribute('data-cgp', kind); }
+        (function walk(box){
+          [].forEach.call(box.children, function(c){
+            if (c.tagName === 'BR' || c.tagName === 'SCRIPT' || c.tagName === 'STYLE') return;
+            if (!c.hasAttribute('data-cgp') && !c.hasAttribute('data-cgflat') && getComputedStyle(c).display === 'none') return;
+            var text = (c.textContent || '').replace(/\s+/g, ' ').trim();
+            var own = [].some.call(c.childNodes, function(n){ return n.nodeType === 3 && n.nodeValue.trim(); });
+            if (c.matches('button,a.btn,.btn,[role=button]') && !ST.test(text)) return put(c, named ? 'end' : 'btn');
+            if (c.tagName === 'IMG') return put(c, 'img');
+            if (c.matches('input[type=checkbox]') || (!text && c.querySelector('input[type=checkbox]'))) return put(c, 'cb');
+            // цветная надпись: «Erledigt», «In Bearbeitung» или любая другая, что покажет сайт
+            if (text && text.length <= 40 && !/\bStck\b/i.test(text) && c.matches('.badge,.label,.tag,.chip,.p-tag,[class*=badge]') && !c.querySelector('a,input,img')) return put(c, 'st');
+            if (!own && c.children.length && !c.matches('a,label,svg,i')) { c.setAttribute('data-cgflat', '1'); boxed(c); return walk(c); }
+            if (!text && !c.children.length && !c.matches('svg,i')) return;
+            if (c.matches('[data-cgmain]') || c.querySelector('[data-cgmain]')) { named = true; return put(c, 'name'); }
+            if (/^\d{1,4}$/.test(text) && !named) return put(c, 'pos');
+            if (ST.test(text)) return put(c, 'st');
+            if (/\bStck\b/i.test(text)) return put(c, 'cnt');
+            put(c, 'txt');
+          });
+        })(row);
+        row.setAttribute('data-cgcard', '1');
+        layout(row);
+      } catch (x) {}
+    }
+    // места в сетке: колонки = предметы нижнего ряда + свободная + фото
+    function layout(row){
+      var g = { info: [], cnt: [], img: [], cb: [], btn: [], end: [], st: [], pos: [] };
+      [].forEach.call(row.querySelectorAll('[data-cgp]'), function(e){
+        if (e.closest('[data-cgrow]') !== row || e.style.display === 'none') return;
+        var k = e.getAttribute('data-cgp');
+        g[k === 'name' || k === 'txt' ? 'info' : k].push(e);
+      });
+      // нижний ряд: галочка, «→», корзина, статус, номер — с равными промежутками (свободные колонки между ними)
+      var bottom = g.cb.concat(g.btn, g.end, g.st, g.pos), n = bottom.length, line = 1, cols = [];
+      function place(e, r, c){ e.style.setProperty('grid-row', r, 'important'); e.style.setProperty('grid-column', c, 'important'); }
+      for (var i = 0; i < n; i++) cols.push('auto');
+      row.style.setProperty('grid-template-columns', n > 1 ? cols.join(' minmax(4px,1fr) ') : 'auto minmax(0,1fr)', 'important');
+      g.info.forEach(function(e){ place(e, String(line++), '1 / -1'); });
+      // фото стоит справа напротив количеств: им оставлено место отступом
+      var top = line;
+      g.cnt.forEach(function(e){
+        place(e, String(line++), '1 / -1');
+        e.style.setProperty('padding-right', g.img.length ? '80px' : '0px', 'important');
+      });
+      if (g.img.length && line === top) line++;
+      g.img.forEach(function(e){ place(e, top + ' / ' + line, '1 / -1'); });
+      bottom.forEach(function(e, i){ place(e, String(line), String(2 * i + 1)); });
+    }
+    function cards(){ if (mode === 1) [].forEach.call(document.querySelectorAll('[data-cgrow]'), card); }
     function chain(e, row, set){ while (e && e !== row) { e.setAttribute('data-cgk', '1'); e = e.parentElement; } }
     function prep(row){
       if (row.getAttribute('data-cgrow') === '2') return;
@@ -1558,6 +1655,11 @@
           main.setAttribute('data-cgmain', '1'); main.setAttribute('data-cgk', '1');
           [].forEach.call(main.querySelectorAll('*'), function(d){ d.setAttribute('data-cgk', '1'); });
           chain(main.parentElement, row);
+          // номер артикула — отдельная ссылка рядом с названием: он виден и в «Одной строке» (по нему приложение ставит галочки)
+          [].forEach.call(main.parentElement.querySelectorAll('a'), function(a){
+            if (!(a.textContent || '').trim()) return;
+            a.setAttribute('data-cgmain', '1'); a.setAttribute('data-cgk', '1'); chain(a.parentElement, row);
+          });
           var cell = main; while (cell.parentElement && cell.parentElement !== row) cell = cell.parentElement;
           cell.setAttribute('data-cgname', '1');
         }
@@ -1733,14 +1835,15 @@
         if (tg.textContent !== want) tg.textContent = want;   // без лишних правок, чтобы не зациклить наблюдатель
       } catch (x) {}
     }
-    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); mark2(); pal(); } }, 250); }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); mark2(); cards(); pal(); } }, 250); }
     window.__cgSetListView = function(m){
       mode = +m || 0;
       window.__cgListMode = mode;
+      if (mode !== 1) uncard();
       if (!mode) { document.documentElement.removeAttribute('data-cglv'); palClear(); css(false); if (obs) { try { obs.disconnect(); } catch (x) {} obs = null; } return; }
       css(true);
       document.documentElement.setAttribute('data-cglv', String(mode));
-      mark(); mark2(); pal();
+      mark(); mark2(); cards(); pal();
       if (!obs) { try { obs = new MutationObserver(schedule); obs.observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {} }
       setTimeout(dump, 600);
     };

@@ -712,7 +712,7 @@
   }
 
   /* После того как человек сам нажал «Lieferschein hinzufügen», на странице накладной
-   * отмечаем все позиции
+   * отмечаем только посчитанные (отсканированные) товары
    * и нажимаем «Manuelle Vereinnahmung (Pos) offener Menge». */
   var KEY = '__cgOpenManual';
   var RX_SUBMIT = /^добавить (товарн\S*\s+)?накладн\S*$|^lieferschein (hinzufügen|anlegen|erstellen)$/;
@@ -727,6 +727,28 @@
   function findBtn(rx){ return buttons().filter(function(b){ return rx.test(txt(b)); })[0] || null; }
   function pending(){ try { return JSON.parse(sessionStorage.getItem(KEY)); } catch (x) { return null; } }
   function setPending(v){ try { if (v) sessionStorage.setItem(KEY, JSON.stringify(v)); else sessionStorage.removeItem(KEY); } catch (x) {} }
+
+  // строки позиций накладной: галочка + артикул «Nr. …» / «№ …»
+  function posRows(){
+    var out = [];
+    all('input[type=checkbox],[role=checkbox]').forEach(function(cb){
+      var a = cb, found = null;
+      for (var i = 0; i < 8 && a; i++, a = a.parentElement) {
+        if (/(?:№|\bnr\.?)\s*:?\s*[A-Za-z0-9]/i.test(a.innerText || '')) { found = a; break; }
+      }
+      // скрытые старые страницы не считаем; в строке ровно одна галочка (иначе это весь список)
+      if (!found || !vis(found) || all('input[type=checkbox],[role=checkbox]', found).length !== 1) return;
+      var t = txt(found);
+      if (t.length > 700 || !/stck|mhd|шт/.test(t)) return;
+      var m = /(?:№|\bnr\.?)\s*:?\s*([A-Za-z0-9._\-]+)/i.exec(found.innerText || '');
+      out.push({ cb: cb, article: m ? m[1] : '', text: t, done: /выполнено|erledigt|abgeschlossen/.test(t) });
+    });
+    return out;
+  }
+  function isOn(cb){ return cb.tagName === 'INPUT' ? !!cb.checked : cb.getAttribute('aria-checked') === 'true'; }
+  function tell(msg){ try { window.WmsBridge.toast(msg); } catch (x) {} }
+  // стрелка «→» приложения нажимает «Lieferschein hinzufügen» за человека — дальше всё так же, как после пальца
+  window.__cgArmOpenManual = function(){ setPending({ at: Date.now(), seen: 0 }); };
 
   document.addEventListener('click', function(ev){
     if (!ev.isTrusted) return;   // нажатия самой автоматики приложения не считаются
@@ -747,24 +769,38 @@
     var sel = /(\d+)\s*(ausgewählt|выбрано)/.exec(text);
     var sum = /(?:von|из)\s*(\d+)\s*(?:ergebnis|результат)/.exec(text);
     var selected = sel ? +sel[1] : 0, total = sum ? +sum[1] : 0;
-    var all50 = findBtn(/^alle auswählen auf aktueller seite|^выбрать все на (этой|текущей) странице/);
     // 1) позиций больше, чем показано: включаем «50»
-    if (!p.big && total > 10 && selected < total) {
+    if (!p.big && total > 10 && posRows().length < total) {
       var b50 = all('button,a,li,span').filter(function(e){ return vis(e) && e.children.length === 0 && txt(e) === '50'; })[0];
       p.big = 1; setPending(p);
       if (b50) { b50.click(); return true; }
     }
-    // 2) отмечаем все позиции
-    if (!p.picked && all50 && (!total || selected < total)) {
-      p.picked = 1; p.seen = 1; setPending(p);
-      all50.click();
+    // 2) отмечаем только посчитанные товары, с остальных галочки снимаем
+    loadCounts();
+    var rows = posRows();
+    var want = rows.filter(function(r){ var e = !r.done && entryFor(r); return !!e && e.count > 0; });
+    if (!want.length) {
+      // список и сканы накладной подгружаются не сразу
+      if (p.seen < 10) { setPending(p); return true; }
+      setPending(null);
+      tell('Посчитанных товаров в накладной не нашёл: отметьте нужные сами.');
       return true;
     }
-    // 3) «Manuelle Vereinnahmung (Pos) offener Menge»; отмечено не всё (больше 50) — не нажимаем, выбор за человеком
+    var wrong = rows.filter(function(r){ return isOn(r.cb) !== (want.indexOf(r) >= 0); });
+    if (wrong.length && (p.tries || 0) < 3) {
+      p.tries = (p.tries || 0) + 1; setPending(p);
+      wrong.forEach(function(r){ r.cb.click(); });
+      return true;
+    }
+    // 3) «Manuelle Vereinnahmung (Pos) offener Menge» — только если отмечено ровно то, что посчитано
+    if (wrong.length || (sel && selected !== want.length) || (total && rows.length < total)) {
+      setPending(null);
+      tell('Проверьте галочки и нажмите «Manuelle Vereinnahmung (Pos)» сами' + (total && rows.length < total ? ': видны не все позиции.' : '.'));
+      return true;
+    }
     var btn = findBtn(RX_POS);
-    if (!btn || (sel && !selected)) { setPending(p); return true; }
+    if (!btn) { setPending(p); return true; }
     setPending(null);
-    if (total && selected < total) return true;
     btn.click();
     return true;
   }
