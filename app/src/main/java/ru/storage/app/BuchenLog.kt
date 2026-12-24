@@ -22,9 +22,16 @@ object BuchenLog {
     @Volatile private var page: List<PageItem> = emptyList()
     @Volatile private var pageAt = 0L
 
-    /** Позиции со страницы сайта (читает hook.js в момент нажатия «Провести»). */
+    @Volatile private var pageComplete = false   // прочитаны все страницы списка
+
+    @Volatile private var pageStrict = false     // только позеленевшие после Buchen палеты
+
+    /** Позиции окна (читает hook.js). */
     fun pageItems(json: String) {
-        val a = JSONArray(json)
+        val root = JSONObject(json)
+        val a = root.getJSONArray("rows")
+        pageComplete = root.optBoolean("complete")
+        pageStrict = root.optBoolean("strict")
         val out = ArrayList<PageItem>()
         for (i in 0 until a.length()) {
             val o = a.getJSONObject(i)
@@ -108,6 +115,46 @@ object BuchenLog {
         return Snap(s.at, items.size, items.sumOf { parseQ(it.qty) }, s.ref, s.sender, s.order, items, arts, s.doc)
     }
 
+    /**
+     * Записываются только товары окна (все страницы): сколько их там, столько и принимаем.
+     * Сканы и окно приёма лишь дополняют штрих-код, название и брак. Если окно прочитано не полностью — null.
+     */
+    private fun onlyWindow(c: Context, s: Snap): Snap? {
+        val rows = page
+        if (!pageComplete || rows.isEmpty() || System.currentTimeMillis() - pageAt >= 60_000L) return null
+        val done = (if (pageStrict) emptyList() else captured(c, s.doc)).groupBy { key(it.article).lowercase() }
+        val scans = ScanSession.items.toList()
+        val codeByArt = HashMap<String, String>()
+        try { OrderScan.gtinByArticle().forEach { (a, code) -> codeByArt[key(a).lowercase()] = code } } catch (e: Exception) { }
+        scans.filter { it.article.isNotBlank() }.forEach { codeByArt[key(it.article).lowercase()] = it.code }
+        s.arts.forEach { (code, a) -> codeByArt[key(a).lowercase()] = code }
+
+        val arts = HashMap<String, String>()
+        val items = ArrayList<ReceiptItem>()
+        val used = HashSet<ReceiptItem>()
+        rows.groupBy { key(it.article).lowercase().ifBlank { it.barcode.ifBlank { it.name.lowercase() } } }.forEach { (a, shown) ->
+            val first = shown.first()
+            // числа из «Verarbeiten» главнее, но только для товаров, которые есть в окне
+            (done[a] ?: shown).groupBy { it.expiry.trim() }.forEach { (exp, g) ->
+                val qty = g.sumOf { it.qty }
+                if (qty <= 0) {
+                    if (pageStrict) return@forEach   // непринятые палеты из сканов не добавляем
+                    return null
+                }
+                val code = first.barcode.trim().ifBlank { codeByArt[a].orEmpty() }
+                val name = first.name.trim().ifBlank { first.article }
+                val prev = s.items.firstOrNull { i ->
+                    i !in used && ((code.isNotEmpty() && key(i.barcode) == key(code)) || i.name.trim().equals(name, ignoreCase = true))
+                }
+                if (prev != null) used.add(prev)
+                val expiry = exp.ifBlank { first.expiry.trim() }
+                items.add(prev?.copy(qty = fmtQ(qty), expiry = expiry) ?: ReceiptItem("", name, fmtQ(qty), "", "", expiry, code))
+                if (code.isNotEmpty()) arts[code] = first.article.trim()
+            }
+        }
+        return Snap(s.at, items.size, items.sumOf { parseQ(it.qty) }, s.ref, s.sender, s.order, items, arts, s.doc)
+    }
+
     @Volatile private var snap: Snap? = null
     private var lastPostedAt = 0L
 
@@ -177,7 +224,7 @@ object BuchenLog {
     fun snapshot(ctx: Context?, pageRows: Int) {
         snap = try {
             val m = measure(pageRows)
-            if (ctx == null) m else try { withSiteQty(ctx, m) } catch (e: Exception) { m }
+            if (ctx == null) m else try { onlyWindow(ctx, m) ?: withSiteQty(ctx, m) } catch (e: Exception) { m }
         } catch (e: Exception) { null }
     }
 

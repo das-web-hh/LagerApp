@@ -1540,7 +1540,7 @@
           if (e.closest('.navbar,.topbar,.modal,.datepicker,[data-cgrow="2"]')) continue;
           var t = '';
           for (var q = 0; q < e.childNodes.length; q++) if (e.childNodes[q].nodeType === 3) t += e.childNodes[q].nodeValue;
-          t = t.replace(/\s+/g, ' ').trim();
+          t = t.replace(/\s+/g, ' ').replace(/[\s,]+$/, '').trim();
           if (t === 'Nr:' || t === '№:' || t === 'Nr.:' || t === 'No:' || t === 'Nr.' || t === 'Nr') nrs.push(e);
         }
         if (!nrs.length) return;
@@ -1552,7 +1552,7 @@
             // слишком высоко: внутри уже другая строка (другая подпись «Nr:») или вся шапка списка
             var cnt = 0; for (var j = 0; j < nrs.length; j++) if (p.contains(nrs[j])) cnt++;
             if (cnt > 1) break;
-            if (p.getElementsByTagName('*').length > 160 || p.querySelector('input[type=search],input[placeholder="Suche"]')) break;   // уже не строка, а весь список
+            if (p.getElementsByTagName('*').length > 500 || p.querySelector('input[type=search],input[placeholder="Suche"]')) break;   // уже не строка, а весь список
             x = p;
             if (hasBox(x) && x.querySelector('a')) row = x;
           }
@@ -1586,7 +1586,8 @@
     function card(row){
       try {
         // окна с полями ввода (подсчёт, формы) не перестраиваются
-        if (row.querySelector('select,textarea,input:not([type=checkbox]):not([type=hidden])') || !row.querySelector('a')) { row.removeAttribute('data-cgcard'); return; }
+        var fields = [].some.call(row.querySelectorAll('select,textarea,input:not([type=checkbox]):not([type=hidden])'), function(f){ return f.getClientRects().length > 0; });
+        if (fields || !row.querySelector('a')) { row.removeAttribute('data-cgcard'); return; }
         var named = false;
         function put(e, kind){ if (e.getAttribute('data-cgp') !== kind) e.setAttribute('data-cgp', kind); }
         (function walk(box){
@@ -1638,6 +1639,55 @@
       bottom.forEach(function(e, i){ place(e, String(line), String(2 * i + 1)); });
     }
     function cards(){ if (mode === 1) [].forEach.call(document.querySelectorAll('[data-cgrow]'), card); }
+    function mark3(){
+      try {
+        [].forEach.call(document.querySelectorAll('input[type=checkbox]'), function(cb){
+          if (cb.closest('[data-cgrow]') || cb.closest('.navbar,.topbar,.modal,.datepicker')) return;
+          var x = cb, row = null;
+          for (var k = 0; k < 14 && x.parentElement && x.parentElement !== document.body; k++) {
+            var p = x.parentElement;
+            if (p.querySelectorAll('input[type=checkbox]').length > 1 || p.querySelector('input[type=search],input[placeholder="Suche"]')) break;
+            x = p;
+            if (/Stck/.test(x.textContent || '') && x.querySelector('a')) row = x;
+          }
+          if (row) prep(row);
+        });
+      } catch (x) {}
+    }
+    // список есть, а строки перестроить не вышло: кнопка копирует разметку первой строки, чтобы её можно было прислать
+    function help(){
+      var b = document.getElementById('__cgListHelp');
+      var cb = [].filter.call(document.querySelectorAll('input[type=checkbox]'), function(c){ return !c.closest('.navbar,.topbar,.modal') && c.getClientRects().length > 0; })[0];
+      var need = mode === 1 && cb && /Stck/.test(document.body.textContent || '') && !document.querySelector('[data-cgcard]');
+      if (!need) { if (b) b.remove(); return; }
+      if (b) return;
+      b = document.createElement('button');
+      b.id = '__cgListHelp'; b.type = 'button'; b.textContent = 'Список не перестроен — скопировать разметку';
+      b.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147482000;padding:10px 12px;border:0;border-radius:10px;background:#333;color:#fff;font-size:13px;';
+      b.onclick = function(ev){
+        ev.preventDefault(); ev.stopPropagation();
+        try { window.WmsBridge.copyText(markup()); } catch (x) {}
+      };
+      document.body.appendChild(b);
+    }
+    function markup(){
+      var cb = document.querySelector('input[type=checkbox]'), top = cb;
+      for (var k = 0; k < 8 && top && top.parentElement && top.parentElement !== document.body; k++) {
+        top = top.parentElement;
+        if (top.querySelectorAll('input[type=checkbox]').length > 1) break;
+      }
+      var out = ['строк: ' + document.querySelectorAll('[data-cgrow]').length];
+      (function walk(e, d){
+        if (!e || out.length > 220 || /^(SCRIPT|STYLE|svg)$/.test(e.tagName)) return;
+        var t = ''; for (var i = 0; i < e.childNodes.length; i++) if (e.childNodes[i].nodeType === 3) t += e.childNodes[i].nodeValue;
+        t = t.replace(/\s+/g, ' ').trim();
+        var hidden = getComputedStyle(e).display === 'none';
+        out.push(new Array(d + 1).join(' ') + e.tagName.toLowerCase() + (e.getAttribute('class') ? '.' + e.getAttribute('class').trim().split(/\s+/).join('.') : '') +
+          (e.getAttribute('type') ? '[' + e.getAttribute('type') + ']' : '') + (hidden ? ' (скрыт)' : '') + (t ? ' "' + t.slice(0, 30) + '"' : ''));
+        if (d < 12) for (var j = 0; j < e.children.length; j++) walk(e.children[j], d + 1);
+      })(top, 0);
+      return out.join('\n');
+    }
     function chain(e, row, set){ while (e && e !== row) { e.setAttribute('data-cgk', '1'); e = e.parentElement; } }
     function prep(row){
       if (row.getAttribute('data-cgrow') === '2') return;
@@ -1835,15 +1885,15 @@
         if (tg.textContent !== want) tg.textContent = want;   // без лишних правок, чтобы не зациклить наблюдатель
       } catch (x) {}
     }
-    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); mark2(); cards(); pal(); } }, 250); }
+    function schedule(){ clearTimeout(timer); timer = setTimeout(function(){ if (mode) { mark(); mark2(); mark3(); cards(); pal(); help(); } }, 250); }
     window.__cgSetListView = function(m){
       mode = +m || 0;
       window.__cgListMode = mode;
-      if (mode !== 1) uncard();
+      if (mode !== 1) { uncard(); var hb = document.getElementById('__cgListHelp'); if (hb) hb.remove(); }
       if (!mode) { document.documentElement.removeAttribute('data-cglv'); palClear(); css(false); if (obs) { try { obs.disconnect(); } catch (x) {} obs = null; } return; }
       css(true);
       document.documentElement.setAttribute('data-cglv', String(mode));
-      mark(); mark2(); cards(); pal();
+      mark(); mark2(); mark3(); cards(); pal(); setTimeout(help, 1500);
       if (!obs) { try { obs = new MutationObserver(schedule); obs.observe(document.body || document.documentElement, { childList: true, subtree: true }); } catch (x) {} }
       setTimeout(dump, 600);
     };
@@ -2474,7 +2524,8 @@
     var out = [];
     try {
       var rows = [].slice.call(document.querySelectorAll('[data-cgrow]')).filter(vis);
-      if (!rows.length) {
+      if (!rows.length || rows.some(function(r){ return (txt(r).match(/(Nr|№|No)\.?:/g) || []).length > 1; })) {
+        rows = [];
         var nrs = [], all = document.querySelectorAll('span,div,td,small,b,label,p');
         for (var i = 0; i < all.length; i++) {
           var e = all[i], o = '';
@@ -2504,11 +2555,140 @@
         var bc = (t.replace(art, ' ').match(/(?:^|[^\d])(\d{13}|\d{14}|\d{12}|\d{8})(?!\d)/) || [])[1] || '';
         var q = (t.match(/(\d+(?:[.,]\d+)?)\s*Stck\s+Wareneingang\s+zugeordnet/i) || t.match(/(\d+(?:[.,]\d+)?)\s*Stck\s+in\s+Wareneing/i) || t.match(/(\d+(?:[.,]\d+)?)\s*Stck\s+Wareneingang\s+erledigt/i) || t.match(/(\d+(?:[.,]\d+)?)\s*Stck/i) || [])[1] || '';
         var mhd = (t.match(/MHD:\s*(\d{2}\.\d{2}\.\d{4})/) || [])[1] || '';
-        if (name || bc) out.push({ article: art, name: name, barcode: bc, qty: q, expiry: mhd });
+        if (name || bc) out.push({ el: r, article: art, name: name, barcode: bc, qty: q, expiry: mhd });
       });
     } catch (x) {}
-    return out.slice(0, 200);
+    return out.slice(0, 1000);
   }
+
+  // ---------- товары окна со всех страниц списка (10 / 20 / 50 на странице) ----------
+  var seen = {}, seenSig = '', walkedSig = '', walking = false;
+  function docNo(){
+    var d = /(?:Nummer|Номер|Bestellung)\s*:?\s*(EB\d{7}(?:-\d+)?)/i.exec(document.body.innerText || '');
+    return d ? d[1].toUpperCase() : '';
+  }
+  function totalRows(){
+    var m = /(?:von|из)\s*(\d+)\s*(?:ergebnis|результат)/i.exec(document.body.innerText || '');
+    return m ? +m[1] : 0;
+  }
+  // ---------- палеты: слева код (любые цифры или надпись), справа её товары ----------
+  var RX_STRAT = /^(Effektive Strategie|Эффективная стратегия|Effective strategy)/i;
+  var RX_NR = /(Nr|№|No)\.?:/;
+  function ownText(e){
+    var o = '';
+    for (var i = 0; i < e.childNodes.length; i++) if (e.childNodes[i].nodeType === 3) o += e.childNodes[i].nodeValue;
+    return o.trim();
+  }
+  function isGreen(c){
+    var m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)(?:[ ,\/]+([\d.]+))?/.exec(c || '');
+    return !!m && !(m[4] !== undefined && +m[4] < 0.1) && +m[2] > +m[1] + 12 && +m[2] > +m[3] + 8;
+  }
+  function pallets(){
+    var out = [];
+    [].forEach.call(document.querySelectorAll('span,div,td,small,b,label,p'), function(e){
+      if (!RX_STRAT.test(ownText(e)) || !vis(e)) return;
+      var cell = e;
+      while (cell.parentElement && cell.parentElement !== document.body && !RX_NR.test(cell.parentElement.textContent)) cell = cell.parentElement;
+      var code = (cell.innerText || cell.textContent || '').split('\n').map(function(s){ return s.trim(); }).filter(Boolean)[0] || '';
+      var green = [cell].concat([].slice.call(cell.querySelectorAll('*'))).some(function(x){
+        if (x.closest('button,a.btn,input')) return false;
+        var s = getComputedStyle(x);
+        return isGreen(s.backgroundColor) || (!!ownText(x) && isGreen(s.color));
+      });
+      out.push({ el: cell, code: code, green: green });
+    });
+    return out;
+  }
+  var colors = {};   // код палеты → зелёная ли она
+
+  // запоминаем то, что сейчас на экране; другая запись или другое число позиций — считаем заново
+  function collect(){
+    var sig = docNo() + '|' + totalRows();
+    if (sig !== seenSig) { seen = {}; colors = {}; seenSig = sig; }
+    var now = {};
+    var pals = pallets();
+    pals.forEach(function(p){ colors[p.code] = p.green; });
+    scrapeRows().forEach(function(r){
+      // товар принадлежит последней палете, стоящей перед ним
+      r.pallet = '';
+      // сравниваем по метке «Nr»: блок единственного товара палеты может включать и саму ячейку палеты
+      var mark = [].filter.call(r.el.querySelectorAll('span,div,td,small,b,label,p'), function(x){ return /^(Nr|№|No)\.?:?$/.test(ownText(x)); })[0] || r.el;
+      pals.forEach(function(p){ if (p.el.compareDocumentPosition(mark) & 4) r.pallet = p.code; });
+      delete r.el;
+      var k = [r.pallet, r.article, r.barcode, r.name, r.expiry].join('|');
+      (now[k] = now[k] || []).push(r);
+    });
+    for (var k in now) seen[k] = now[k];
+  }
+  function allRows(){
+    var out = [];
+    for (var k in seen) out = out.concat(seen[k]);
+    return out;
+  }
+  function loaded(){ return Object.keys(colors).length || allRows().length; }
+  function pager(marks){
+    var els = document.querySelectorAll('.pagination a,.pagination button,.pagination li,.page-link,[class*=paginat] a,[class*=paginat] button');
+    for (var i = 0; i < els.length; i++) {
+      var e = els[i], label = txt(e) || e.getAttribute('aria-label') || '';
+      if (marks.test(label) && vis(e) && !e.closest('.disabled,[disabled],[aria-disabled=true]')) return e;
+    }
+    return null;
+  }
+  // один раз пролистываем все страницы (только «‹ ›», кнопку Buchen не трогаем) и возвращаемся на первую
+  function walk(){
+    if (walking || !document.body || document.querySelector('.modal.show,.modal.in')) return;
+    var btn = [].slice.call(document.querySelectorAll('button,a,[role=button]')).filter(function(e){ return vis(e) && /^(buchen|провести|проводить)$/i.test(txt(e)); })[0];
+    if (!btn) return;
+    collect();
+    if (walkedSig === seenSig || !totalRows() || loaded() >= totalRows()) return;
+    var first = pager(/^(«|first|1)$/i);
+    if (!first && !pager(/^(›|>|next|weiter)$/i)) return;
+    walkedSig = seenSig;
+    readPages(function(){});
+  }
+  function readPages(done){
+    var first = pager(/^(«|first|1)$/i);
+    walking = true;
+    if (first) first.click();
+    var steps = 0;
+    setTimeout(function step(){
+      collect();
+      var next = pager(/^(›|>|next|weiter)$/i);
+      if (next && loaded() < totalRows() && ++steps < 100) { next.click(); setTimeout(step, 1200); return; }
+      var back = pager(/^(«|first|1)$/i);
+      if (back) back.click();
+      walking = false;
+      done();
+    }, first ? 1200 : 0);
+  }
+  setInterval(function(){ try { if (!walking) walk(); } catch (x) {} }, 1500);
+
+  var KEY = '__cgPallets';
+  function load(){ try { return JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (x) { return null; } }
+  function save(v){ try { sessionStorage.setItem(KEY, JSON.stringify(v)); } catch (x) {} }
+  // записываем только палеты, которые были не зелёными и стали зелёными
+  function checkPallets(){
+    var p = load();
+    if (!p || p.done || walking) return;
+    var turned = function(q){ return p.before[q.code] === false && q.green; };
+    if (Date.now() - p.at > 60000) { p.done = true; save(p); return; }
+    if (!pallets().some(turned)) return;
+    p.done = true; save(p);
+    setTimeout(function(){
+      seenSig = '';
+      readPages(function(){
+        var rows = allRows().filter(function(r){ return turned({ code: r.pallet, green: colors[r.pallet] }); });
+        if (!rows.length) return;
+        try {
+          window.WmsBridge.buchenDoc(p.doc);
+          window.WmsBridge.buchenItems(JSON.stringify({ strict: true, complete: true, rows: rows }));
+          window.WmsBridge.buchenClick(rows.length);
+          window.WmsBridge.posted('Wareneingang gebucht');
+        } catch (x) {}
+      });
+    }, 2000);
+  }
+  setInterval(function(){ try { checkPallets(); } catch (x) {} }, 1000);
 
   document.addEventListener('click', function(ev){
     try {
@@ -2522,6 +2702,13 @@
       }
       // «Провести» / Buchen: запоминаем, сколько позиций на странице (приложение дополнит своими цифрами)
       if (/(^|\s)(buchen|провести|проводить)(\s|$|\()/i.test(t)) {
+        collect();
+        if (Object.keys(colors).length) {   // окно с палетами: запись только после смены цвета
+          var d = /EB\d{7}/.exec(docNo());
+          save({ at: Date.now(), doc: d ? d[0] : '', before: JSON.parse(JSON.stringify(colors)) });
+          return;
+        }
+        save(null);
         var nrows = 0;
         try { nrows = [].slice.call(document.querySelectorAll('table tbody tr')).filter(vis).length; } catch (x) {}
         // позиции страницы: артикул, название, штрих-код, количество, срок годности (если окно приёма в приложении пустое)
@@ -2530,7 +2717,10 @@
           var doc = /(?:Nummer|Номер|Bestellung)\s*:?\s*(EB\d{7})/i.exec(page);
           window.WmsBridge.buchenDoc(doc ? doc[1].toUpperCase() : '');
         } catch (x) {}
-        try { window.WmsBridge.buchenItems(JSON.stringify(scrapeRows())); } catch (x) {}
+        try {
+          var list = allRows();
+          window.WmsBridge.buchenItems(JSON.stringify({ complete: list.length > 0 && list.length >= totalRows(), rows: list }));
+        } catch (x) {}
         try { window.WmsBridge.buchenClick(nrows); } catch (x) {}
       }
     } catch (x) {}
@@ -2570,7 +2760,7 @@
           var t = txt(e).replace(/^[\s×✕✖]+/, '').replace(/[\s×✕✖]+$/, '').trim();
           var k = kindOf(e);
           // успех «Провести» запоминаем всегда, даже если вспомогательные уведомления выключены
-          if (t && t.length <= 200 && k === 'ok' && RX_OK.test(t)) { try { window.WmsBridge.posted(t); } catch (x) {} }
+          if (t && t.length <= 200 && k === 'ok' && RX_OK.test(t) && !(load() && Date.now() - load().at < 90000)) { try { window.WmsBridge.posted(t); } catch (x) {} }
           // вспомогательные уведомления приложения выключены — сайт показывает свои сообщения как есть
           try { if (window.WmsBridge.noticesOn && !window.WmsBridge.noticesOn()) return; } catch (x) {}
           if (k === 'err') return;   // красные уведомления приложение не трогает и не показывает

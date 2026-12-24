@@ -333,6 +333,13 @@ class CgBridge {
     @JavascriptInterface
     fun listViewMode(): Int = listMode
 
+    /** Кнопка «скопировать разметку» на странице (список не перестроился). */
+    @JavascriptInterface
+    fun copyText(text: String) {
+        if (quiet) return
+        main.post { CoglasWeb.copyText(text) }
+    }
+
     /** Итог открытия пункта меню System: "ok" или текст ошибки. */
     @JavascriptInterface
     fun menuResult(msg: String) {
@@ -469,6 +476,13 @@ object CoglasWeb {
         CoglasTr.setNotices(ctx, on)
         appNotices = on
         bridge.noticesNative = on
+    }
+
+    fun copyText(text: String) {
+        val c = appCtx ?: return
+        val cm = c.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("LagerApp", text))
+        android.widget.Toast.makeText(c, "Разметка скопирована — вставьте её в чат", android.widget.Toast.LENGTH_LONG).show()
     }
 
     fun setListView(ctx: Context, v: Int) {
