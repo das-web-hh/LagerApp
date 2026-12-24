@@ -187,7 +187,7 @@ fun IncomingChoiceDialog(f: IncomingFile) {
                     Text("Автоприём")
                 }
                 OutlinedButton(onClick = { Incoming.start(ctx, f, "name") }, modifier = Modifier.fillMaxWidth()) {
-                    Text("По накладной")
+                    Text("Приём по имени")
                 }
                 OutlinedButton(
                     onClick = {

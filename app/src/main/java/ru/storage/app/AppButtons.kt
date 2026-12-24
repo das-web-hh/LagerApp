@@ -21,7 +21,7 @@ object AppButtons {
     val all: List<AppButton> = listOf(
         AppButton("problem", "Товары с проблемами", BtnIcons.Problem, "sec", "Проблемные товары", 0),
         AppButton("manual", "Приём товаров", BtnIcons.Receive, "sec", "Ручной", 0),
-        AppButton("byname", "По накладной", BtnIcons.ByInvoice, "old", "По наименованию", 0,
+        AppButton("byname", "Приём по имени", BtnIcons.ByInvoice, "old", "По наименованию", 0,
             count = { AutoReceiveHolder.jobs.count { it.nameMode && !it.saved } }),
         AppButton("worktime", "Рабочее время", BtnIcons.Clock, "sec", "Рабочее время", 0),
         AppButton("coglas", "Сайт", BtnIcons.Pin, "sec", "COGLAS", 1, pre = { CoglasWeb.pendingMenu = null }),
