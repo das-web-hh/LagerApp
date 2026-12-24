@@ -514,6 +514,7 @@ fun NameReceiveHub(onBack: () -> Unit) {
             }
         }
 
+        AdminBatches()
         val jobs = AutoReceiveHolder.jobs.filter { it.nameMode }
         if (jobs.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))

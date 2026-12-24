@@ -44,9 +44,7 @@ object Handoff {
             dn to job.docHash()
         }
         o.put("dn", extra.first).put("h", extra.second).put("hf", me.login).remove("path")
-        val bytes = ByteArrayOutputStream()
-        GZIPOutputStream(bytes).use { it.write(o.toString().toByteArray()) }
-        val chunks = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP).chunked(1700)
+        val chunks = pack(o.toString()).chunked(1700)
         if (chunks.size > 20) return "Партия слишком большая для передачи"
         val id = UUID.randomUUID().toString()
         val title = job.sender.takeIf { it.isNotBlank() && it != "none" } ?: job.file.name
@@ -54,29 +52,50 @@ object Handoff {
             val head = "📦 Задача «Приём по имени»: ${title.take(60)} · позиций ${job.items.size}"
             if (!Chat.send(me, peer, "$head\n#H:$id:${i + 1}/${chunks.size}:$c")) return "Чат не принял сообщение"
         }
+        job.sent = true
+        BatchSync.mark(job, "sent", "${me.name} передал: ${peer.name}")
         AutoReceiveHolder.remove(job) // чтобы одну поставку не сохранили дважды
         return null
     }
 
-    fun accept(ctx: Context, me: AppUser, peer: AppUser, id: String): String? {
-        if (isTaken(id)) return "Задачу уже приняли"
+    fun pack(text: String): String {
+        val bytes = ByteArrayOutputStream()
+        GZIPOutputStream(bytes).use { it.write(text.toByteArray()) }
+        return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+    }
+
+    fun unpack(data: String): String =
+        GZIPInputStream(ByteArrayInputStream(Base64.decode(data, Base64.NO_WRAP))).use { String(it.readBytes()) }
+
+    /** Открыть партию из снимка на этом телефоне. */
+    fun open(ctx: Context, o: JSONObject): AutoJob {
+        val app = ctx.applicationContext
+        val bid = o.optString("bid")
+        AutoReceiveHolder.jobs.firstOrNull { it.bid == bid }?.let { return it }
+        val name = o.getString("name").replace('/', '_')
+        val id = bid.ifEmpty { UUID.randomUUID().toString() }
+        val file = File(app.filesDir, "handoff/$id/$name")
+        file.parentFile?.mkdirs()
+        file.writeText(o.optString("h")) // вместо накладной: она уже на Диске у отправителя
+        val job = AutoJob(app, IncomingFile(name, file.path, o.optString("dn")), true)
+        job.applyDraft(o)
+        job.draftId = id
+        AutoReceiveHolder.jobs.add(job)
+        job.flushDraft()
+        return job
+    }
+
+    /** again — восстановить уже принятую (потерянную) задачу из сообщений чата. */
+    fun accept(ctx: Context, me: AppUser, peer: AppUser, id: String, again: Boolean = false): String? {
+        if (isTaken(id) && !again) return "Задачу уже приняли"
         val parts = Live.msgs.mapNotNull { match(it.text) }.filter { it.groupValues[1] == id }
             .associate { it.groupValues[2].toInt() to it.groupValues[4] }
         val total = Live.msgs.mapNotNull { match(it.text) }.firstOrNull { it.groupValues[1] == id }?.groupValues?.get(3)?.toInt()
         if (total == null || parts.size < total) return "Задача ещё не дошла полностью"
         return try {
-            val raw = Base64.decode((1..total).joinToString("") { parts.getValue(it) }, Base64.NO_WRAP)
-            val o = JSONObject(GZIPInputStream(ByteArrayInputStream(raw)).use { String(it.readBytes()) })
-            val app = ctx.applicationContext
-            val name = o.getString("name").replace('/', '_')
-            val file = File(app.filesDir, "handoff/$id/$name")
-            file.parentFile?.mkdirs()
-            file.writeText(o.optString("h")) // вместо накладной: она уже на Диске у отправителя
-            val job = AutoJob(app, IncomingFile(name, file.path, o.optString("dn")), true)
-            job.applyDraft(o)
-            job.draftId = id
-            AutoReceiveHolder.jobs.add(job)
-            job.flushDraft()
+            val o = JSONObject(unpack((1..total).joinToString("") { parts.getValue(it) }))
+            val job = open(ctx, o)
+            BatchSync.mark(job, "counting", if (again) "восстановил из чата: ${me.name}" else "принял: ${me.name}")
             Chat.send(me, peer, TAKEN + id)
             null
         } catch (e: Exception) {
@@ -87,6 +106,7 @@ object Handoff {
     /** Партия сохранена тем, кому её передали: отправителю приходит, кто доделал. */
     fun finished(job: AutoJob) {
         val me = Session.user ?: return
+        BatchSync.mark(job, "saved", "сохранил в базу: ${me.name}")
         val from = Live.users.firstOrNull { it.login == job.handFrom && it.login != me.login } ?: return
         Chat.send(me, from, "🏁 Задачу «Приём по имени» доделал: ${me.name} (${job.file.name.take(80)})")
     }
@@ -139,11 +159,11 @@ fun HandoffCard(m: ChatMsg, part: MatchResult, me: AppUser, peer: AppUser) {
             Text(m.text.substringBefore('\n'))
             Button(
                 onClick = {
-                    val err = Handoff.accept(ctx, me, peer, id)
+                    val err = Handoff.accept(ctx, me, peer, id, again = taken)
                     Toast.makeText(ctx.applicationContext, err ?: "Задача в «Приём по имени»", Toast.LENGTH_LONG).show()
                 },
-                enabled = !taken
-            ) { Text(if (taken) "Принято" else if (m.from == me.login) "Вернуть себе" else "Принять") }
+                enabled = !taken || m.from == me.login || me.isAdmin
+            ) { Text(if (taken && (m.from == me.login || me.isAdmin)) "Восстановить" else if (taken) "Принято" else if (m.from == me.login) "Вернуть себе" else "Принять") }
         }
     }
 }

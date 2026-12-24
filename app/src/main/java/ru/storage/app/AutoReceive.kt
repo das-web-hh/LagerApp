@@ -274,6 +274,12 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
     private var hashCache: String? = null
     /** Логин того, кто передал партию через чат; "" — своя. */
     var handFrom = ""
+    /** Номер партии в общей базе и кто её создал. */
+    var bid: String = UUID.randomUUID().toString()
+    var createdBy = ""
+    var createdByName = ""
+    /** Партия отправлена коллеге: при удалении из списка не помечать «удалена». */
+    var sent = false
 
     /** SHA-256 файла накладной (считается один раз). Вызывать не в главном потоке. */
     fun docHash(): String = hashCache ?: InvoiceCheck.sha256(File(file.path)).also { hashCache = it }
@@ -881,7 +887,7 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         return JSONObject().put("v", 1).put("id", draftId).put("name", file.name).put("path", file.path).put("dn", file.driveName)
             .put("nameMode", nameMode).put("step", step).put("sender", sender).put("order", order)
             .put("truck", truck).put("trailer", trailer)
-            .put("stamp", stamp).put("hf", handFrom).put("h", hashCache.orEmpty()).put("pagesOk", pg).put("items", arr).toString()
+            .put("stamp", stamp).put("hf", handFrom).put("bid", bid).put("cb", createdBy).put("cbn", createdByName).put("h", hashCache.orEmpty()).put("pagesOk", pg).put("items", arr).toString()
     }
 
     /** Записать черновик сразу (при сворачивании приложения). */
@@ -902,6 +908,9 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         trailer = o.optString("trailer")
         stamp = o.optString("stamp", stamp)
         handFrom = o.optString("hf")
+        o.optString("bid").takeIf { it.isNotEmpty() }?.let { bid = it }
+        createdBy = o.optString("cb")
+        createdByName = o.optString("cbn")
         o.optString("h").takeIf { it.isNotEmpty() }?.let { hashCache = it }
         step = o.optInt("step", 0)
         val arr = o.optJSONArray("items") ?: JSONArray()
@@ -1206,6 +1215,7 @@ object AutoReceiveHolder {
     }
 
     fun remove(job: AutoJob) {
+        if (!job.saved && !job.sent) BatchSync.mark(job, "removed", "удалена из списка: ${Session.user?.name.orEmpty()}")
         job.removed = true
         AutoDraft.delete(job.appContext, job.draftId)
         jobs.remove(job)
@@ -2003,7 +2013,8 @@ fun AutoReceiveScreen(f: IncomingFile, receiver: String, mode: String, onClose: 
     }
 
     BackHandler(onBack = onClose)
-    val ready = AiCfg.ready(ctx) || job.isExcel
+    // уже распознанную партию (например переданную коллегой) можно считать и без ключа ИИ
+    val ready = AiCfg.ready(ctx) || job.isExcel || job.items.isNotEmpty()
     var checked by remember(f.path) { mutableStateOf(false) }
     var dup by remember(f.path) { mutableStateOf<Dup?>(null) }
     var forced by remember(f.path) { mutableStateOf(false) }

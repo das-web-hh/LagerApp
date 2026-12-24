@@ -143,6 +143,15 @@ service cloud.firestore {
 
     // Чат: писать от своего имени, только текст ≤ 2000 символов, время ставит сервер.
     // Править: администратор — всегда; автор — своё сообщение в течение 3 минут. Удалять — только администратор.
+    // копии партий «Приём по имени»: видно сотрудникам, писать может тот, у кого партия, и админ
+    match /batches/{id} {
+      allow read: if isCurrent();
+      allow create: if isCurrent() && request.resource.data.holder == me();
+      allow update: if isAdmin()
+        || (isCurrent() && (resource.data.holder == me() || request.resource.data.holder == me()));
+      allow delete: if isAdmin();
+    }
+
     match /chat/{id} {
       allow read: if isCurrent();
       allow create: if isCurrent()

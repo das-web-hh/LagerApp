@@ -95,6 +95,7 @@ class MainActivity : FragmentActivity() {
         ScanSounds.init(applicationContext)
         // списки «Приём по имени» / «Автоприём», которые не успели сохранить, возвращаются с телефона
         try { AutoReceiveHolder.restore(applicationContext) } catch (e: Exception) { }
+        BatchSync.start()
         // сеансы «Приём вручную» тоже возвращаются с телефона
         try { ManualHolder.restore(applicationContext) } catch (e: Exception) { }
         // открытая партия возвращается на экран, даже если систему выгрузила приложение из памяти
