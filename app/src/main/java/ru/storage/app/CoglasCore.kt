@@ -153,6 +153,13 @@ class CgBridge {
     @JavascriptInterface
     fun restoring(): Boolean = !quiet && System.currentTimeMillis() < CoglasWeb.restoreUntil
 
+    /** Скан на сайте: по коду найдено несколько позиций. Отметки ждут, пока человек выберет сам и нажмёт ▶. */
+    @JavascriptInterface
+    fun scanMany(code: String, total: Int) {
+        if (quiet) return
+        main.post { ScanMarker.pause("По коду $code найдено позиций: $total. Отметьте нужные и нажмите ▶.") }
+    }
+
     /** Пользователь сам поставил или снял галочку у позиции: запоминаем для «Продолжить подсчёт». */
     @JavascriptInterface
     fun manualMark(rec: String, key: String, name: String, on: Boolean) {
@@ -415,6 +422,7 @@ object CoglasWeb {
     var buchenStep by mutableIntStateOf(0)
     fun buchenArrowTap(ctx: Context) {
         val w = web ?: return
+        if (ScanMarker.paused) { siteToast("Сначала отметьте позиции и нажмите ▶"); return }
         when (buchenStep) {
             0 -> {
                 w.evaluateJavascript("window.__cgBuchenArm && window.__cgBuchenArm()", null)
@@ -444,7 +452,11 @@ object CoglasWeb {
     }
 
     var dnOnPage by mutableStateOf(false)
-    fun addDeliveryNote() { web?.evaluateJavascript("window.__cgAddDn && window.__cgAddDn()", null) }
+    fun addDeliveryNote() {
+        // пока отметки на паузе, дальше не идём: часть позиций ещё не отмечена
+        if (ScanMarker.paused) { siteToast("Сначала отметьте позиции и нажмите ▶"); return }
+        web?.evaluateJavascript("window.__cgAddDn && window.__cgAddDn()", null)
+    }
     var progress by mutableIntStateOf(0)
     var canGoBack by mutableStateOf(false)
     var loadError by mutableStateOf("")

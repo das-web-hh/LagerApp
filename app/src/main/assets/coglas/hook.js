@@ -847,7 +847,7 @@
       if (verdict === 'many') {
         var cands = rowChecks().slice(0, 12).map(function(c, i){ var ci = cardInfo(c); ci.idx = i; return ci; });
         lastRes = { v: 'many', total: total(), cands: cands };
-        if (curId == null) { try { window.WmsBridge.scanVerdict(String(code), true); } catch (x) {} toast('По коду ' + code + ' найдено позиций: ' + total() + '. Галочка не поставлена.'); }
+        if (curId == null) { try { window.WmsBridge.scanVerdict(String(code), true); window.WmsBridge.scanMany(String(code), total() || cands.length); } catch (x) {} toast('По коду ' + code + ' найдено позиций: ' + total() + '. Галочка не поставлена.'); }
         return false;
       }
       if (!cb) { lastRes = { v: 'timeout' }; retryCode(code); toast('Сайт не успел найти товар по коду ' + code + ' за 30 секунд. Галочка не поставлена.'); return false; }
