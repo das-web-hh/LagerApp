@@ -138,7 +138,6 @@ object SiteIndex {
                 total = all.size
                 loadedAt = System.currentTimeMillis()
                 ready = true
-                try { CoglasWeb.siteToast("Прочитано позиций: ${all.size}") } catch (e: Exception) { }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {

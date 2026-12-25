@@ -1012,16 +1012,10 @@ object CoglasWeb {
 
     fun onRecord(id: String) {
         val c = appCtx ?: return
-        // временные подсказки для проверки окна «Продолжить подсчёт?»
-        if (id.length > 1) {
-            ScanSession.open(c, id)
-            android.widget.Toast.makeText(c, "Открыт $id: отложено позиций ${ScanSession.savedItems(id)}", android.widget.Toast.LENGTH_LONG).show()
-        } else if (id == "-") {
-            val was = ScanSession.openId
-            val n = ScanSession.items.size
-            ScanSession.close(c); OrderScan.hideBig()
-            if (was.isNotEmpty()) android.widget.Toast.makeText(c, "Закрыт $was: посчитано позиций $n", android.widget.Toast.LENGTH_LONG).show()
-        }
+        if (id.length > 1) ScanSession.open(c, id)
+        // пока висит «Продолжить подсчёт?», запись не закрываем: сайт при загрузке на миг выглядит «закрытым»,
+        // и окно пропадало раньше, чем человек успевал ответить
+        else if (id == "-" && ScanSession.resumeAsk == null) { ScanSession.close(c); OrderScan.hideBig() }
     }
 
     fun onManualMark(rec: String, key: String, name: String, on: Boolean) {

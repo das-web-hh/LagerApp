@@ -167,9 +167,16 @@ object ScanSession {
                 if (i < 0) merged.add(e) else merged[i] = merged[i].copy(count = merged[i].count + e.count)
             }
             items.clear()
-            items.addAll(merged)
+            if (own != null) {
+                // эту накладную уже считали: спрашиваем «Продолжить подсчёт?» вместе с тем, что пришло из заказа
+                archive[id] = Saved(today(), merged, manual.toList())
+                manual.clear()
+                resumeAsk = id
+            } else {
+                items.addAll(merged)
+                resumeAsk = null
+            }
             version++
-            resumeAsk = null
         } else resumeAsk = if (archive.containsKey(id)) id else null
         save(ctx)
     }

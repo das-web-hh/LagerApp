@@ -224,6 +224,8 @@
   }, 500);
   window.__cgRec = function(){
     try {
+      // накладная со своим номером (не EB…): тоже запись, её подсчёт запоминается
+      var plain = '', isNote = window.__cgScanCtx() === 'note';
       var els = document.querySelectorAll('label,span,div,td,th,dt,b,strong,p');
       for (var i = 0; i < els.length; i++) {
         var e = els[i];
@@ -235,8 +237,10 @@
           // номер Lieferschein, который человек изменил в форме создания
           var own = /^(?:nummer|номер):? ?(.+)$/.exec(txt(x));
           if (own && notes()[own[1]]) return own[1].toUpperCase();
+          if (own && isNote && !plain && /^(?=.*\d)[a-z0-9][a-z0-9\-\/_.]{2,30}$/.test(own[1])) plain = own[1].toUpperCase();
         }
       }
+      if (plain) return plain;
       var back = [].slice.call(document.querySelectorAll('.btn-back')).some(vis);
       // список заказов: номеров несколько, поля «Nummer» нет — запись закрыта, даже если есть кнопка «Назад»
       var nums = {};
