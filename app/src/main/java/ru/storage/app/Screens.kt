@@ -92,6 +92,7 @@ fun SectionDestination(name: String, prefs: Prefs, receiver: String, onBack: () 
         "Накладные" -> CoglasScreen(prefs, "notes") { onBack() }
         "Каталог товаров" -> CatalogScreen(prefs) { onBack() }
         "EAN" -> EanScreen(prefs) { onBack() }
+        "Регистр" -> RegisterScreen(prefs) { onBack() }
         "Шаблоны накладных" -> InvoiceProfilesScreen { onBack() }
         "История" -> HistoryScreen { onBack() }
         "Инфо" -> InfoScreen { onBack() }

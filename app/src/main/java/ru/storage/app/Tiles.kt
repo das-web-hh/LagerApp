@@ -1,6 +1,12 @@
 package ru.storage.app
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +35,46 @@ import androidx.compose.ui.unit.sp
 
 /** Плитка окна «Работа» / «Прочее»: count > 0 — круглая отметка с числом сверху слева. */
 class TileSpec(val title: String, val icon: ImageVector, val count: Int = 0, val onClick: () -> Unit)
+
+/** Значок кнопки окна. «COGLAS App» — движущиеся кубики, остальные — обычные неподвижные значки. */
+@Composable
+private fun TileIcon(icon: ImageVector, tint: Color, modifier: Modifier) {
+    if (icon == BtnIcons.CubeGrid) CubeGridIcon(tint, modifier)
+    else Icon(icon, contentDescription = null, tint = tint, modifier = modifier)
+}
+
+/**
+ * Кубики как при загрузке сайта: девять квадратов по очереди уменьшаются и вырастают снова —
+ * кубик «разбирается и собирается», волна идёт из левого нижнего угла в правый верхний.
+ */
+@Composable
+private fun CubeGridIcon(tint: Color, modifier: Modifier) {
+    val time by rememberInfiniteTransition(label = "cubes").animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1300, easing = LinearEasing)), label = "time"
+    )
+    Canvas(modifier) {
+        val side = size.minDimension * 0.82f
+        val cell = side / 3f
+        val left = (size.width - side) / 2f
+        val top = (size.height - side) / 2f
+        for (row in 0..2) for (col in 0..2) {
+            // сдвиг по фазе: левый нижний квадрат начинает первым
+            val phase = (time - (col + 2 - row) * 0.1f / 1.3f + 1f) % 1f
+            val scale = when {
+                phase < 0.35f -> 1f - phase / 0.35f
+                phase < 0.7f -> (phase - 0.35f) / 0.35f
+                else -> 1f
+            }
+            val s = cell * 0.9f * scale
+            drawRect(
+                tint,
+                topLeft = Offset(left + col * cell + (cell - s) / 2f, top + row * cell + (cell - s) / 2f),
+                size = Size(s, s)
+            )
+        }
+    }
+}
 
 @Composable
 private fun Tile(t: TileSpec, modifier: Modifier) {
@@ -40,8 +88,8 @@ private fun Tile(t: TileSpec, modifier: Modifier) {
     ) {
         Box(Modifier.fillMaxSize().clip(shape)) {
             // бледная картинка справа, часть которой уходит за край плитки
-            Icon(
-                t.icon, contentDescription = null,
+            TileIcon(
+                t.icon,
                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                 modifier = Modifier.size(78.dp).align(Alignment.CenterEnd).offset(x = 18.dp)
             )
@@ -102,7 +150,7 @@ private fun TileListRow(t: TileSpec) {
         Modifier.fillMaxWidth().clickable(onClick = t.onClick).padding(horizontal = 4.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(t.icon, contentDescription = null, tint = Color(0xFF7D838C), modifier = Modifier.size(44.dp))
+        TileIcon(t.icon, tint = Color(0xFF7D838C), modifier = Modifier.size(44.dp))
         Spacer(Modifier.width(22.dp))
         Text(
             t.title, Modifier.weight(1f),

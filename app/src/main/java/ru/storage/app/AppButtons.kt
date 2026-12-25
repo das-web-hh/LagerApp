@@ -24,24 +24,24 @@ object AppButtons {
         AppButton("byname", "Приём по имени", BtnIcons.ByInvoice, "old", "По наименованию", 0,
             count = { AutoReceiveHolder.jobs.count { it.nameMode && !it.saved } }),
         AppButton("worktime", "Рабочее время", BtnIcons.Clock, "sec", "Рабочее время", 0),
-        AppButton("coglas", "Сайт", BtnIcons.Pin, "sec", "COGLAS", 1, pre = { CoglasWeb.pendingMenu = null }),
         AppButton("orders", "Заказы", BtnIcons.Bag, "sec", "Заказы", 1),
         AppButton("notes", "Накладные", BtnIcons.Doc, "sec", "Накладные", 1),
         AppButton("auto", "Автоприём", BtnIcons.Auto, "old", "Автоприём", 1,
             count = { AutoReceiveHolder.jobs.count { !it.nameMode && !it.saved } }),
         AppButton("invbw", "Инвентарь B-Ware", BtnIcons.Shelf, "old", "Инвентарь B-Ware", 1),
         AppButton("recbw", "Приём B-Ware", BtnIcons.ReceiveBW, "old", "Приём B-Ware", 1),
-        AppButton("coglasapp", "COGLAS App", BtnIcons.PhonePin, "old", "CoglasApp", 1, admin = true),
+        AppButton("coglasapp", "COGLAS App", BtnIcons.CubeGrid, "old", "CoglasApp", 1, admin = true),
         AppButton("inv", "Инвентаризация", BtnIcons.Clipboard, "old", "Инвентаризация", 1),
         AppButton("send", "Отправка", BtnIcons.Truck, "old", "Отправка", 1),
         AppButton("unload", "Выгрузка", BtnIcons.Unload, "old", "Выгрузка", 1),
         AppButton("batches", "Партии", BtnIcons.Layers, "sec", "Партии", 1),
         AppButton("assembly", "Сборка", BtnIcons.CartBox, "sec", "Сборка", 1),
-        AppButton("ios", "Списки с iPhone", BtnIcons.PhoneList, "sec", "Списки с iPhone", 1),
+        AppButton("ios", "WMS сервис", BtnIcons.PhoneList, "sec", "Списки с iPhone", 1),
         AppButton("invreport", "Отчёт инвентаризации", BtnIcons.Report, "sec", "Отчёт инвентаризации", 1, admin = true),
         AppButton("templates", "Шаблоны накладных", BtnIcons.Template, "sec", "Шаблоны накладных", 1, count = { InvoiceProfiles.newCount }),
         AppButton("catalog", "Каталог товаров", BtnIcons.Grid, "sec", "Каталог товаров", 1),
         AppButton("ean", "EAN", BtnIcons.Barcode, "sec", "EAN", 1),
+        AppButton("register", "Регистр", BtnIcons.Register, "sec", "Регистр", 1),
         AppButton("history", "История", BtnIcons.History, "sec", "История", 1),
         AppButton("info", "Инфо", BtnIcons.Info, "sec", "Инфо", 1),
         AppButton("journal", "Журнал", BtnIcons.Journal, "sec", "Журнал", 1),
@@ -132,7 +132,11 @@ object AppButtons {
     /** Плитки окна: кнопки, которые стоят в этом окне (0 — «Работа», 1 — «Прочее»). */
     fun tiles(c: Context, home: Int, open: (AppButton) -> Unit): List<TileSpec> {
         return inWindow(c, home)
-            .map { b -> TileSpec(b.title, b.icon, b.count()) { open(b) } }
+            .map { b ->
+                // включённый «Регистр» виден прямо на кнопке (version — чтобы кнопка обновлялась после изменения у других)
+                val on = b.id == "register" && Register.version >= 0 && Register.isActive(c)
+                TileSpec(if (on) "${b.title} · вкл" else b.title, b.icon, b.count()) { open(b) }
+            }
     }
 
     /** Открыть кнопку в окне «Работа». */
