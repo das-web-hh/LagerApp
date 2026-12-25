@@ -299,6 +299,34 @@ private suspend fun bwPrintAndSave(ctx: Context, jobName: String, receiver: Stri
 private suspend fun bwQr(ctx: Context, code: String, photos: List<String>): String =
     PhotoQr.html(ctx, code, photos, force = true, tag = "#$BW_QR_PREFIX$code")
 
+/** Кнопка «Поделиться»: тот же документ (с фото и QR) PDF-файлом в мессенджер, почту и т. п. */
+private suspend fun bwShare(ctx: Context, jobName: String, receiver: String, stamp: Long, readyQr: String) {
+    val h = BWareHolder
+    val app = ctx.applicationContext
+    try {
+        val code = h.ensureCode()
+        val qr = readyQr.ifBlank { bwQr(app, code, h.photos.toList()) }
+        val html = bwareHtml(receiver, stamp, bwPhotosHtml(app, h.photos.toList()), qr)
+        val pdf = HtmlPdf.render(app, html) ?: throw RuntimeException("не удалось создать PDF")
+        val file = withContext(Dispatchers.IO) {
+            val dir = java.io.File(app.cacheDir, "export").apply { mkdirs() }
+            java.io.File(dir, "${jobName.take(60)}.pdf").apply { writeBytes(pdf) }
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("", uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(android.content.Intent.createChooser(send, "Поделиться документом"))
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        bwToast(app, "Не удалось поделиться: ${e.message ?: e.javaClass.simpleName}")
+    }
+}
+
 /** Невысокое поле ввода без рамки: подсказка внутри, заглавные буквы для номеров. */
 @Composable
 fun CompactField(
@@ -1198,22 +1226,32 @@ private fun BWarePreview(receiver: String, onDone: () -> Unit) {
         }
         HtmlPreview(html, Modifier.weight(1f).fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        Button(
-            enabled = !busy && ready != null,
-            onClick = {
-                val name = "BWare_" + (h.order.ifBlank { h.sender }.ifBlank { "приём" })
-                    .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
-                busy = true
-                scope.launch {
-                    try {
-                        bwPrintAndSave(ctx, name, receiver, stamp, ready?.second.orEmpty())
-                    } finally {
-                        busy = false
-                    }
+        fun jobName() = "BWare_" + (h.order.ifBlank { h.sender }.ifBlank { "приём" })
+            .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
+        fun run(action: suspend (String) -> Unit) {
+            busy = true
+            scope.launch {
+                try {
+                    action(jobName())
+                } finally {
+                    busy = false
                 }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (busy || ready == null) "Подготовка…" else "🖨 Печать и сохранить на Диск") }
+            }
+        }
+        val enabled = !busy && ready != null
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = enabled,
+                onClick = { run { bwPrintAndSave(ctx, it, receiver, stamp, ready?.second.orEmpty()) } },
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 8.dp)
+            ) { Text(if (busy || ready == null) "Подготовка…" else "🖨 Печать и сохранить") }
+            OutlinedButton(
+                enabled = enabled,
+                onClick = { run { bwShare(ctx, it, receiver, stamp, ready?.second.orEmpty()) } },
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) { Text("Поделиться") }
+        }
         TextButton(onClick = { h.step = 0; onDone() }, modifier = Modifier.fillMaxWidth()) {
             Text("Готово — в список")
         }
