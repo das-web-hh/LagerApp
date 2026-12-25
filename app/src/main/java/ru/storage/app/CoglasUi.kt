@@ -484,15 +484,6 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             onSearch = { st.receiveSearchTick++ },
             receiveScan = if (tab == 0 && st.receiveOpen && st.receiveStep == 0) ({ st.receiveScanTick++ }) else null
         )
-        if (tab == 1) Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            Text("Поиск сверху", fontSize = 13.sp)
-            Spacer(Modifier.width(8.dp))
-            androidx.compose.material3.Switch(checked = CoglasWeb.searchTop, onCheckedChange = { CoglasWeb.switchSearchTop(ctx, it) })
-        }
         if (tab == 1 && CoglasWeb.progress in 1..99) {
             LinearProgressIndicator(progress = { CoglasWeb.progress / 100f }, modifier = Modifier.fillMaxWidth())
         } else if (tab == 1 && CoglasWeb.trOn && CoglasWeb.trBusy > 0) {
@@ -584,7 +575,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 }
             }
 
-            if (tab == 1 && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
+            if (tab == 1 && !CoglasWeb.fabs && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
                 MoveAllFab(Modifier.align(Alignment.TopEnd))
             }
 
@@ -1385,6 +1376,22 @@ private fun SettingsTab(admin: Boolean, goSite: () -> Unit) {
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Поиск сверху", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Включено: сайт прокручивается так, чтобы поле поиска было наверху экрана. Выключено: сайт как есть.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(checked = CoglasWeb.searchTop, onCheckedChange = { CoglasWeb.switchSearchTop(ctx, it) })
+            }
+        }
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1550,23 +1557,64 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
         // ещё одна «→» — на окне с кнопкой «Buchen»
         val dn = CoglasWeb.dnOnPage
         val buchen = CoglasWeb.buchenOnPage
-        // оранжевая «Скан» стоит между «←» и «→»
-        val next: (@Composable () -> Unit)? = if (showScan || dn || buchen) ({
-            if (showScan) Surface(
-                onClick = onScan,
-                modifier = Modifier.size(48.dp),
+        // места постоянные: «←», оранжевая «Скан», «→». Стрелки появляются и пропадают, ничего не сдвигая.
+        val next: @Composable (Modifier) -> Unit = { drag ->
+            Box(Modifier.size(48.dp)) {
+                if (showScan) Surface(
+                    onClick = onScan,
+                    modifier = drag.size(48.dp),
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                    color = Color(0xFFFFA000),
+                    contentColor = Color.Black,
+                    shadowElevation = 6.dp
+                ) { Box(contentAlignment = Alignment.Center) { Text("Скан", fontSize = 13.sp) } }
+            }
+            // вторая «→» (когда нужны обе) встаёт над первой
+            Box(Modifier.size(48.dp)) {
+                if (buchen) BuchenArrow()
+                if (dn) SiteArrow(if (buchen) Modifier.offset(y = (-56).dp) else Modifier)
+                // действия на странице нет: «→» возвращает в окно, закрытое «←»; некуда — серая
+                if (!dn && !buchen) ForwardArrow()
+            }
+        }
+        // «Переместить всё»: постоянное место над «←» и «Скан», правая колонка остаётся для стрелок
+        val above: (@Composable () -> Unit)? = if (MoveAll.visible && buchen) ({
+            Surface(
+                onClick = { MoveAll.start(ctx) },
+                modifier = Modifier.size(width = 104.dp, height = 48.dp),
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
-                color = Color(0xFFFFA000),
-                contentColor = Color.Black,
+                color = MaterialTheme.colorScheme.primaryContainer,
                 shadowElevation = 6.dp
-            ) { Box(contentAlignment = Alignment.Center) { Text("Скан", fontSize = 13.sp) } }
-            if (buchen) BuchenArrow()
-            if (dn) SiteArrow()
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(if (MoveAll.running) "Перемещаю…" else "Переместить всё", fontSize = 12.sp, textAlign = TextAlign.Center)
+                }
+            }
         }) else null
         // под стрелками «← →»
         val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, listOf(showScan, dn, buchen).count { it }, onLongClick = onBackLong) {
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, above = above, onLongClick = onBackLong) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+        }
+    }
+}
+
+@Composable
+private fun ForwardArrow() {
+    val ctx = LocalContext.current
+    val active = SiteForward.stack.isNotEmpty() && !SiteForward.running
+    Surface(
+        onClick = { SiteForward.open(ctx) },
+        enabled = active,
+        modifier = Modifier.size(48.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.outline,
+        shadowElevation = 6.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (SiteForward.running) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Вернуться в закрытое окно")
         }
     }
 }
@@ -1638,8 +1686,8 @@ private fun MoveAllFab(modifier: Modifier) {
 @Composable
 private fun DragFab(
     sp: android.content.SharedPreferences, key: String, defX: Float, defY: Float,
-    w: Float, h: Float, onClick: () -> Unit, next: (@Composable () -> Unit)? = null, below: (@Composable () -> Unit)? = null,
-    nextCount: Int = 1,
+    w: Float, h: Float, onClick: () -> Unit, next: (@Composable (Modifier) -> Unit)? = null, below: (@Composable () -> Unit)? = null,
+    above: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
@@ -1649,11 +1697,24 @@ private fun DragFab(
     val sizePx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     val maxX = (w - sizePx).coerceAtLeast(1f)
     val maxY = (h - sizePx).coerceAtLeast(1f)
-    val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { (48 + 56 * nextCount).dp.toPx() } else sizePx
+    // ширина всегда на три кнопки, чтобы у края экрана ничего не прыгало
+    val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { 160.dp.toPx() } else sizePx
     // место под кнопкой, что висит ниже: у нижнего края стрелки чуть приподнимаются, чтобы она поместилась
-    val belowPx = if (below != null) with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() } else 0f
+    val belowPx = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
     val belowWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 220.dp.toPx() }
-    fun top() = (fy.coerceIn(0f, 1f) * maxY).coerceAtMost((maxY - belowPx).coerceAtLeast(0f))
+    // сверху всегда оставлено место под «Переместить всё», чтобы группа не сдвигалась при её появлении
+    val abovePx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+    fun top() = (fy.coerceIn(0f, 1f) * maxY).coerceAtLeast(abovePx).coerceAtMost((maxY - belowPx).coerceAtLeast(0f))
+    if (above != null) {
+        Box(
+            Modifier.offset {
+                androidx.compose.ui.unit.IntOffset(
+                    (fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - rowPx).coerceAtLeast(0f)).toInt(),
+                    (top() - abovePx).toInt()
+                )
+            }
+        ) { above() }
+    }
     if (below != null) {
         Box(
             Modifier.offset {
@@ -1664,6 +1725,15 @@ private fun DragFab(
             }
         ) { below() }
     }
+    val dragMod = Modifier.pointerInput(key, tick, maxX, maxY) {
+                detectDragGestures(
+                    onDragEnd = { sp.edit().putFloat(key + "_x", fx).putFloat(key + "_y", fy).apply() }
+                ) { change, drag ->
+                    change.consume()
+                    fx = (fx + drag.x / maxX).coerceIn(0f, 1f)
+                    fy = (fy + drag.y / maxY).coerceIn(0f, 1f)
+                }
+            }
     Row(
         Modifier.offset {
             androidx.compose.ui.unit.IntOffset(
@@ -1679,22 +1749,14 @@ private fun DragFab(
             .pointerInput(key, tick) {
                 detectTapGestures(onTap = { onClick() }, onLongPress = onLongClick?.let { long -> { _ -> long() } })
             }
-            .pointerInput(key, tick, maxX, maxY) {
-                detectDragGestures(
-                    onDragEnd = { sp.edit().putFloat(key + "_x", fx).putFloat(key + "_y", fy).apply() }
-                ) { change, drag ->
-                    change.consume()
-                    fx = (fx + drag.x / maxX).coerceIn(0f, 1f)
-                    fy = (fy + drag.y / maxY).coerceIn(0f, 1f)
-                }
-            },
+            .then(dragMod),
         shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
         shadowElevation = 6.dp
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }
-    next?.invoke()
+    next?.invoke(dragMod)
     }
 }
 

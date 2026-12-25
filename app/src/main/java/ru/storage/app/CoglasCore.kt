@@ -1466,7 +1466,7 @@ object CoglasWeb {
      */
     fun siteBack(onResult: (Boolean) -> Unit) {
         main.post {
-            runJs(SITE_BACK_JS) { r -> onResult(r == "clicked") }
+            SiteForward.remember { runJs(SITE_BACK_JS) { r -> onResult(r == "clicked") } }
         }
     }
 
