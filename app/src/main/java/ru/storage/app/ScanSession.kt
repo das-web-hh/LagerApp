@@ -37,6 +37,8 @@ object ScanSession {
     private class Saved(val day: String, val items: List<ScanEntry>, val manual: List<String> = emptyList())
     /** Артикулы позиций открытой записи, отмеченных на сайте вручную (пальцем). На количество сканов не влияют. */
     private val manual = LinkedHashSet<String>()
+    /** Названия отмеченных вручную товаров: для списка в вопросе «Продолжить подсчёт?». */
+    private val names = HashMap<String, String>()
     /** Отложенные подсчёты закрытых записей: живут до конца дня. */
     private val archive = HashMap<String, Saved>()
     /** Номер записи, по которой сейчас спрашиваем «Продолжить подсчёт?». */
@@ -100,6 +102,8 @@ object ScanSession {
                 val r = ar.getJSONObject(id)
                 if (r.optString("day") == day) archive[id] = Saved(day, fromJson(r.getJSONArray("items")), strings(r.optJSONArray("manual")))
             }
+            val nm = o.optJSONObject("names") ?: JSONObject()
+            nm.keys().forEach { names[it] = nm.getString(it) }
             val ln = o.optJSONObject("links") ?: JSONObject()
             ln.keys().forEach { links[it] = ln.getString(it) }
             // приложение запустили заново: прошлый подсчёт откладываем, при входе в заказ спросим «Продолжить?»
@@ -119,7 +123,7 @@ object ScanSession {
             val ar = JSONObject()
             archive.forEach { (id, r) -> ar.put(id, JSONObject().put("day", r.day).put("items", toJson(r.items)).put("manual", JSONArray(r.manual))) }
             val o = JSONObject().put("day", today()).put("current", current).put("items", toJson(items)).put("manual", JSONArray(manual.toList())).put("archive", ar)
-                .put("links", JSONObject(links as Map<*, *>))
+                .put("links", JSONObject(links as Map<*, *>)).put("names", JSONObject(names as Map<*, *>))
             file(ctx).writeText(o.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
         }
@@ -223,10 +227,11 @@ object ScanSession {
     }
 
     /** Галочку на позиции поставили или сняли пальцем. */
-    fun manualMark(ctx: Context, article: String, on: Boolean) {
+    fun manualMark(ctx: Context, key: String, name: String, on: Boolean) {
         load(ctx)
-        val a = article.trim()
+        val a = key.trim()
         if (current.isEmpty() || a.isEmpty()) return
+        if (on && name.isNotBlank()) names[a] = name.trim()
         val changed = if (on) manual.add(a) else manual.remove(a)
         // сняли галочку: не ставить её снова из очереди отметок
         if (!on) ScanMarker.drop(ctx, "@A:$a")
@@ -236,7 +241,12 @@ object ScanSession {
     /** Текст для вопроса «Продолжить подсчёт?»: что отложено по записи. */
     fun savedSummary(id: String): String {
         val r = archive[id] ?: return ""
-        return "Отсканировано позиций: ${r.items.size}, отмечено вручную: ${r.manual.size}."
+        val list = r.manual.joinToString("") { key ->
+            val article = key.substringBefore('\u001F')
+            val row = key.substringAfter('\u001F', "").toIntOrNull()
+            "\n✓ $article" + (if (row != null) " (строка ${row + 1})" else "") + names[key]?.let { " · $it" }.orEmpty()
+        }
+        return "Отсканировано позиций: ${r.items.size}, отмечено вручную: ${r.manual.size}." + list
     }
 
     fun hasManual(): Boolean = manual.isNotEmpty()

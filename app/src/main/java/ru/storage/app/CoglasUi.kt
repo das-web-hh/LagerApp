@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -286,7 +287,12 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { },
             title = { Text("Продолжить подсчёт?") },
-            text = { Text("Заказ $id сегодня уже считали.\n${ScanSession.savedSummary(id)}") },
+            text = {
+                // список отмеченных может быть длинным: прокручивается
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text("Заказ $id сегодня уже считали.\n${ScanSession.savedSummary(id)}")
+                }
+            },
             confirmButton = { TextButton(onClick = { ScanSession.resume(ctx) }) { Text("Продолжить") } },
             dismissButton = { TextButton(onClick = { ScanSession.startNew(ctx) }) { Text("Новый подсчёт") } }
         )

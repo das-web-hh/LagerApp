@@ -155,9 +155,9 @@ class CgBridge {
 
     /** Пользователь сам поставил или снял галочку у позиции: запоминаем для «Продолжить подсчёт». */
     @JavascriptInterface
-    fun manualMark(rec: String, article: String, on: Boolean) {
+    fun manualMark(rec: String, key: String, name: String, on: Boolean) {
         if (quiet) return
-        main.post { CoglasWeb.onManualMark(rec, article, on) }
+        main.post { CoglasWeb.onManualMark(rec, key, name, on) }
     }
 
     /** Пользователь нажал на сайте «Сбросить» / Zurücksetzen: запомненные сканы забываем. */
@@ -1012,11 +1012,11 @@ object CoglasWeb {
         }
     }
 
-    fun onManualMark(rec: String, article: String, on: Boolean) {
+    fun onManualMark(rec: String, key: String, name: String, on: Boolean) {
         val c = appCtx ?: return
         try {
             if (rec.length > 1) ScanSession.open(c, rec)
-            ScanSession.manualMark(c, article, on)
+            ScanSession.manualMark(c, key, name, on)
         } catch (e: Exception) { }
     }
 

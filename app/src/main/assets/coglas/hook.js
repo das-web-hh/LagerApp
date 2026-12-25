@@ -949,6 +949,12 @@
     // ---- отметка по списку приложения. Листы не перелистываются ----
     // До 50 позиций строка ставится сразу на странице; больше 50 — false, и приложение отдаёт код поиску самого сайта.
     function tickHere(code, art){
+      // ручная отметка одной из строк с одинаковым артикулом: «@A:артикул<разделитель>номер строки»
+      var nth = /^@A:[^\u001F]*\u001F(\d+)$/.exec(String(code));
+      if (nth) {
+        var same = rowChecks().filter(function(c){ return cardInfo(c).article.toLowerCase() === String(art).toLowerCase(); });
+        return same[+nth[1]] || null;
+      }
       var l = localMatches(code, art, false);
       return l.filter(function(c){ return !isChecked(c); })[0] || l[0] || null;
     }
@@ -1007,6 +1013,9 @@
     // ---- галочки, поставленные пальцем: приложение запоминает их для «Продолжить подсчёт» ----
     // Отметки самих скриптов сюда не попадают: перед ними нет касания экрана.
     var touched = null;
+    function sameArticle(art){
+      return rowChecks().filter(function(c){ return cardInfo(c).article.toLowerCase() === String(art).toLowerCase(); });
+    }
     function touchedRow(t){
       for (var x = t, k = 0; x && x !== document.body && k < 14; k++, x = x.parentElement) {
         var cbs = x.querySelectorAll('input[type=checkbox]');
@@ -1032,8 +1041,12 @@
             if (!cb) return;
             var on = isChecked(cb);
             if (on === t.was) return;
-            var art = cardInfo(cb).article;
-            if (art) window.WmsBridge.manualMark((window.__cgRec && window.__cgRec()) || '', art, on);
+            var ci = cardInfo(cb), art = ci.article;
+            if (!art) return;
+            // один артикул в нескольких строках: запоминаем, какая это по счёту строка
+            var same = sameArticle(art), n = same.indexOf(cb);
+            var key = same.length > 1 && n >= 0 ? art + '\u001F' + n : art;
+            window.WmsBridge.manualMark((window.__cgRec && window.__cgRec()) || '', key, ci.name, on);
           } catch (x) {}
         }, 500);
       } catch (x) {}

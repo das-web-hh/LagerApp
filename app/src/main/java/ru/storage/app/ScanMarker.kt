@@ -155,7 +155,8 @@ object ScanMarker {
         }
     }
 
-    private fun askSite(id: Int, code: String) {
+    private fun askSite(id: Int, rawCode: String) {
+        val code = rawCode.substringBefore('\u001F')   // поиск сайта номер строки не понимает
         CoglasWeb.runJs("window.__cgGtinScan ? window.__cgGtinScan($id, ${JSONObject.quote(code)}, ${JSONObject.quote(article)}) : 'nohook'") { r ->
             if (id == activeId && r != "started" && r != "ok") finish(false)
         }

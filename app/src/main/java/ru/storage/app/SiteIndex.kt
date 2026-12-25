@@ -166,7 +166,7 @@ object SiteIndex {
     fun lookup(ctx: Context, code: String, cb: (SiteIndexHit?) -> Unit) {
         if (!ready) { cb(null); return }
         val c = code.trim()
-        if (c.startsWith("@A:")) { cb(byArticleKey(c.substring(3))); return }
+        if (c.startsWith("@A:")) { cb(byArticleKey(c.substring(3).substringBefore('\u001F'))); return }
         if (c.isNotEmpty() && c.all { it.isDigit() }) {
             val h = hit(byGtin[normG(c)])
             if (h != null) { cb(h); return }
