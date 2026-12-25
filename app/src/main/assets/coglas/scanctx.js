@@ -29,7 +29,12 @@
         if (RX_NOTE.test(t)) note = true;
         else if (RX_ORDER.test(t)) order = true;
       }
-      return note ? 'note' : (order ? 'order' : '');
+      if (note || order) return note ? 'note' : 'order';
+      // страница Wareneingang (в том числе сразу после «Buchen»): сканы тоже считаем
+      var we = [].slice.call(document.querySelectorAll('a,span,div,h3,h4,li,button')).some(function(e){
+        return !e.children.length && /^(wareneingangspositionen|позиции (поступлени|приход)\S*)$/i.test(txt(e)) && vis(e);
+      });
+      return we ? 'we' : '';
     } catch (e) { return ''; }
   };
 

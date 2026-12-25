@@ -78,6 +78,13 @@ object Waiting {
 
     /** Меняет товары партии. Время партии обновляется, только когда меняется то, что видно в окне. */
     @Synchronized
+    /** «Новый подсчёт»: убрать партию этого номера из «Ожидания». */
+    fun forget(ctx: Context, number: String) {
+        load(ctx)
+        val next = batches.filter { norm(it.number) != norm(number) }
+        if (next.size != batches.size) { batches = next; store(ctx) }
+    }
+
     private fun update(ctx: Context, number: String, change: (List<WaitGoods>) -> List<WaitGoods>) {
         if (number.isBlank()) return
         load(ctx)

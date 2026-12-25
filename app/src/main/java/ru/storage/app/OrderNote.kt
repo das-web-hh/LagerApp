@@ -78,6 +78,19 @@ object NoteLinks {
         return out
     }
 
+    /** Забыть прежние товары накладной («Новый подсчёт»). */
+    @Synchronized
+    fun remove(ctx: Context, number: String) {
+        val p = prefs(ctx)
+        try {
+            val a = JSONArray(p.getString(KEY, "[]") ?: "[]")
+            val out = JSONArray()
+            for (i in 0 until a.length()) a.optJSONObject(i)?.let { if (key(it.optString("num")) != key(number)) out.put(it) }
+            if (out.length() != a.length()) p.edit().putString(KEY, out.toString()).apply()
+        } catch (e: Exception) {
+        }
+    }
+
     /** Связка по номеру накладной (например «EB2614423-05») или null. */
     fun get(ctx: Context, number: String): Link? = all(ctx).lastOrNull { key(it.number) == key(number) }
 

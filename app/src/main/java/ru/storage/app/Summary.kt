@@ -153,7 +153,24 @@ private fun statusOf(l: Line): Status = when {
 /** Штрихкода нет ни в накладной, ни в каталоге, ни на сайте COGLAS: строка остаётся как есть (код не придумывается) и идёт в расхождения. */
 private fun noCode(l: Line): Boolean = l.name.isNotBlank() && l.barcode.isBlank()
 
-private fun art(l: Line) = ArticleLookup.subHtml(l.article, l.barcode, l.weight)
+private fun art(l: Line) = ArticleLookup.subHtml(l.article, l.barcode, l.weight) + eanSvg(l.barcode)
+
+/** Штрихкод EAN-13 (UPC-A как EAN-13) полосами, чтобы его можно было сканировать с листа или экрана. Неверный код — пусто. */
+private fun eanSvg(code: String): String {
+    val c = code.trim().let { if (it.length == 12) "0$it" else it }
+    if (c.length != 13 || c.any { it !in '0'..'9' }) return ""
+    val d = c.map { it - '0' }
+    if ((10 - (0..11).sumOf { d[it] * if (it % 2 == 0) 1 else 3 } % 10) % 10 != d[12]) return ""
+    val l = listOf("0001101", "0011001", "0010011", "0111101", "0100011", "0110001", "0101111", "0111011", "0110111", "0001011")
+    val parity = listOf("LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG", "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL")[d[0]]
+    fun r(n: Int) = l[n].map { if (it == '1') '0' else '1' }.joinToString("")
+    val bits = "101" + (1..6).joinToString("") { if (parity[it - 1] == 'L') l[d[it]] else r(d[it]).reversed() } +
+        "01010" + (7..12).joinToString("") { r(d[it]) } + "101"
+    val bars = bits.indices.filter { bits[it] == '1' }.joinToString("") { "M${it + 10} 0h1v40h-1z" }
+    // белые поля по бокам нужны сканеру
+    return "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 115 40' preserveAspectRatio='none' " +
+        "style='display:block;width:32mm;height:10mm;background:#fff'><path fill='#000' d='$bars'/></svg>"
+}
 
 private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
@@ -314,15 +331,12 @@ private fun diffText(job: AutoJob, f: IncomingFile): String {
 }
 
 /**
- * Акт расхождений (в том числе «штрихкод не найден») → PDF → системное меню «Поделиться».
+ * Общий акт (все позиции) со штрихкодами → PDF → системное меню «Поделиться».
  * QR с фото не создаётся (он ждёт загрузки на Диск и тормозит отправку). Не получился PDF за 40 секунд — уходит текст.
  */
 private suspend fun shareDiffReport(ctx: Context, job: AutoJob, f: IncomingFile, receiver: String, name: String) {
-    val html = buildReport(ctx, job, f, receiver, false, "")
-    if (html == null) {
-        Toast.makeText(ctx, "Расхождений нет", Toast.LENGTH_SHORT).show()
-        return
-    }
+    // отправляется тот же документ, что «Печать → Всё»
+    val html = buildReport(ctx, job, f, receiver, true, "") ?: return
     val pdf = withTimeoutOrNull(40_000L) { HtmlPdf.render(ctx, html) }
     val send = Intent(Intent.ACTION_SEND)
     if (pdf != null) {
@@ -389,7 +403,7 @@ fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: (
                 sharing = true
                 Toast.makeText(ctx, "Готовлю отправку…", Toast.LENGTH_SHORT).show()
                 shareScope.launch {
-                    try { shareDiffReport(ctx, job, f, receiver, jobName + "_расхождения") }
+                    try { shareDiffReport(ctx, job, f, receiver, jobName) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
                     catch (e: Exception) { Toast.makeText(ctx, "Ошибка: " + (e.message ?: ""), Toast.LENGTH_LONG).show() }
                     finally { sharing = false }

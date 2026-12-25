@@ -330,7 +330,7 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                 Mode.REG_EMAIL -> "Регистрация — шаг 1 из 3"
                 Mode.REG_CODE -> "Регистрация — шаг 2 из 3"
                 Mode.REG_DATA -> "Регистрация — шаг 3 из 3"
-                Mode.FORGOT -> "Восстановление пароля"
+                Mode.FORGOT -> ""
             }
             if (title.isNotEmpty()) {
                 Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -341,7 +341,7 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                 when (mode) {
                     Mode.LOGIN -> {
                         Appear(800, Modifier.fillMaxWidth()) {
-                            Field(login, { login = it; error = null }, "Email / Логин", keyboard = KeyboardType.Email, focus = focus)
+                            Field(login, { login = it; error = null }, "Логин", keyboard = KeyboardType.Email, focus = focus)
                         }
                         Spacer(Modifier.height(12.dp))
                         Appear(900, Modifier.fillMaxWidth()) {
@@ -368,11 +368,6 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                         Field(email, { email = it; error = null }, "Email", keyboard = KeyboardType.Email, ime = ImeAction.Done, focus = focus, onDone = { submit() })
                     }
                     Mode.FORGOT -> {
-                        Text(
-                            "Укажите Email, на который зарегистрирован аккаунт. Мы пришлём ссылку, по которой можно задать новый пароль.",
-                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(8.dp))
                         Field(email, { email = it; error = null }, "Email", keyboard = KeyboardType.Email, ime = ImeAction.Done, focus = focus, onDone = { submit() })
                     }
                     Mode.REG_CODE -> {
@@ -447,7 +442,7 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                                     // PIN забыт: быстрый вход стирается, дальше вход паролем (пароль можно восстановить по Email)
                                     LocalAuth.clearAll(ctx)
                                     go(Mode.LOGIN)
-                                    info = "PIN-код сброшен. Войдите паролем. Пароль забыт — нажмите «Забыли пароль?»"
+                                    info = "PIN-код сброшен. Войдите паролем. Пароль забыт — нажмите «Восстановить доступ»"
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Забыли PIN-код?") }
@@ -456,9 +451,9 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                             if (LocalAuth.pinEnabled(ctx)) {
                                 TextButton(onClick = { go(Mode.PIN) }, modifier = Modifier.fillMaxWidth()) { Text("Войти по PIN-коду") }
                             }
-                            TextButton(onClick = { email = login; go(Mode.FORGOT) }, modifier = Modifier.fillMaxWidth()) { Text("Забыли пароль?") }
+                            TextButton(onClick = { email = login; go(Mode.FORGOT) }, modifier = Modifier.fillMaxWidth()) { Text("Восстановить доступ") }
                             TextButton(onClick = { go(Mode.REG_EMAIL) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Нет аккаунта? Зарегистрироваться")
+                                Text("Зарегистрироваться")
                             }
                         }
                         Mode.REG_CODE -> {

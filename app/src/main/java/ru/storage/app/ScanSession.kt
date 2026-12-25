@@ -128,12 +128,15 @@ object ScanSession {
     }
 
     /** На сайте открыта запись с номером id. */
+    private var openedAt = 0L
+
     fun open(ctx: Context, id: String) {
         load(ctx)
         if (id == current) return
         if (current.isNotEmpty()) close(ctx)
         archive.entries.removeAll { it.value.day != today() }
         current = id
+        openedAt = System.currentTimeMillis()
         // подсчёт заказа уже переехал в Lieferschein, а открыли снова заказ: возвращаем его, чтобы спросить «Продолжить?»
         if (!archive.containsKey(id)) {
             archive.keys.firstOrNull { it != id && orderOf(it) == id }?.let { note ->
@@ -198,6 +201,15 @@ object ScanSession {
     /** Ответ «Новый подсчёт»: старое стираем. */
     fun startNew(ctx: Context) {
         archive.remove(current)
+        // «Новый подсчёт»: прежние сканы этого номера забываем везде — и перенесённые из заказа,
+        // и связь накладной, и список пропущенных; остаются только сканы, сделанные после открытия
+        if (items.removeAll { it.lastAt < openedAt }) version++
+        sentToSite.retainAll(items.map { it.code }.toSet())
+        if (current.isNotEmpty()) {
+            NoteLinks.remove(ctx, current)
+            Waiting.forget(ctx, current)
+            Skipped.clear(current)
+        }
         resumeAsk = null
         seeded = ""
         save(ctx)

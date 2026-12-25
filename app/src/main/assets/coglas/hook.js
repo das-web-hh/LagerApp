@@ -2660,7 +2660,7 @@
     var p = load();
     if (!p || p.done || walking) return;
     var turned = function(q){ return p.before[q.code] === false && q.green; };
-    if (Date.now() - p.at > 60000) { p.done = true; save(p); return; }
+    if (Date.now() - p.at > 300000) { p.done = true; save(p); return; }
     if (!pallets().some(turned)) return;
     p.done = true; save(p);
     setTimeout(function(){
@@ -2749,7 +2749,7 @@
           var t = txt(e).replace(/^[\s×✕✖]+/, '').replace(/[\s×✕✖]+$/, '').trim();
           var k = kindOf(e);
           // успех «Провести» запоминаем всегда, даже если вспомогательные уведомления выключены
-          if (t && t.length <= 200 && k === 'ok' && RX_OK.test(t) && !(load() && Date.now() - load().at < 90000)) { try { window.WmsBridge.posted(t); } catch (x) {} }
+          if (t && t.length <= 200 && k === 'ok' && RX_OK.test(t) && !(load() && Date.now() - load().at < 300000)) { try { window.WmsBridge.posted(t); } catch (x) {} }
           // вспомогательные уведомления приложения выключены — сайт показывает свои сообщения как есть
           try { if (window.WmsBridge.noticesOn && !window.WmsBridge.noticesOn()) return; } catch (x) {}
           if (k === 'err') return;   // красные уведомления приложение не трогает и не показывает

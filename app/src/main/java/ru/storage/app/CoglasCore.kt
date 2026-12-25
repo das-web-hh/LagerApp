@@ -863,12 +863,15 @@ object CoglasWeb {
                     }
                 } else {
                     // внутри открытой записи считаем; вне записи (поиск, меню) ничего не запоминаем
-                    val inRecord = k == "order" || k == "note" ||
+                    // Wareneingang: считаем всегда; после «Назад» из накладной записи может не быть — заводим свою,
+                    // чтобы эти сканы не перешли в следующий заказ
+                    if (c != null && k == "we" && ScanSession.current.isEmpty()) ScanSession.open(c, "WE-" + System.currentTimeMillis())
+                    val inRecord = k == "order" || k == "note" || k == "we" ||
                         (rec != "-" && ScanSession.current.isNotEmpty() && code.trim().matches(Regex("\\d{8}|\\d{12,14}")))
                     if (c != null && inRecord) {
                         ScanSession.record(c, code)
                         val n = ScanSession.items.firstOrNull { it.code == code.trim() }?.count ?: 0
-                        if (n > 1) OrderScan.big(n, true)
+                        if (n > 1 || k == "we") OrderScan.big(n, true)
                     }
                     sendScanToSite(code)
                 }
