@@ -327,10 +327,17 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
             val title = when (mode) {
                 Mode.LOGIN -> ""
                 Mode.PIN -> "Вход по PIN-коду"
-                Mode.REG_EMAIL -> "Регистрация — шаг 1 из 3"
-                Mode.REG_CODE -> "Регистрация — шаг 2 из 3"
-                Mode.REG_DATA -> "Регистрация — шаг 3 из 3"
+                Mode.REG_EMAIL -> ""
+                Mode.REG_CODE -> ""
+                Mode.REG_DATA -> ""
                 Mode.FORGOT -> ""
+            }
+            // шаги регистрации — кружками вместо надписи
+            when (mode) {
+                Mode.REG_EMAIL -> RegSteps(1)
+                Mode.REG_CODE -> RegSteps(2)
+                Mode.REG_DATA -> RegSteps(3)
+                else -> {}
             }
             if (title.isNotEmpty()) {
                 Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -365,7 +372,7 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                         )
                     }
                     Mode.REG_EMAIL -> {
-                        Field(email, { email = it; error = null }, "Email", keyboard = KeyboardType.Email, ime = ImeAction.Done, focus = focus, onDone = { submit() })
+                        Field(email, { email = it; error = null }, "Email", keyboard = KeyboardType.Email, ime = ImeAction.Done, focus = focus, onDone = { if (emailOk(email)) submit() })
                     }
                     Mode.FORGOT -> {
                         Field(email, { email = it; error = null }, "Email", keyboard = KeyboardType.Email, ime = ImeAction.Done, focus = focus, onDone = { submit() })
@@ -406,7 +413,8 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
             Appear(1000, Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { submit() },
-                    enabled = !busy,
+                    // «Получить код» загорается только при правильном адресе
+                    enabled = !busy && (mode != Mode.REG_EMAIL || emailOk(email)),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(54.dp)
                 ) {
@@ -469,13 +477,13 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Отправить код ещё раз") }
-                            TextButton(onClick = { go(Mode.LOGIN) }, modifier = Modifier.fillMaxWidth()) { Text("Уже есть аккаунт? Войти") }
+                            TextButton(onClick = { go(Mode.LOGIN) }, modifier = Modifier.fillMaxWidth()) { Text("Войти") }
                         }
                         Mode.FORGOT -> TextButton(onClick = { go(Mode.LOGIN) }, modifier = Modifier.fillMaxWidth()) {
                             Text("Вернуться ко входу")
                         }
                         else -> TextButton(onClick = { go(Mode.LOGIN) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Уже есть аккаунт? Войти")
+                            Text("Войти")
                         }
                     }
                 }
@@ -525,5 +533,33 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                 TextButton(enabled = !busy, onClick = { Users.cancelPending(); closeConflict() }) { Text("Отмена") }
             }
         )
+    }
+}
+
+private fun emailOk(text: String): Boolean =
+    Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$").matches(text.trim())
+
+/** Три шага регистрации: пройденные с галочкой, текущий закрашен. */
+@Composable
+private fun RegSteps(step: Int) {
+    val on = MaterialTheme.colorScheme.primary
+    val off = MaterialTheme.colorScheme.outlineVariant
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 1..3) {
+            if (i > 1) Box(Modifier.weight(1f).height(3.dp).background(if (i <= step) on else off))
+            Box(
+                Modifier.size(34.dp).background(if (i <= step) on else off, RoundedCornerShape(17.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (i < step) "✓" else "$i",
+                    color = if (i <= step) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }

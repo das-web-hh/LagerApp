@@ -72,6 +72,11 @@ class MainActivity : FragmentActivity() {
         super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong("adminActive", if (AppLock.adminStays && !AppLock.locked) AppLock.activeAt else 0L)
+    }
+
     override fun onStart() {
         super.onStart()
         AppLock.returned()
@@ -90,6 +95,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Админ: задача осталась в списке (даже если систему выгрузила приложение) — не спрашиваем заново;
+        // смахнули или закрыли (savedInstanceState пуст) — спрашиваем
+        if (savedInstanceState == null) AppLock.locked = true
+        else AppLock.restore(savedInstanceState.getLong("adminActive"))
         // в списке запущенных приложений не показывается, что было на экране
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         ScanSounds.init(applicationContext)
@@ -144,7 +153,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == Intent.ACTION_MAIN) AppLock.locked = true   // открыли заново с иконки
+        if (intent.action == Intent.ACTION_MAIN && !AppLock.adminStays) AppLock.locked = true   // открыли заново с иконки
         setIntent(intent)
         Incoming.handleIntent(this, intent)
         intent.getStringExtra("open")?.let { Nav.target = it }

@@ -114,6 +114,8 @@ object AppLock {
         if (idleExpired()) locked = true
         lastActive = SystemClock.elapsedRealtime()
     }
+    /** Админа не спрашиваем при сворачивании, пока приложение не закрыли; через 15 минут без действий — спрашиваем. */
+    val adminStays: Boolean get() = Session.user?.isAdmin == true
     fun idleExpired(): Boolean = SystemClock.elapsedRealtime() - lastActive >= IDLE_MS
     /** Растёт при каждом уходе из приложения: экран блокировки заново спрашивает отпечаток. */
     var leaveCount by mutableStateOf(0)
@@ -123,13 +125,24 @@ object AppLock {
     /** Приложение пропало с экрана. ownScreen — мы сами открыли сканер / камеру и ждём результат. */
     fun left(ownScreen: Boolean) {
         leaveCount++
-        if (ownScreen) ownLeftAt = SystemClock.elapsedRealtime() else locked = true
+        if (ownScreen) ownLeftAt = SystemClock.elapsedRealtime() else if (!adminStays) locked = true
     }
 
     /** Вернулись: если «сканер» был открыт слишком долго, это уже уход из приложения. */
     fun returned() {
-        if (ownLeftAt > 0L && SystemClock.elapsedRealtime() - ownLeftAt > OWN_SCREEN_MS) locked = true
+        if (!adminStays && ownLeftAt > 0L && SystemClock.elapsedRealtime() - ownLeftAt > OWN_SCREEN_MS) locked = true
         ownLeftAt = 0L
+    }
+
+    /** Время последнего действия — сохраняется вместе с задачей. */
+    val activeAt: Long get() = lastActive
+
+    /** Приложение восстановлено из списка задач: продолжаем прежний отсчёт 15 минут. */
+    fun restore(at: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (at <= 0L || at > now || now - at >= IDLE_MS) return
+        lastActive = at
+        locked = false
     }
 
     fun unlockedNow() { lastActive = SystemClock.elapsedRealtime(); locked = false }

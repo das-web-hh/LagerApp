@@ -1426,17 +1426,19 @@ object CoglasWeb {
         }
     }
 
-    private const val SITE_BACK_JS = "(function(){" +
-        "function vis(e){try{var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;" +
-        "var cs=getComputedStyle(e);return cs.visibility!=='hidden'&&cs.display!=='none';}catch(x){return false;}}" +
-        "var rx=/^(назад|zurück|zurueck|back)$/i;" +
-        "var c=[].slice.call(document.querySelectorAll('.btn-back,a,button,[role=button]')).filter(function(e){" +
-        "if(!vis(e)||e.disabled||e.id==='__cgScanBtn')return false;" +
-        "if(e.classList&&e.classList.contains('btn-back'))return true;" +
-        "return rx.test((e.textContent||'').replace(/\\s+/g,' ').trim());});" +
-        "if(!c.length)return 'none';" +
-        "var b=c.filter(function(e){return e.classList&&e.classList.contains('btn-back');})[0]||c[0];" +
-        "try{b.click();}catch(x){return 'none';}return 'clicked';})()"
+    private const val SITE_BACK_JS = """(function(){
+function vis(e){try{var r=e.getBoundingClientRect();if(r.width<=0||r.height<=0)return false;
+var cs=getComputedStyle(e);return cs.visibility!=='hidden'&&cs.display!=='none'&&!e.disabled&&e.id!=='__cgScanBtn';}catch(x){return false;}}
+function all(q){return [].slice.call(document.querySelectorAll(q)).filter(vis);}
+function head(e){return !!e.closest('.topbar,nav.navbar,nav.navbar-fixed-top,[data-cgpin]');}
+function hit(i){return i.closest('a,button,[role=button],[ng-click],.btn-back')||i;}
+var back=all('a,button,[role=button],.btn').filter(function(e){
+return !head(e)&&/^[←‹<\s]*(назад|zurück|zurueck|back)$/i.test((e.textContent||'').replace(/\s+/g,' ').trim());})[0];
+var arrow=all('.btn-back,[class*=chevron-left],[class*=angle-left],[class*=arrow-left]').filter(head)[0];
+var home=all('[class*=fa-home],[class*=fa-house],[class*=glyphicon-home],[class*=icon-home]').filter(head)[0];
+var b=back||(arrow&&hit(arrow))||(home&&hit(home))||all('.btn-back')[0];
+if(!b)return 'none';
+try{b.click();}catch(x){return 'none';}return 'clicked';})()"""
 
     /** Ландшафт: сайт читает это через мост (isLand) и перестаёт прижимать свою шапку к верху экрана. */
     @Volatile var landscape = false
