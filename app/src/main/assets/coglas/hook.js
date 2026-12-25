@@ -464,7 +464,7 @@
     // открыть фильтр «Артикул GTIN» (выпадающий список рядом с кнопками +, карандаш, корзина) как человек
     async function openFilter(){
       var boxes = [].slice.call(document.querySelectorAll('.select2-container,[class*=select2-container],mat-select,.mat-select'))
-        .filter(function(c){ return vis(c); });
+        .filter(function(c){ return vis(c) && !/gespeichert|suchfilter|saved|сохран/i.test(txt(c)); });
       var cand = boxes.filter(function(c){ return /gtin/i.test(txt(c)); })[0] || boxes[0];
       if (!cand) return false;
       var trg = cand.querySelector('.select2-selection,.select2-choice,.select2-selection--single,.mat-select-trigger') || cand;
@@ -769,7 +769,7 @@
           await sleep(250);
         }
       } catch (x) {}
-      var inp = bySearch ? searchInput() : gtinInput();
+      var inp = bySearch ? searchInput() : (gtinInput() || searchInput());
       if (!inp && !bySearch) {
         var opened = await openFilter();
         if (opened) inp = await waitFor(gtinInput, 3000, 100);
@@ -960,9 +960,10 @@
     }
     async function markHere(code, art){
       var t = total();
-      if (t !== null && t > 50) return false;
+      // строка с номером «какая по счёту» верна только при полном списке
+      if (t !== null && t > 50 && String(code).indexOf('\u001F') >= 0) return false;
       var cb = tickHere(code, art);
-      if (!cb && t !== null && rowChecks().length < t) {
+      if (!cb && t !== null && t <= 50 && rowChecks().length < t) {
         var b50 = [].slice.call(document.querySelectorAll('button,a,li,span')).filter(function(e){ return vis(e) && e.children.length === 0 && txt(e) === '50'; })[0];
         if (b50) {
           b50.click();

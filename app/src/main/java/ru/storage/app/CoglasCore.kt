@@ -1154,7 +1154,7 @@ object CoglasWeb {
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
         // sitesearch.js: поисковик сайта на самом верху (кроме заказов и накладных).
         // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "fit.js")
+        script = asset(app, "hook.js") + "\n" + asset(app, "rowtap.js") + "\n" + asset(app, "uncheck.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "fit.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),

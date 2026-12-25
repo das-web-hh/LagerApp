@@ -275,7 +275,16 @@ object ScanSession {
         }
         resumeAsk = null
         seeded = ""
+        manual.clear()
         save(ctx)
+        // на сайте галочки остаются от прошлого раза: снимаем их, а сделанные уже после открытия сканы отмечаем заново
+        ScanMarker.init(ctx)
+        ScanMarker.clear()
+        CoglasWeb.runJs("window.__cgUncheckRows && window.__cgUncheckRows()") { }
+        val rec = current
+        if (rec.isNotEmpty() && items.isNotEmpty()) main.postDelayed({
+            if (current == rec) ScanMarker.remark(ctx.applicationContext, rec, markCodes())
+        }, 4500L)
     }
 
     /** Скан из поиска пришёл в только что открытую запись. */
