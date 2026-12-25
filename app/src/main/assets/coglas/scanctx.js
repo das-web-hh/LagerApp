@@ -241,6 +241,9 @@
         }
       }
       if (plain) return plain;
+      // на экране позиции заказа / накладной — запись точно открыта, даже если её номер сейчас не виден
+      var ctx = window.__cgScanCtx();
+      if (ctx === 'order' || ctx === 'note') return '';
       var back = [].slice.call(document.querySelectorAll('.btn-back')).some(vis);
       // список заказов: номеров несколько, поля «Nummer» нет — запись закрыта, даже если есть кнопка «Назад»
       var nums = {};
