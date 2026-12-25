@@ -484,6 +484,15 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             onSearch = { st.receiveSearchTick++ },
             receiveScan = if (tab == 0 && st.receiveOpen && st.receiveStep == 0) ({ st.receiveScanTick++ }) else null
         )
+        if (tab == 1) Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            Text("Поиск сверху", fontSize = 13.sp)
+            Spacer(Modifier.width(8.dp))
+            androidx.compose.material3.Switch(checked = CoglasWeb.searchTop, onCheckedChange = { CoglasWeb.switchSearchTop(ctx, it) })
+        }
         if (tab == 1 && CoglasWeb.progress in 1..99) {
             LinearProgressIndicator(progress = { CoglasWeb.progress / 100f }, modifier = Modifier.fillMaxWidth())
         } else if (tab == 1 && CoglasWeb.trOn && CoglasWeb.trBusy > 0) {
@@ -1541,16 +1550,24 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
         // ещё одна «→» — на окне с кнопкой «Buchen»
         val dn = CoglasWeb.dnOnPage
         val buchen = CoglasWeb.buchenOnPage
-        val next: (@Composable () -> Unit)? = if (dn || buchen) ({
+        // оранжевая «Скан» стоит между «←» и «→»
+        val next: (@Composable () -> Unit)? = if (showScan || dn || buchen) ({
+            if (showScan) Surface(
+                onClick = onScan,
+                modifier = Modifier.size(48.dp),
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                color = Color(0xFFFFA000),
+                contentColor = Color.Black,
+                shadowElevation = 6.dp
+            ) { Box(contentAlignment = Alignment.Center) { Text("Скан", fontSize = 13.sp) } }
             if (buchen) BuchenArrow()
             if (dn) SiteArrow()
         }) else null
         // под стрелками «← →»
         val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, if (dn && buchen) 2 else 1, onLongClick = onBackLong) {
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, listOf(showScan, dn, buchen).count { it }, onLongClick = onBackLong) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
-        if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
     }
 }
 

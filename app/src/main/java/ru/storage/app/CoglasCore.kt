@@ -374,6 +374,11 @@ class CgBridge {
         main.post { onShowKb?.invoke() }
     }
 
+    @Volatile var searchTop = false
+
+    @JavascriptInterface
+    fun searchTopOn(): Boolean = searchTop
+
     /** Шапка сайта найдена (true) или на странице её нет, например экран входа (false). */
     @JavascriptInterface
     fun barFound(found: Boolean) {
@@ -468,6 +473,15 @@ object CoglasWeb {
     var trSafe by mutableStateOf(false)
     /** Шапка самого сайта (домик, окна, гамбургер, кнопка сканера) найдена на странице. */
     var siteBar by mutableStateOf(false)
+    /** Переключатель «Поиск сверху». */
+    var searchTop by mutableStateOf(false)
+
+    fun switchSearchTop(ctx: Context, on: Boolean) {
+        CoglasTr.setSearchTop(ctx, on)
+        searchTop = on
+        bridge.searchTop = on
+        web?.evaluateJavascript("window.__cgSetSearchTop && window.__cgSetSearchTop(" + on + ")", null)
+    }
     private var watchToken = 0
     /** Меняется, когда WebView пришлось создать заново (система убила его процесс). */
     var viewKey by mutableIntStateOf(0)
@@ -1130,6 +1144,8 @@ object CoglasWeb {
         appNotices = CoglasTr.notices(app)
         bridge.noticesNative = appNotices
         bridge.listMode = listView
+        searchTop = CoglasTr.searchTop(app)
+        bridge.searchTop = searchTop
         CoglasPages.init(app)
 
         val dict = CoglasTr.dictJson(app).replace("\\", "\\\\").replace("'", "\\'")
@@ -1138,7 +1154,7 @@ object CoglasWeb {
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
         // sitesearch.js: поисковик сайта на самом верху (кроме заказов и накладных).
         // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "pin.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "scanbtn.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "fit.js")
+        script = asset(app, "hook.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "fit.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),
@@ -1840,6 +1856,8 @@ object CoglasTr {
     private fun defaults(ctx: Context): android.content.SharedPreferences {
         val p = sp(ctx)
         // один раз после обновления: сбрасываем прежний выбор языка и вида, дальше действует выбор человека
+        // ещё один сброс: по умолчанию сайт «как есть» (без перевода, мобильный вид, без компактных карточек)
+        if (!p.getBoolean("def_asis", false)) p.edit().remove("on").remove("desktop").remove("listview").putBoolean("def_asis", true).apply()
         if (!p.getBoolean("def_de_mobile", false)) p.edit().remove("on").remove("desktop").putBoolean("def_de_mobile", true).apply()
         return p
     }
@@ -1849,16 +1867,9 @@ object CoglasTr {
     fun setDesktop(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("desktop", on).apply() }
     fun dark(ctx: Context): Boolean = sp(ctx).getBoolean("dark", false)
     fun setDark(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("dark", on).apply() }
-    fun listView(ctx: Context): Int {
-        val p = sp(ctx)
-        // один раз после обновления включаем компактную карточку, дальше действует выбор человека
-        if (!p.getBoolean("def_card", false)) {
-            val ed = p.edit().putBoolean("def_card", true)
-            if (p.getInt("listview", 0) == 0) ed.putInt("listview", 1)
-            ed.apply()
-        }
-        return p.getInt("listview", 1)
-    }
+    fun listView(ctx: Context): Int = defaults(ctx).getInt("listview", 0)
+    fun searchTop(ctx: Context): Boolean = sp(ctx).getBoolean("search_top", false)
+    fun setSearchTop(ctx: Context, on: Boolean) { sp(ctx).edit().putBoolean("search_top", on).apply() }
     fun noticeStyle(ctx: Context): Int = sp(ctx).getInt("nstyle", 1)
     fun setNoticeStyle(ctx: Context, v: Int) { sp(ctx).edit().putInt("nstyle", v).apply() }
     fun notices(ctx: Context): Boolean = sp(ctx).getBoolean("notices", true)

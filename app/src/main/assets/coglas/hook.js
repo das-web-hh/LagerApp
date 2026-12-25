@@ -1943,6 +1943,7 @@
   // Поля шапки (Anlagedatum … Priorität), служебные кнопки и вкладки «Anhänge / Verknüpfte Listen / Änderungshistorie» прячутся;
   // сверху остаётся маленькая кнопка с номером документа (нажать — всё раскрывается), кнопки «(Pos)» и список позиций.
   (function(){
+    return; // выключено: шапка документа показывается так, как её рисует сайт
     var ID = '__cgHeadCss', OPEN = 'data-cghd-open', HIDE = 'data-cghd';
     var CSS =
       'html:not([' + OPEN + ']) [' + HIDE + ']{display:none!important;}' +

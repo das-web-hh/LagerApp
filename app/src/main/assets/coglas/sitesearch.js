@@ -79,6 +79,19 @@
     if (!touched && now <= until) until = Math.max(until, Math.min(started + 6000, now + 1500));
     sched();
   }
-  new MutationObserver(changed).observe(document, { childList: true, subtree: true });
-  setInterval(sched, 300);
+  // следим за страницей только когда переключатель включён
+  var obs = null, iv = 0;
+  window.__cgSetSearchTop = function(on){
+    if (obs) { obs.disconnect(); obs = null; }
+    clearInterval(iv);
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    if (space) { space.remove(); space = null; }
+    cur = ''; touched = false;
+    if (!on) return;
+    obs = new MutationObserver(changed);
+    obs.observe(document, { childList: true, subtree: true });
+    iv = setInterval(sched, 300);
+    sched();
+  };
+  try { if (window.WmsBridge && window.WmsBridge.searchTopOn()) window.__cgSetSearchTop(true); } catch (e) {}
 })();
