@@ -286,7 +286,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { },
             title = { Text("Продолжить подсчёт?") },
-            text = { Text("Заказ $id сегодня уже считали.") },
+            text = { Text("Заказ $id сегодня уже считали.\n${ScanSession.savedSummary(id)}") },
             confirmButton = { TextButton(onClick = { ScanSession.resume(ctx) }) { Text("Продолжить") } },
             dismissButton = { TextButton(onClick = { ScanSession.startNew(ctx) }) { Text("Новый подсчёт") } }
         )
@@ -1902,12 +1902,12 @@ private fun ScanResetCard() {
         Column(Modifier.padding(14.dp)) {
             Text("Сохранённые сканы", style = MaterialTheme.typography.titleMedium)
             Text(
-                if (codes == 0 && !OrderScan.hasScans() && ScanSession.savedCount() == 0) "В памяти нет отсканированных кодов."
+                if (codes == 0 && !ScanSession.hasManual() && !OrderScan.hasScans() && ScanSession.savedCount() == 0) "В памяти нет отсканированных кодов."
                 else "В памяти: кодов $codes, всего сканов ${ScanSession.totalScans()}.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { ask = true }, enabled = codes > 0 || ScanSession.savedCount() > 0 || OrderScan.hasScans(), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { ask = true }, enabled = codes > 0 || ScanSession.hasManual() || ScanSession.savedCount() > 0 || OrderScan.hasScans(), modifier = Modifier.fillMaxWidth()) {
                 Text("Сбросить сканы")
             }
         }

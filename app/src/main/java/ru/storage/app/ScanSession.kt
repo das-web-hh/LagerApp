@@ -34,7 +34,9 @@ object ScanSession {
     /** Номер открытой записи (EB1234567 или EB1234567-01); пусто — запись закрыта. items — только её сканы. */
     var current = ""
         private set
-    private class Saved(val day: String, val items: List<ScanEntry>)
+    private class Saved(val day: String, val items: List<ScanEntry>, val manual: List<String> = emptyList())
+    /** Артикулы позиций открытой записи, отмеченных на сайте вручную (пальцем). На количество сканов не влияют. */
+    private val manual = LinkedHashSet<String>()
     /** Отложенные подсчёты закрытых записей: живут до конца дня. */
     private val archive = HashMap<String, Saved>()
     /** Номер записи, по которой сейчас спрашиваем «Продолжить подсчёт?». */
@@ -75,6 +77,8 @@ object ScanSession {
         ScanEntry(o.getString("code"), o.optString("article"), o.optString("name"), o.optInt("count", 1), o.optLong("lastAt"))
     }
 
+    private fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.getString(it) }
+
     @Synchronized
     fun load(ctx: Context) {
         if (loaded) return
@@ -88,18 +92,21 @@ object ScanSession {
                 current = o.optString("current")
                 items.clear()
                 items.addAll(fromJson(o.getJSONArray("items")))
+                manual.clear()
+                manual.addAll(strings(o.optJSONArray("manual")))
             }
             val ar = o.optJSONObject("archive") ?: JSONObject()
             ar.keys().forEach { id ->
                 val r = ar.getJSONObject(id)
-                if (r.optString("day") == day) archive[id] = Saved(day, fromJson(r.getJSONArray("items")))
+                if (r.optString("day") == day) archive[id] = Saved(day, fromJson(r.getJSONArray("items")), strings(r.optJSONArray("manual")))
             }
             val ln = o.optJSONObject("links") ?: JSONObject()
             ln.keys().forEach { links[it] = ln.getString(it) }
             // приложение запустили заново: прошлый подсчёт откладываем, при входе в заказ спросим «Продолжить?»
             if (current.isNotEmpty()) {
-                if (items.isNotEmpty()) archive[current] = Saved(day, items.toList())
+                if (items.isNotEmpty() || manual.isNotEmpty()) archive[current] = Saved(day, items.toList(), manual.toList())
                 items.clear()
+                manual.clear()
                 current = ""
             }
             version++
@@ -110,8 +117,8 @@ object ScanSession {
     private fun save(ctx: Context) {
         try {
             val ar = JSONObject()
-            archive.forEach { (id, r) -> ar.put(id, JSONObject().put("day", r.day).put("items", toJson(r.items))) }
-            val o = JSONObject().put("day", today()).put("current", current).put("items", toJson(items)).put("archive", ar)
+            archive.forEach { (id, r) -> ar.put(id, JSONObject().put("day", r.day).put("items", toJson(r.items)).put("manual", JSONArray(r.manual))) }
+            val o = JSONObject().put("day", today()).put("current", current).put("items", toJson(items)).put("manual", JSONArray(manual.toList())).put("archive", ar)
                 .put("links", JSONObject(links as Map<*, *>))
             file(ctx).writeText(o.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
@@ -120,6 +127,7 @@ object ScanSession {
 
     private fun reset() {
         items.clear()
+        manual.clear()
         sentToSite.clear()
         seeded = ""
         lastCode = ""
@@ -146,7 +154,10 @@ object ScanSession {
         val fromOrder = orderOf(id)?.let { archive.remove(it) }
         if (fromOrder != null) {
             // сканы заказа переносятся (не копируются) в накладную: следующая накладная их повторно не получит
-            val merged = (archive.remove(id)?.items ?: emptyList()).toMutableList()
+            val own = archive.remove(id)
+            val merged = (own?.items ?: emptyList()).toMutableList()
+            manual.addAll(own?.manual.orEmpty())
+            manual.addAll(fromOrder.manual)
             fromOrder.items.forEach { e ->
                 val i = merged.indexOfFirst { it.code == e.code }
                 if (i < 0) merged.add(e) else merged[i] = merged[i].copy(count = merged[i].count + e.count)
@@ -164,7 +175,7 @@ object ScanSession {
         load(ctx)
         if (current.isEmpty()) return
         // на вопрос не ответили: старый отложенный подсчёт не затираем
-        if (resumeAsk == null && items.isNotEmpty()) archive[current] = Saved(today(), items.toList())
+        if (resumeAsk == null && (items.isNotEmpty() || manual.isNotEmpty())) archive[current] = Saved(today(), items.toList(), manual.toList())
         lastClosed = current
         lastClosedAt = System.currentTimeMillis()
         current = ""
@@ -183,6 +194,7 @@ object ScanSession {
             val fresh = items.toList()
             items.clear()
             items.addAll(old.items)
+            manual.addAll(old.manual)
             fresh.forEach { e ->
                 val i = items.indexOfFirst { it.code == e.code }
                 if (i < 0) items.add(e)
@@ -192,8 +204,29 @@ object ScanSession {
         seeded = ""
         version++
         save(ctx)
-        ScanMarker.remark(ctx, current, items.map { it.code })
+        // сначала отсканированные, потом отмеченные вручную (по артикулу), кроме тех, что уже есть среди сканов
+        val scanned = items.map { it.article.lowercase() }.toSet()
+        ScanMarker.remark(ctx, current, items.map { it.code } + manual.filter { it.lowercase() !in scanned }.map { "@A:$it" })
     }
+
+    /** Галочку на позиции поставили или сняли пальцем. */
+    fun manualMark(ctx: Context, article: String, on: Boolean) {
+        load(ctx)
+        val a = article.trim()
+        if (current.isEmpty() || a.isEmpty()) return
+        val changed = if (on) manual.add(a) else manual.remove(a)
+        // сняли галочку: не ставить её снова из очереди отметок
+        if (!on) ScanMarker.drop(ctx, "@A:$a")
+        if (changed) save(ctx)
+    }
+
+    /** Текст для вопроса «Продолжить подсчёт?»: что отложено по записи. */
+    fun savedSummary(id: String): String {
+        val r = archive[id] ?: return ""
+        return "Отсканировано позиций: ${r.items.size}, отмечено вручную: ${r.manual.size}."
+    }
+
+    fun hasManual(): Boolean = manual.isNotEmpty()
 
     /** Номер открытой записи. */
     val openId: String get() = current
@@ -232,7 +265,7 @@ object ScanSession {
 
     fun savedCount(): Int = archive.size
 
-    fun savedItems(id: String): Int = archive[id]?.items?.size ?: 0
+    fun savedItems(id: String): Int = archive[id]?.let { maxOf(it.items.size, it.manual.size) } ?: 0
 
     /** Один скан кода на странице заказа / накладной. Вызывать в главном потоке. */
     fun record(ctx: Context, code: String) {

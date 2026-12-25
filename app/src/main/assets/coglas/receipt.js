@@ -427,7 +427,7 @@
       var css = document.createElement('style');
       css.id = '__cgProgCss';
       css.textContent = '@keyframes __cgSpin{to{transform:rotate(360deg)}}'
-        + '#__cgProg{position:fixed;left:12px;right:12px;bottom:66px;z-index:2147483600;background:#fff;color:#111;border-radius:16px;'
+        + '#__cgProg{position:fixed;left:12px;right:12px;top:64px;z-index:2147483600;background:#fff;color:#111;border-radius:16px;'
         + 'box-shadow:0 4px 24px rgba(0,0,0,.35);padding:14px;display:flex;align-items:center;gap:14px;font-size:16px;line-height:1.35}'
         + '#__cgProg svg{flex:0 0 72px}#__cgProg .spin{transform-origin:36px 36px;animation:__cgSpin 1.2s linear infinite}'
         + '#__cgProg .arc{transition:stroke-dashoffset .6s}'

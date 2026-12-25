@@ -149,6 +149,13 @@ class CgBridge {
         main.post { CoglasWeb.onRecord(id) }
     }
 
+    /** Пользователь сам поставил или снял галочку у позиции: запоминаем для «Продолжить подсчёт». */
+    @JavascriptInterface
+    fun manualMark(rec: String, article: String, on: Boolean) {
+        if (quiet) return
+        main.post { CoglasWeb.onManualMark(rec, article, on) }
+    }
+
     /** Пользователь нажал на сайте «Сбросить» / Zurücksetzen: запомненные сканы забываем. */
     @JavascriptInterface
     fun resetClick() {
@@ -999,6 +1006,14 @@ object CoglasWeb {
             ScanSession.close(c); OrderScan.hideBig()
             if (was.isNotEmpty()) android.widget.Toast.makeText(c, "Закрыт $was: посчитано позиций $n", android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+
+    fun onManualMark(rec: String, article: String, on: Boolean) {
+        val c = appCtx ?: return
+        try {
+            if (rec.length > 1) ScanSession.open(c, rec)
+            ScanSession.manualMark(c, article, on)
+        } catch (e: Exception) { }
     }
 
     fun onResetClick() {

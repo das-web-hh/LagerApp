@@ -1003,6 +1003,41 @@
       })();
       return 'ok';
     };
+
+    // ---- галочки, поставленные пальцем: приложение запоминает их для «Продолжить подсчёт» ----
+    // Отметки самих скриптов сюда не попадают: перед ними нет касания экрана.
+    var touched = null;
+    function touchedRow(t){
+      for (var x = t, k = 0; x && x !== document.body && k < 14; k++, x = x.parentElement) {
+        var cbs = x.querySelectorAll('input[type=checkbox]');
+        if (cbs.length > 1) return null;          // «выбрать все» и т.п.: это не одна строка
+        if (cbs.length === 1 && RX_NR.test(x.innerText || '')) return { row: x, cb: cbs[0] };
+      }
+      return null;
+    }
+    window.addEventListener('pointerdown', function(e){
+      try {
+        if (!e.isTrusted) return;
+        touched = touchedRow(e.target);
+        if (touched) touched.was = isChecked(touched.cb);
+      } catch (x) {}
+    }, true);
+    window.addEventListener('click', function(e){
+      try {
+        var t = touched;
+        if (!e.isTrusted || !t || !t.row.contains(e.target)) return;
+        setTimeout(function(){
+          try {
+            var cb = t.cb.isConnected ? t.cb : t.row.querySelector('input[type=checkbox]');
+            if (!cb) return;
+            var on = isChecked(cb);
+            if (on === t.was) return;
+            var art = cardInfo(cb).article;
+            if (art) window.WmsBridge.manualMark((window.__cgRec && window.__cgRec()) || '', art, on);
+          } catch (x) {}
+        }, 500);
+      } catch (x) {}
+    }, true);
   })();
 
 

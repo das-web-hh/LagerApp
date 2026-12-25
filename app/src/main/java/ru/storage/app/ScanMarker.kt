@@ -62,6 +62,12 @@ object ScanMarker {
         pump()
     }
 
+    /** Убрать код из очереди открытой записи (человек сам снял галочку). */
+    fun drop(c: Context, code: String) {
+        init(c)
+        if (queue.remove(Task(record(), code))) save()
+    }
+
     /** «Продолжить подсчёт»: сайт сбросил галочки — ставим их заново по всем посчитанным кодам. */
     fun remark(c: Context, rec: String, codes: List<String>, tries: Int = 0) {
         init(c)
@@ -102,7 +108,8 @@ object ScanMarker {
                 if (activeId != id) return@lookup
                 if (h == null) {
                     queue.remove(t); save()
-                    CoglasWeb.notInRecord(c, t.code)
+                    // «@A:…» — ручная отметка, а не скан: в «ненайденные штрихкоды» её не пишем
+                    if (!t.code.startsWith("@A:")) CoglasWeb.notInRecord(c, t.code)
                     release(100)
                 } else {
                     article = h.article
