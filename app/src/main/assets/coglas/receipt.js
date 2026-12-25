@@ -639,6 +639,45 @@
     } catch (x) {}
   }, true);
 
+  // ---- обновление зависшей страницы (долгое нажатие «←»): введённое на окне «Оприходование» не теряется ----
+  // Пока окно открыто, выбор в списках, своё количество и срок годности запоминаются; после обновления ставятся назад.
+  var SNAP = '__cgSnap', back = null;
+  function readSnap(){ try { return JSON.parse(sessionStorage.getItem(SNAP)) || {}; } catch (x) { return {}; } }
+  try { if (window.WmsBridge.restoring()) back = readSnap(); } catch (x) {}
+  function mhdInput(r){
+    var lab = labelEl(RX_MHD, r.el), m = lab ? nextAfter(lab, INPUT, r.el) : null;
+    return m !== r.qty ? m : null;
+  }
+  function saveSnap(rows){
+    var s = readSnap();
+    rows.forEach(function(r){
+      if (!r.unit || (back && back[r.key])) return;   // ещё не восстановлено: старое не затираем
+      var e = {}, h = hand[r.key], m = mhdInput(r);
+      if (h) { e.unit = h.unit; e.type = h.type; }
+      if (r.qty && byHand(r.qty)) {
+        var st = done.get(r.qty);
+        e.qty = qtyOf(r.qty);
+        if (st && st.okQty === e.qty) e.ok = true;
+      }
+      if (m && m.value) e.mhd = m.value;
+      if (Object.keys(e).length) s[r.key] = e; else delete s[r.key];
+    });
+    try { sessionStorage.setItem(SNAP, JSON.stringify(s)); } catch (x) {}
+  }
+  // строка готова (A / EURO стоят): возвращаем срок годности и своё количество
+  function restoreRow(r, st){
+    var e = back[r.key], m = mhdInput(r);
+    delete back[r.key];
+    if (e.mhd && m && !m.value) typeQty(m, e.mhd);
+    if (e.qty !== undefined && r.qty) {
+      var c = entryFor(r);
+      touched.set(r.qty, true);
+      st.count = c && c.count > 0 ? c.count : undefined;
+      st.okQty = e.ok ? e.qty : undefined;
+      setQty(r.qty, e.qty);
+    }
+  }
+
   var manualAt = 0;
   function tick(){
     try {
@@ -674,9 +713,15 @@
         var st = done.get(qk);
         if (!st || st.article !== r.article) { st = { article: r.article, qtyTries: 0, qtyAt: 0 }; done.set(qk, st); }
         // изменено рукой: спросить вовремя, даже пока в строке ещё выбираются «A / EURO»
-        if (perArticle[norm(r.article)] === 1 && byHand(r.qty)) qtyStep(r, st);
+        var b = back && back[r.key];
+        if (b && !hand[r.key] && (b.unit !== undefined || b.type !== undefined)) hand[r.key] = { unit: b.unit, type: b.type };
+        if (!b && perArticle[norm(r.article)] === 1 && byHand(r.qty)) qtyStep(r, st);
         if (one && busy.length) return;           // по одной строке за раз
         if (pickStep(r, pk, act)) { busy.push(r); return; }
+        if (back && back[r.key]) {                // восстановление: тоже по одной строке за проверку
+          if (qtyLeft) { restoreRow(r, st); qtyLeft = 0; }
+          return;
+        }
         // разделённые строки не трогаем: общее количество в одну из них не вписываем
         // количество — не больше одной строки за проверку: каждое поле сайт сохраняет отдельно
         if (qtyLeft && perArticle[norm(r.article)] === 1) {
@@ -708,6 +753,7 @@
       scanned = rows.filter(function(r){ var e = r.unit && entryFor(r); return e && e.count > 0; }).length;
       showProg(total, ok, settled, working, why);
       drawBadges(rows);
+      saveSnap(rows);
     } catch (x) {}
   }
 

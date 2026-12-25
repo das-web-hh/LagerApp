@@ -149,6 +149,10 @@ class CgBridge {
         main.post { CoglasWeb.onRecord(id) }
     }
 
+    /** Страницу только что обновили долгим нажатием «←»: receipt.js возвращает введённое. */
+    @JavascriptInterface
+    fun restoring(): Boolean = !quiet && System.currentTimeMillis() < CoglasWeb.restoreUntil
+
     /** Пользователь сам поставил или снял галочку у позиции: запоминаем для «Продолжить подсчёт». */
     @JavascriptInterface
     fun manualMark(rec: String, article: String, on: Boolean) {
@@ -1468,6 +1472,52 @@ try{b.click();}catch(x){return 'none';}return 'clicked';})()"""
     }
 
     fun reload() { web?.reload() }
+
+    @Volatile var restoreUntil = 0L
+    private var restoreSeq = 0
+
+    /** Долгое нажатие «←»: обновить зависшую страницу и вернуть галочки, количества и A / EURO. */
+    fun reloadAndRestore(ctx: Context) {
+        val w = web ?: return
+        val app = ctx.applicationContext
+        ScanSession.load(app)
+        // повторное нажатие, пока прежнее восстановление не закончено: запись не теряем
+        val rec = ScanSession.openId.ifEmpty { ScanSession.reloadRec }
+        restoreUntil = System.currentTimeMillis() + 10 * 60_000L
+        ScanSession.reloadRec = rec
+        ScanMarker.restart()
+        android.widget.Toast.makeText(app, "Обновляю страницу…", android.widget.Toast.LENGTH_SHORT).show()
+        val seq = ++restoreSeq
+        // метка на старой странице: пока она есть, новая ещё не загрузилась
+        w.evaluateJavascript("window.__cgOld = true", null)
+        w.stopLoading()
+        w.reload()
+        if (rec.isNotEmpty()) restoreWhenReady(app, rec, seq, System.currentTimeMillis() + 5 * 60_000L, 0)
+    }
+
+    /** Ждём, пока на новой странице появится список той же записи (два раза подряд), и отмечаем заново. */
+    private fun restoreWhenReady(app: Context, rec: String, seq: Int, until: Long, seen: Int) {
+        main.postDelayed({
+            if (seq != restoreSeq) return@postDelayed
+            if (System.currentTimeMillis() > until) { ScanSession.reloadRec = ""; return@postDelayed }
+            var answered = false
+            fun next(n: Int) { if (!answered) { answered = true; restoreWhenReady(app, rec, seq, until, n) } }
+            // страница зависла и не отвечает: спрашиваем снова
+            val silent = Runnable { next(0) }
+            main.postDelayed(silent, 3000)
+            runJs("!window.__cgOld && window.__cgRec && window.__cgScanCtx && document.querySelector('input[type=checkbox]') ? window.__cgRec() + '|' + window.__cgScanCtx() : ''") { res ->
+                main.removeCallbacks(silent)
+                val k = res.substringAfter('|', "")
+                val ready = res.substringBefore('|') == rec && (k == "order" || k == "note")
+                if (answered || seq != restoreSeq) return@runJs
+                if (ready && seen >= 1) {
+                    answered = true
+                    ScanSession.restoreAfterReload(app, rec)
+                    ScanSession.reloadRec = ""
+                } else next(if (ready) seen + 1 else 0)
+            }
+        }, 1000)
+    }
 
     /** Страница сайта создана (запросы к API идут через неё). */
     fun alive(): Boolean = web != null

@@ -281,7 +281,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     }
     BackHandler(onBack = stepBack)
 
-    ScanSession.resumeAsk?.let { id ->
+    ScanSession.resumeAsk?.takeIf { it != ScanSession.reloadRec }?.let { id ->
         val ctx = LocalContext.current
         AlertDialog(
             onDismissRequest = { },
@@ -541,7 +541,8 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 // в портрете «Скан» стоит в шапке сайта (жёлто-оранжевая кнопка), плавающей остаётся только «Назад»
                 // плавающая «←»: нажимает «Zurück» на сайте; нет такой кнопки — главная страница сайта
                 val siteArrowBack: () -> Unit = { CoglasWeb.siteBack { clicked -> if (!clicked) CoglasWeb.home() } }
-                FloatingButtons(onBack = siteArrowBack, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
+                val reloadCtx = LocalContext.current
+                FloatingButtons(onBack = siteArrowBack, onBackLong = { CoglasWeb.reloadAndRestore(reloadCtx) }, onScan = { CoglasWeb.requestScanSmart() }, showScan = landscape || !CoglasWeb.siteBar)
             }
 
             if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty()) {
@@ -1516,7 +1517,7 @@ private fun SettingsTab(admin: Boolean, goSite: () -> Unit) {
 
 /** Плавающие кнопки «Назад» и «Скан»: положение хранится в долях экрана, перетаскиваются пальцем. */
 @Composable
-private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Boolean = true) {
+private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: () -> Unit, showScan: Boolean = true) {
     val ctx = LocalContext.current
     val sp = remember { ctx.applicationContext.getSharedPreferences("coglas_tr", Context.MODE_PRIVATE) }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1532,7 +1533,7 @@ private fun FloatingButtons(onBack: () -> Unit, onScan: () -> Unit, showScan: Bo
         }) else null
         // под стрелками «← →»
         val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, if (dn && buchen) 2 else 1) {
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, if (dn && buchen) 2 else 1, onLongClick = onBackLong) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
         if (showScan) DragFab(sp, "fab_scan", 0.92f, 0.90f, w, h, onScan) { Text("Скан") }
@@ -1608,6 +1609,7 @@ private fun DragFab(
     sp: android.content.SharedPreferences, key: String, defX: Float, defY: Float,
     w: Float, h: Float, onClick: () -> Unit, next: (@Composable () -> Unit)? = null, below: (@Composable () -> Unit)? = null,
     nextCount: Int = 1,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val tick = CoglasWeb.fabResetTick
@@ -1644,7 +1646,7 @@ private fun DragFab(
         modifier = Modifier
             .size(48.dp)
             .pointerInput(key, tick) {
-                detectTapGestures(onTap = { onClick() })
+                detectTapGestures(onTap = { onClick() }, onLongPress = onLongClick?.let { long -> { _ -> long() } })
             }
             .pointerInput(key, tick, maxX, maxY) {
                 detectDragGestures(

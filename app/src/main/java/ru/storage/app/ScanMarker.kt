@@ -80,6 +80,13 @@ object ScanMarker {
         codes.forEach { add(c, it) }
     }
 
+    /** Страницу обновили: ответа на начатую отметку уже не будет, берём очередь заново. */
+    fun restart() {
+        active = null
+        activeId = 0
+        later(3000)
+    }
+
     fun clear() {
         queue.clear(); active = null; done = 0; waiting = false
         save()

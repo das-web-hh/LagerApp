@@ -204,9 +204,22 @@ object ScanSession {
         seeded = ""
         version++
         save(ctx)
-        // сначала отсканированные, потом отмеченные вручную (по артикулу), кроме тех, что уже есть среди сканов
+        ScanMarker.remark(ctx, current, markCodes())
+    }
+
+    /** Что отметить на сайте: сначала отсканированные, потом отмеченные вручную (по артикулу), кроме уже отсканированных. */
+    private fun markCodes(): List<String> {
         val scanned = items.map { it.article.lowercase() }.toSet()
-        ScanMarker.remark(ctx, current, items.map { it.code } + manual.filter { it.lowercase() !in scanned }.map { "@A:$it" })
+        return items.map { it.code } + manual.filter { it.lowercase() !in scanned }.map { "@A:$it" }
+    }
+
+    /** Запись, которую восстанавливаем после обновления страницы: вопрос «Продолжить подсчёт?» по ней не задаётся. */
+    var reloadRec by mutableStateOf("")
+
+    /** Обновлённая страница снова показывает запись: продолжаем подсчёт без вопроса и ставим галочки заново. */
+    fun restoreAfterReload(ctx: Context, rec: String) {
+        open(ctx, rec)
+        if (resumeAsk == rec) resume(ctx) else ScanMarker.remark(ctx, rec, markCodes())
     }
 
     /** Галочку на позиции поставили или сняли пальцем. */
