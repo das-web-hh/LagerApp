@@ -504,7 +504,15 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
         ) {
             // фоновая вкладка сайта (вторая «вкладка браузера»): лежит под видимым сайтом, ею никто не пользуется руками,
             // в ней работает автоматика заказов и накладных. Нужен настоящий размер, иначе сайт считает высоту 0.
-            key(CoglasWeb.bgKey) {
+            // Фоновая копия создаётся через 3 с после загрузки видимой, чтобы не тормозить первое открытие.
+            var bgAllowed by remember { mutableStateOf(CoglasWeb.hasBg()) }
+            LaunchedEffect(CoglasWeb.pageReady) {
+                if (CoglasWeb.pageReady && !bgAllowed) {
+                    kotlinx.coroutines.delay(3000)
+                    bgAllowed = true
+                }
+            }
+            if (bgAllowed) key(CoglasWeb.bgKey) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { c ->

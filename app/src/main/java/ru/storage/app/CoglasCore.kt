@@ -471,6 +471,8 @@ object CoglasWeb {
     private var watchToken = 0
     /** Меняется, когда WebView пришлось создать заново (система убила его процесс). */
     var viewKey by mutableIntStateOf(0)
+    /** Видимая страница сайта хотя бы раз загрузилась: после этого можно грузить фоновую. */
+    var pageReady by mutableStateOf(false)
     var lastRaw = ""
 
     /** Вид сайта: true — как на ПК (широкая страница, десктопный User-Agent), false — мобильный. */
@@ -1275,6 +1277,7 @@ object CoglasWeb {
                     pushUnload()
                     applyZoom(400L); applyZoom(1500L); applyZoom(3500L)
                     bgRefresh()
+                    pageReady = true
                 }
                 canGoBack = view.canGoBack()
             }
@@ -1622,6 +1625,8 @@ try{b.click();}catch(x){return 'none';}return 'clicked';})()"""
     fun bgUsable(): Boolean = bgReady && bg != null && System.currentTimeMillis() >= bgPausedUntil
 
     /** Фоновая вкладка не справилась: на это время автоматика работает на видимом сайте. */
+    fun hasBg(): Boolean = bg != null
+
     fun bgPause(ms: Long) { bgPausedUntil = System.currentTimeMillis() + ms }
 
     private fun bgCheck(w: WebView) {

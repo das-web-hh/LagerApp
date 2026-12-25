@@ -446,6 +446,8 @@ fun MainScreen(prefs: Prefs, profile: UserProfile, onLogout: () -> Unit) {
         }
     }
     LaunchedEffect(Unit) { WorkTracker.ensureService(ctx) }
+    // сайт Coglas начинает грузиться заранее, чтобы к открытию вкладки он был готов
+    LaunchedEffect(Unit) { delay(300); CoglasWeb.ensure(ctx.applicationContext) }
     // первый запуск новой версии: все сохранённые на телефоне задания уходят в журнал
     LaunchedEffect(Unit) { delay(3000); InvLog.syncAll(ctx) }
     // общие настройки рабочего времени от администратора подтягиваются на этот телефон
