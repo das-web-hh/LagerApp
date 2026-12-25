@@ -113,7 +113,6 @@
       var on = !!(v || formButton() || find() || manual());
       // повторяем раз в несколько секунд: приложение могло перезапустить окно
       if (on !== sent || Date.now() - sentAt > 3000) { sent = on; sentAt = Date.now(); window.WmsBridge.dnPresent(on); }
-      fit();
     } catch (x) {}
   }, 700);
 })();

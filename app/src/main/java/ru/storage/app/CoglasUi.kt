@@ -1409,6 +1409,8 @@ private fun SettingsTab(admin: Boolean, goSite: () -> Unit) {
             }
         }
 
+        OutlinedButton(onClick = { Diag.share(ctx) }, modifier = Modifier.fillMaxWidth()) { Text("Отправить отчёт о сбоях") }
+
         // дальше — настройки работы и разработчика: сотрудникам не показываются
         if (!admin) return@Column
 

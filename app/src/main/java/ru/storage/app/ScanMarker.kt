@@ -36,6 +36,7 @@ object ScanMarker {
     private val main = Handler(Looper.getMainLooper())
     private var ctx: Context? = null
     private var active: Task? = null
+    private var startedAt = 0L
     private var activeId = 0
     private var article = ""
     private var byArticle = false
@@ -139,6 +140,7 @@ object ScanMarker {
         val t = queue.firstOrNull { it.rec == record() }
         if (t == null || !SiteIndex.ready) { waiting = !SiteIndex.loading; later(1000); return }
         active = t
+        startedAt = System.currentTimeMillis()
         val id = nextId++
         activeId = id
         CoglasWeb.runJs("window.__cgScanCtx ? window.__cgScanCtx() : ''") { k ->
@@ -180,6 +182,7 @@ object ScanMarker {
 
     private fun finish(ok: Boolean) {
         val t = active ?: return
+        Diag.log("отметка", (if (ok) "готово" else "не вышло") + " за " + (System.currentTimeMillis() - startedAt) + " мс, код " + t.code)
         queue.remove(t)
         if (ok) done++ else queue.add(t)   // не получилось: в конец очереди, код не теряется
         save()
@@ -206,6 +209,7 @@ object ScanMarker {
 
     /** Сайт сам не может выбрать строку: повторять бесполезно, убираем из очереди и говорим человеку. */
     private fun giveUp(text: String) {
+        Diag.log("отметка", text)
         val t = active ?: return
         queue.remove(t)
         save()

@@ -728,7 +728,7 @@
         }
       } catch (x) {}
     }
-    async function run(code, art){
+    async function run(code, art, useFilter){
       window.__wmsAllowFocus = false;
       // «@A:артикул» — у товара нет штрихкода: ищем его по артикулу в общей строке поиска окна
       var bySearch = false;
@@ -769,7 +769,7 @@
           await sleep(250);
         }
       } catch (x) {}
-      var inp = bySearch ? searchInput() : (gtinInput() || searchInput());
+      var inp = bySearch ? searchInput() : (gtinInput() || (useFilter ? null : searchInput()));
       if (!inp && !bySearch) {
         var opened = await openFilter();
         if (opened) inp = await waitFor(gtinInput, 3000, 100);
@@ -838,6 +838,9 @@
           await sleep(300);
           tryLocal();
         } catch (x) {}
+      }
+      if (verdict === 'zero' && !localHit && !useFilter && !bySearch && inp && inp === searchInput()) {
+        return await run(code, art, true);
       }
       if (verdict === 'zero') {
         lastRes = { v: 'zero' };
@@ -973,7 +976,7 @@
       }
       if (!cb) return false;
       var host = vis(cb) ? cb : (cb.closest('label') || cb.parentElement);
-      try { host.scrollIntoView({ block: 'center' }); } catch (x) {}
+      try { host.scrollIntoView({ block: 'nearest' }); } catch (x) {}
       if (!isChecked(cb)) {
         host.click(); await sleep(300);
         if (!isChecked(cb)) { tap(host); await sleep(350); }

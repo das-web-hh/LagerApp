@@ -1291,7 +1291,7 @@ object CoglasWeb {
                 if (hostOk(url)) {
                     view.evaluateJavascript(script, null); watch(view); nudge(view, 0)
                     pushUnload()
-                    applyZoom(400L); applyZoom(1500L); applyZoom(3500L)
+                    applyZoom(1500L)
                     bgRefresh()
                     pageReady = true
                 }
@@ -1305,16 +1305,24 @@ object CoglasWeb {
 
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
                 // система убила процесс WebView (нехватка памяти / сон): страница стала бы пустой — создаём заново
+                Diag.log("webview", "процесс сайта остановлен, создаю заново")
                 main.post { recreateView() }
                 return true
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) Diag.log("сеть", error.description.toString())
                 if (request.isForMainFrame) loadError = "Нет соединения с сайтом Coglas. Проверьте интернет."
             }
         }
 
+        Diag.init(app)
         w.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                if (m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) Diag.log("js", m.message() + " (строка " + m.lineNumber() + ")")
+                return false
+            }
+
             override fun onProgressChanged(view: WebView, newProgress: Int) {
                 progress = newProgress
             }
