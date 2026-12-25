@@ -166,6 +166,29 @@ object DocLayout {
         return sb.toString()
     }
 
+    /**
+     * Документ, заранее разбитый на листы. bodies — содержимое каждого листа, bottoms — что прижать к низу
+     * этого листа (пустая строка — ничего). Первый лист начинается с блока top.
+     */
+    fun pages(top: String, bodies: List<String>, bottoms: List<String>, after: String = ""): String {
+        val sb = StringBuilder()
+        sb.append("<html><head><meta charset='utf-8'><style>").append(CSS).append(pageNumberCss())
+            .append("@media screen{tr.phrow>td{border-top:1px dashed #999;padding-top:12px}}")
+            .append("</style></head><body><table class='frame'>")
+        sb.append("<thead><tr><td>").append(header(true)).append("</td></tr></thead>")
+        sb.append("<tfoot><tr><td><div class='fspace'></div></td></tr></tfoot><tbody>")
+        bodies.forEachIndexed { i, body ->
+            val content = if (i == 0) "$top<div class='main'>$body</div>" else body
+            sb.append(if (i == 0) "<tr><td>" else "<tr class='phrow'><td>")
+            if (bottoms[i].isBlank()) sb.append(content)
+            else sb.append("<div class='fin'><div>").append(content).append("</div><div>").append(bottoms[i]).append("</div></div>")
+            sb.append("</td></tr>")
+        }
+        if (after.isNotBlank()) sb.append("<tr class='phrow'><td>").append(after).append("</td></tr>")
+        sb.append("</tbody></table>").append(footer()).append("</body></html>")
+        return sb.toString()
+    }
+
     /** Правая часть низа: подпись над линией, надпись «Unterschrift des Empfängers:» под линией. */
     fun signBlock(receiver: String, ms: Long): String =
         "<div class='sg'>" + Signature.cell("sig_recipient", receiver, ms) + "</div>"

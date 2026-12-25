@@ -179,27 +179,80 @@ private fun bwareHtml(receiver: String, now: Long, photosHtml: String = "", qrHt
         )
     )
     val top = DocLayout.top(info, DocLayout.title("bw_t1", "bw_t2"))
-    val sb = StringBuilder()
-    sb.append("<table class='dt'><tr><th></th><th>${trb("th_item")}</th><th class='n'>${trb("th_qty")}</th>")
-    sb.append("<th>${trb("th_expiry")}</th><th>${trb("th_details")}</th></tr>")
+    val head = "<table class='dt'><tr><th></th><th>${trb("th_item")}</th><th class='n'>${trb("th_qty")}</th>" +
+        "<th>${trb("th_expiry")}</th><th>${trb("th_details")}</th></tr>"
     var total = 0.0
+    val rows = mutableListOf<String>()
+    val heights = mutableListOf<Int>()
     h.rows.forEachIndexed { i, r ->
         val q = bwQty(r.fact)
         total += q
-        sb.append("<tr><td>${i + 1}.</td><td>${bwEsc(r.name.trim())}${ArticleLookup.html(r)}</td><td class='n'>${bwFmt(q)}</td>")
-        sb.append("<td>${bwEsc(bwDash(r.expiry))}</td><td>${bwDetailsHtml(r, BWareDetails.groups)}</td></tr>")
+        val art = ArticleLookup.html(r)
+        val details = bwDetailsHtml(r, BWareDetails.groups)
+        rows.add(
+            "<tr><td>${i + 1}.</td><td>${bwEsc(r.name.trim())}$art</td><td class='n'>${bwFmt(q)}</td>" +
+                "<td>${bwEsc(bwDash(r.expiry))}</td><td>$details</td></tr>"
+        )
+        val nameLines = bwLines(r.name, 22) + if (art.isBlank()) 0 else bwLines(art, 26)
+        val detailLines = details.split("<br>").sumOf { bwLines(it, 22) }
+        heights.add(20 + 16 * maxOf(nameLines, detailLines))
     }
-    sb.append("<tr class='tot'><th></th><th>${trb("total")}</th><th class='n'>${bwFmt(total)}</th><th></th><th></th></tr></table>")
-    // рукописная надпись «водитель расписался на накладной» — под списком товаров, на языке(ах) документа
+    val totalRow = "<tr class='tot'><th></th><th>${trb("total")}</th><th class='n'>${bwFmt(total)}</th><th></th><th></th></tr>"
+
+    // низ документа: надпись «водитель расписался» и подпись (с автоподписью) — всегда внизу листа, не под списком
+    var note = ""
     if (h.driverSigned) {
-        sb.append("<style>.drv .sigtext{max-width:520px}.drv{margin:16px 0 0;page-break-inside:avoid}</style><div class='drv'>")
+        val sb = StringBuilder("<style>.drv .sigtext{max-width:520px}.drv{margin:16px 0 0;page-break-inside:avoid}</style><div class='drv'>")
         trList("driver_signed").forEach { sb.append(Signature.handwritten(it, 900.0)) }
-        sb.append("</div>")
+        note = sb.append("</div>").toString()
     }
-    // внизу листа: слева QR со ссылкой на цветные фото (если включено в настройках и фото есть), справа подпись
-    val bottom = (if (qrHtml.isNotBlank()) "<div>$qrHtml</div>" else "<div></div>") + DocLayout.signBlock(receiver, now)
-    return DocLayout.page(top, sb.toString(), bottom, after = photosHtml)
+    val sign = DocLayout.signBlock(receiver, now)
+    val qr = if (qrHtml.isNotBlank()) "<div>$qrHtml</div>" else ""
+
+    // разбиение на листы по оценке высоты строк (в px, с запасом)
+    val pageH = 780
+    val topH = 240
+    val qrH = if (qr.isEmpty()) 0 else 180
+    val signH = 150 + if (h.driverSigned) 130 * trList("driver_signed").size else 0
+    fun cap(page: Int) = if (page == 0) pageH - topH - qrH else pageH - 40
+    val pages = mutableListOf(mutableListOf<Int>())
+    var used = 0
+    heights.forEachIndexed { i, rh ->
+        if (used + rh > cap(pages.lastIndex) && pages.last().isNotEmpty()) {
+            pages.add(mutableListOf())
+            used = 0
+        }
+        pages.last().add(i)
+        used += rh
+    }
+    val onePage = pages.size == 1 && topH + heights.sum() + maxOf(qrH, signH) <= pageH
+    // подписи не хватает места на последнем листе списка: переносим на новый лист вместе с последней строкой
+    if (!onePage && (pages.size == 1 || pages.last().sumOf { heights[it] } + signH > cap(pages.lastIndex))) {
+        val prev = pages.last()
+        pages.add(if (prev.size > 1) mutableListOf(prev.removeAt(prev.lastIndex)) else mutableListOf())
+    }
+    val bodies = pages.mapIndexed { p, ids ->
+        val last = p == pages.lastIndex
+        if (ids.isEmpty() && !last) "" else
+            head + ids.joinToString("") { rows[it] } + (if (last) totalRow else "") + "</table>"
+    }
+    // QR — всегда на первом листе слева внизу, подпись — внизу последнего листа списка справа
+    val bottoms = pages.indices.map { p ->
+        val first = p == 0
+        val last = p == pages.lastIndex
+        val left = if (first && qr.isNotEmpty()) qr else "<div></div>"
+        when {
+            last -> "$note<div class='bot'>$left$sign</div>"
+            first -> "<div class='bot'>$left<div></div></div>"
+            else -> ""
+        }
+    }
+    return DocLayout.pages(top, bodies, bottoms, after = photosHtml)
 }
+
+/** Сколько строк займёт текст (без HTML-тегов) в колонке шириной perLine знаков. */
+private fun bwLines(text: String, perLine: Int): Int =
+    text.replace(Regex("<[^>]*>"), "").split("\n").sumOf { maxOf(1, (it.length + perLine - 1) / perLine) }
 
 private val bwBg = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -210,15 +263,16 @@ private fun bwToast(ctx: Context, text: String) {
 }
 
 /**
- * Кнопка «Печать»: на принтер уходит документ с фото на втором листе (6×8 см); в фоне тот же документ сохраняется PDF-файлом на Google Диск — обычной закрытой загрузкой, без публичной ссылки и без QR-кода.
+ * Кнопка «Печать»: на принтер уходит документ с фото на втором листе (6×8 см); в фоне тот же документ сохраняется PDF-файлом на Google Диск — QR на первом листе ведёт в папку с фото (открыта по ссылке только на просмотр).
  */
-private suspend fun bwPrintAndSave(ctx: Context, jobName: String, receiver: String, stamp: Long) {
+private suspend fun bwPrintAndSave(ctx: Context, jobName: String, receiver: String, stamp: Long, readyQr: String) {
     val h = BWareHolder
     val app = ctx.applicationContext
     val code = h.ensureCode()
     val driveOn = DriveCfg.ready(app)
     // документ с фото на втором листе (6×8 см): один и тот же и для печати, и для PDF на Диске
-    val qr = PhotoQr.html(app, code, h.photos.toList())
+    // если в предпросмотре QR не получился (не было связи), пробуем ещё раз
+    val qr = readyQr.ifBlank { bwQr(app, code, h.photos.toList()) }
     val html = bwareHtml(receiver, stamp, bwPhotosHtml(app, h.photos.toList()), qr)
 
     Printer.print(ctx, jobName, html)
@@ -240,6 +294,10 @@ private suspend fun bwPrintAndSave(ctx: Context, jobName: String, receiver: Stri
         }
     }
 }
+
+/** QR приёма B-Ware создаётся всегда (независимо от переключателя в настройках печати), если есть фото. */
+private suspend fun bwQr(ctx: Context, code: String, photos: List<String>): String =
+    PhotoQr.html(ctx, code, photos, force = true, tag = "#$BW_QR_PREFIX$code")
 
 /** Невысокое поле ввода без рамки: подсказка внутри, заглавные буквы для номеров. */
 @Composable
@@ -1122,7 +1180,14 @@ private fun BWarePreview(receiver: String, onDone: () -> Unit) {
     val h = BWareHolder
     val ctx = LocalContext.current
     val stamp = remember { System.currentTimeMillis() }
-    val html = bwareHtml(receiver, stamp)
+    val photoNames = h.photos.toList()
+    // null — ещё готовится: фото уходят на Google Диск, строится QR
+    val ready by produceState<Pair<String, String>?>(null, photoNames) {
+        value = null
+        val app = ctx.applicationContext
+        value = bwPhotosHtml(app, photoNames) to bwQr(app, h.ensureCode(), photoNames)
+    }
+    val html = bwareHtml(receiver, stamp, ready?.first.orEmpty(), ready?.second.orEmpty())
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -1134,21 +1199,21 @@ private fun BWarePreview(receiver: String, onDone: () -> Unit) {
         HtmlPreview(html, Modifier.weight(1f).fillMaxWidth())
         Spacer(Modifier.height(8.dp))
         Button(
-            enabled = !busy,
+            enabled = !busy && ready != null,
             onClick = {
                 val name = "BWare_" + (h.order.ifBlank { h.sender }.ifBlank { "приём" })
                     .replace(Regex("[^\\p{L}\\p{N}_-]+"), "_")
                 busy = true
                 scope.launch {
                     try {
-                        bwPrintAndSave(ctx, name, receiver, stamp)
+                        bwPrintAndSave(ctx, name, receiver, stamp, ready?.second.orEmpty())
                     } finally {
                         busy = false
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth()
-        ) { Text(if (busy) "Подготовка…" else "🖨 Печать и сохранить на Диск") }
+        ) { Text(if (busy || ready == null) "Подготовка…" else "🖨 Печать и сохранить на Диск") }
         TextButton(onClick = { h.step = 0; onDone() }, modifier = Modifier.fillMaxWidth()) {
             Text("Готово — в список")
         }

@@ -28,7 +28,7 @@ object PhotoQr {
      * Блок QR для низа листа. Пустая строка: функция выключена, у документа нет фото, Диск не настроен или нет связи
      * (документ тогда печатается без QR, на экране сообщение).
      */
-    suspend fun html(ctx: Context, number: String, photoNames: List<String>, force: Boolean = false): String {
+    suspend fun html(ctx: Context, number: String, photoNames: List<String>, force: Boolean = false, tag: String = ""): String {
         val app = ctx.applicationContext
         if (!force && !enabled(app)) return ""
         val names = photoNames.filter { it.isNotBlank() }.distinct()
@@ -39,7 +39,7 @@ object PhotoQr {
         }
         return try {
             val url = withContext(Dispatchers.IO) { publish(app, number, names) }
-            block(url, number)
+            block(url + tag, number)
         } catch (e: Exception) {
             toast(app, "QR с фото не создан: ${e.message ?: e.javaClass.simpleName}. Проверьте связь и обновите скрипт Диска.")
             ""

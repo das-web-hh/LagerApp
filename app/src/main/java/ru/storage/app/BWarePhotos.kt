@@ -52,8 +52,9 @@ fun newBwCode(): String {
 /** Код из текста QR; null, если это не QR документа B-Ware. */
 fun bwCodeFromQr(raw: String): String? {
     val t = raw.trim()
-    if (!t.startsWith(BW_QR_PREFIX)) return null
-    val c = t.removePrefix(BW_QR_PREFIX).trim().uppercase()
+    // метка стоит в начале текста или в конце ссылки на папку с фото (…#LAGER-BW:КОД)
+    if (!t.contains(BW_QR_PREFIX)) return null
+    val c = t.substringAfter(BW_QR_PREFIX).trim().uppercase()
     return if (Regex("[A-Z0-9]{6,24}").matches(c)) c else null
 }
 
