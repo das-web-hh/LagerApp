@@ -266,6 +266,7 @@ fun UnloadAddScreen(onClose: () -> Unit) {
                     if (BWareHolder.truck.isBlank()) BWareHolder.truck = truck.trim()
                     if (BWareHolder.trailer.isBlank()) BWareHolder.trailer = trailer.trim()
                     BWareHolder.step = 0
+                    if (BWareHolder.id.isBlank()) { BWareHolder.id = newBwCode(); BWareHolder.created = System.currentTimeMillis() }
                     bwOpen = true
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -302,7 +303,7 @@ fun UnloadAddScreen(onClose: () -> Unit) {
         CountOverlay()
         if (bwOpen) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                BWareReceiveScreen(AutoReceiveHolder.receiver.ifBlank { Session.displayName }) { bwOpen = false }
+                BWareReceiveScreen(AutoReceiveHolder.receiver.ifBlank { Session.displayName }, fromList = false) { bwOpen = false }
             }
         }
     }

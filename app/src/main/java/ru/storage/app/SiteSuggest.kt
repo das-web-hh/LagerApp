@@ -167,13 +167,13 @@ object SiteSearch {
      * Можно ли искать это на сайте: название (от 4 символов) или артикул (одно слово с цифрой, от 3 символов).
      * Штрих-коды (длинные цифры), даты и номера заказов EB… на сайт не уходят.
      */
-    fun eligible(q: String): Boolean {
+    fun eligible(q: String, fromThree: Boolean = false): Boolean {
         val t = q.trim()
         if (t.length < 3) return false
         if (t.all { it.isDigit() }) return t.length in 4..7
         if (t.any { it.isDigit() } && t.all { it.isDigit() || it in ".,-/ " }) return false
         if (t.startsWith("EB", true) && t.drop(2).all { it.isDigit() } && t.length >= 6) return false
-        return t.length >= 4 || (!t.contains(' ') && t.any { it.isDigit() })
+        return fromThree || t.length >= 4 || (!t.contains(' ') && t.any { it.isDigit() })
     }
 
     suspend fun search(ctx: Context, q: String, limit: Int = 8): List<DriveApi.StrohHit> {
@@ -332,14 +332,14 @@ class SiteSuggestState {
  * Совпал артикул — это одна подсказка с одним именем (связаны). Каталог показывается сразу, сайт — после паузы.
  */
 @Composable
-fun rememberSiteSuggest(query: String, products: List<Product>, enabled: Boolean = true): SiteSuggestState {
+fun rememberSiteSuggest(query: String, products: List<Product>, enabled: Boolean = true, fromThree: Boolean = false): SiteSuggestState {
     val ctx = LocalContext.current.applicationContext
     val st = remember { SiteSuggestState() }
     var hits by remember { mutableStateOf(emptyList<DriveApi.StrohHit>()) }
     LaunchedEffect(query, enabled) {
         val t = query.trim()
         hits = emptyList()
-        if (!enabled || !SiteSearch.eligible(t) || !DriveCfg.ready(ctx)) { st.busy = false; return@LaunchedEffect }
+        if (!enabled || !SiteSearch.eligible(t, fromThree) || !DriveCfg.ready(ctx)) { st.busy = false; return@LaunchedEffect }
         st.busy = true
         delay(600)
         hits = try {

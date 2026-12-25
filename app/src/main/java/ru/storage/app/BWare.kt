@@ -38,11 +38,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
 import java.util.Locale
 
 /*
  * «Приём B-Ware» — приём испорченного товара, который привезли.
- * Окно 1 (минимализм): [Отправитель | Номер машины], [Номер заказа | Номер прицепа], поиск «Товар» с «+»,
+ * Окно 1 (минимализм): Отправитель, Номер заказа, Номер машины, Номер прицепа (каждое на своей строке), поиск «Товар» с «+»,
  *   ниже обычный список. Тап по строке +1 (вибрация, голос), тап по числу — барабан цифр,
  *   свайп вправо — срок годности, свайп влево — «Причины» и «Удалить», удержание — причины и повреждения.
  *   «Далее» (вверху справа) — предпросмотр документа и печать.
@@ -50,6 +52,11 @@ import java.util.Locale
  */
 
 object BWareHolder {
+    /** номер приёма в списке и время создания */
+    var id by mutableStateOf("")
+    var created by mutableStateOf(0L)
+    /** true — открыто окно данных приёма, false — список приёмов */
+    var editing by mutableStateOf(false)
     var sender by mutableStateOf("")
     var order by mutableStateOf("")
     var truck by mutableStateOf("")
@@ -72,6 +79,8 @@ object BWareHolder {
 
     /** Очистка не удаляет файлы фото: QR на уже напечатанном документе должен продолжать открывать их. */
     fun clear() {
+        id = ""
+        created = 0L
         sender = ""
         order = ""
         truck = ""
@@ -163,8 +172,8 @@ private fun bwareHtml(receiver: String, now: Long, photosHtml: String = "", qrHt
         listOf(
             "" to bwDash(h.sender),
             "" to bwDash(h.order),
-            "" to bwDash(h.truck).uppercase(),
-            "" to bwDash(h.trailer).uppercase(),
+            "" to bwDash(h.truck),
+            "" to bwDash(h.trailer),
             "" to bwDash(receiver),
             "" to fmtTime(now)
         )
@@ -349,7 +358,10 @@ fun CatalogWheel(
     /** «Прием товаров»: скрытые плановые позиции; в списке появляются только после скана (или выбора в поиске) */
     pool: SnapshotStateList<ItemRow>? = null,
     /** растёт — открывается сканер на 10 минут (кнопка «Скан» в шапке «Приема товаров»): коды идут подряд, внизу срок годности последнего товара */
-    multiScanTick: Int = 0
+    multiScanTick: Int = 0,
+    /** «Приём B-Ware»: поиск с 3 букв, подсказки Google, неизвестный штрих-код — окно с названием */
+    bwReceive: Boolean = false,
+    onTyping: (Boolean) -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -405,7 +417,10 @@ fun CatalogWheel(
     }
 
     // сайт stroeh.de по названию и артикулу; совпал артикул с каталогом — одна подсказка с одним именем
-    val siteSug = rememberSiteSuggest(query, suggestions, enabled = !strict)
+    val siteSug = rememberSiteSuggest(query, suggestions, enabled = !strict, fromThree = bwReceive)
+    val google = rememberGoogleSuggest(query, enabled = bwReceive)
+    val typingRef = rememberUpdatedState(onTyping)
+    LaunchedEffect(query.isNotEmpty()) { typingRef.value(query.isNotEmpty()) }
 
     // созданный список (партия) тоже связан с сайтом stroeh.de: у строк без артикула он подтягивается по названию
     val siteTried = remember { HashSet<String>() }
@@ -529,7 +544,9 @@ fun CatalogWheel(
             } else {
                 ScanFeedback.beep(false)
                 if (strict) scanBanner = "Нет в списке: $code" to false
-                else if (inventory) unknownCode = code
+                else if (inventory || bwReceive) {
+                    if (unknownCode == null) unknownCode = code else unknownQueue.add(code)
+                }
                 else scanBanner = "Нет в каталоге: $code" to false
             }
         }
@@ -584,6 +601,11 @@ fun CatalogWheel(
                 rows.toList().filter { it.name.trim().equals(n, true) && it.article.isBlank() }.forEach { it.article = art }
             }
         }
+    }
+    // тот же новый код, отсканированный ещё раз, пока было открыто окно названия: сразу +1
+    LaunchedEffect(unknownCode) {
+        val c = unknownCode
+        if (bwReceive && c != null && rows.any { sameBarcode(it.barcode, c) }) { onCode(c, "ext"); nextUnknown() }
     }
     unknownCode?.let { code ->
         var nm by remember(code) { mutableStateOf("") }
@@ -863,9 +885,9 @@ fun CatalogWheel(
                     border = BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
                 ) {
                     val siteItems = SearchCfg.filterSuggest(siteSug.items)
-                    if (siteItems.isEmpty() && listHits.isEmpty() && siteSug.busy) {
+                    if (siteItems.isEmpty() && listHits.isEmpty() && google.isEmpty() && siteSug.busy) {
                         SiteBusyLine(true)
-                    } else if (siteItems.isEmpty() && listHits.isEmpty()) {
+                    } else if (siteItems.isEmpty() && listHits.isEmpty() && google.isEmpty()) {
                         Text(
                             if (sync.busy) "Загрузка каталога…" else if (strict) "Нет в списке партии." else if (isolated) "Нет в списке — нажмите «+», чтобы добавить как написано." else "Нет в каталоге — нажмите «+», чтобы добавить как написано.",
                             Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium
@@ -902,6 +924,12 @@ fun CatalogWheel(
                                 if (i < siteItems.lastIndex) HorizontalDivider()
                             }
                             SiteBusyLine(siteSug.busy)
+                            google.forEach { g ->
+                                HorizontalDivider()
+                                Text("Google · $g", Modifier.fillMaxWidth().clickable {
+                                    scope.launch { addRow(g, withContext(Dispatchers.IO) { db.findByName(g)?.id } ?: "") }
+                                }.padding(horizontal = 14.dp, vertical = 12.dp), maxLines = 2)
+                            }
                         }
                     }
                 }
@@ -997,13 +1025,32 @@ internal fun BWareHeader(title: String, canClear: Boolean, canNext: Boolean, onC
 }
 
 @Composable
-fun BWareReceiveScreen(receiver: String, onBack: () -> Unit) {
+fun BWareReceiveScreen(receiver: String, fromList: Boolean = true, onBack: () -> Unit) {
     val h = BWareHolder
-    BackHandler { if (h.step == 1) h.step = 0 else onBack() }
+    if (fromList && !h.editing) {
+        BWareListScreen(onBack)
+        return
+    }
+    fun leave() {
+        BWareList.saveCurrent()
+        if (fromList) {
+            h.editing = false
+        } else {
+            onBack()
+        }
+    }
+    var typing by remember { mutableStateOf(false) }
+    val app = LocalContext.current.applicationContext
+    LaunchedEffect(Unit) { BWareList.load(app) }
+    // список приёмов обновляется вместе с изменениями в открытом приёме
+    LaunchedEffect(Unit) {
+        snapshotFlow { BWareDraft.snapshot("recv") }.collectLatest { delay(700); BWareList.saveCurrent() }
+    }
+    BackHandler { if (h.step == 1) h.step = 0 else leave() }
     MissingBarcodesRef({ "" }, { h.order })
     BWareDraftEffect("recv")   // состояние сохраняется на телефоне и в облаке: не пропадёт ни при выходе, ни при переустановке
     if (h.step == 1) {
-        BWarePreview(receiver)
+        BWarePreview(receiver) { leave() }
         return
     }
 
@@ -1012,7 +1059,7 @@ fun BWareReceiveScreen(receiver: String, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
         BWareHeader(
-            title = "Приём B-Ware",
+            title = "Данные приёма",
             canClear = h.rows.isNotEmpty() || h.sender.isNotBlank() || h.order.isNotBlank() ||
                 h.truck.isNotBlank() || h.trailer.isNotBlank() || h.photos.isNotEmpty(),
             canNext = h.rows.isNotEmpty(),
@@ -1024,30 +1071,37 @@ fun BWareReceiveScreen(receiver: String, onBack: () -> Unit) {
             }
         )
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CompactField(h.sender, { h.sender = it }, "Отправитель", Modifier.weight(1f))
-            CompactField(h.order, { h.order = it }, "Номер заказа", Modifier.weight(1f), caps = true)
+        // пока набирают товар, поля скрыты: больше места для подсказок и списка
+        if (!typing) {
+            CompactField(h.sender, { h.sender = it }, "Отправитель", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(4.dp))
+            CompactField(h.order, { h.order = it }, "Номер заказа", Modifier.fillMaxWidth(), caps = true)
+            Spacer(Modifier.height(4.dp))
+            // номера — свободный ввод: сохраняются ровно так, как набраны
+            CompactField(h.truck, { h.truck = it }, "Номер машины", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(4.dp))
+            CompactField(h.trailer, { h.trailer = it }, "Номер прицепа", Modifier.fillMaxWidth())
+            Spacer(Modifier.height(4.dp))
+            BWarePhotoButton()
+            Row(
+                Modifier.fillMaxWidth().height(44.dp).clickable { h.driverSigned = !h.driverSigned },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = h.driverSigned, onCheckedChange = { h.driverSigned = it })
+                Text("Водитель расписался на накладной", maxLines = 1)
+            }
+            Spacer(Modifier.height(2.dp))
         }
-        Spacer(Modifier.height(4.dp))
-        PlateField(h.truck, { h.truck = it }, "Номер машины", Modifier.fillMaxWidth())
-        Spacer(Modifier.height(4.dp))
-        PlateField(h.trailer, { h.trailer = it }, "Номер прицепа", Modifier.fillMaxWidth())
-        Spacer(Modifier.height(4.dp))
-        BWarePhotoButton()
-        Row(
-            Modifier.fillMaxWidth().height(44.dp).clickable { h.driverSigned = !h.driverSigned },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Checkbox(checked = h.driverSigned, onCheckedChange = { h.driverSigned = it })
-            Text("Водитель расписался на накладной", maxLines = 1)
-        }
-        Spacer(Modifier.height(2.dp))
         CatalogWheel(
             rows = h.rows,
             groups = BWareDetails.groups,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             errorText = error,
-            onAdded = { error = "" }
+            emptyText = "Сканируйте товар или наберите название",
+            onAdded = { error = "" },
+            scanner = true,
+            bwReceive = true,
+            onTyping = { typing = it }
         )
     }
 
@@ -1056,7 +1110,7 @@ fun BWareReceiveScreen(receiver: String, onBack: () -> Unit) {
             onDismissRequest = { clearOpen = false },
             title = { Text("Очистить приём?") },
             text = { Text("Список товаров, отправитель, заказ, номера машины и фото будут убраны из окна. Уже сохранённые фото останутся доступны по QR-коду напечатанного документа.") },
-            confirmButton = { Button(onClick = { h.clear(); clearOpen = false; error = "" }) { Text("Очистить") } },
+            confirmButton = { Button(onClick = { val id = h.id; val t = h.created; h.clear(); h.id = id; h.created = t; BWareList.saveCurrent(); clearOpen = false; error = "" }) { Text("Очистить") } },
             dismissButton = { TextButton(onClick = { clearOpen = false }) { Text("Отмена") } }
         )
     }
@@ -1064,12 +1118,11 @@ fun BWareReceiveScreen(receiver: String, onBack: () -> Unit) {
 
 /** Окно «Далее»: предпросмотр документа и печать. */
 @Composable
-private fun BWarePreview(receiver: String) {
+private fun BWarePreview(receiver: String, onDone: () -> Unit) {
     val h = BWareHolder
     val ctx = LocalContext.current
     val stamp = remember { System.currentTimeMillis() }
     val html = bwareHtml(receiver, stamp)
-    var clearOpen by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -1096,18 +1149,8 @@ private fun BWarePreview(receiver: String) {
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "Подготовка…" else "🖨 Печать и сохранить на Диск") }
-        TextButton(onClick = { clearOpen = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Закончить и очистить")
+        TextButton(onClick = { h.step = 0; onDone() }, modifier = Modifier.fillMaxWidth()) {
+            Text("Готово — в список")
         }
-    }
-
-    if (clearOpen) {
-        AlertDialog(
-            onDismissRequest = { clearOpen = false },
-            title = { Text("Закончить приём?") },
-            text = { Text("Всё введённое будет удалено. Убедитесь, что документ уже напечатан или сохранён в PDF.") },
-            confirmButton = { Button(onClick = { h.clear(); clearOpen = false }) { Text("Закончить") } },
-            dismissButton = { TextButton(onClick = { clearOpen = false }) { Text("Отмена") } }
-        )
     }
 }

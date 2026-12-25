@@ -71,14 +71,14 @@ object BWareDraft {
             j.put("rows", rowsJson(BWareInvHolder.rows)).put("step", BWareInvHolder.step).put("wh", BWareInvHolder.warehouse)
         } else {
             val h = BWareHolder
-            j.put("rows", rowsJson(h.rows)).put("step", h.step)
+            j.put("rows", rowsJson(h.rows)).put("step", h.step).put("id", h.id).put("created", h.created)
                 .put("sender", h.sender).put("order", h.order).put("truck", h.truck).put("trailer", h.trailer)
                 .put("driverSigned", h.driverSigned).put("code", h.code).put("photos", JSONArray(h.photos.toList()))
         }
         return j.toString()
     }
 
-    private fun apply(kind: String, json: String) {
+    internal fun apply(kind: String, json: String) {
         val j = JSONObject(json)
         if (kind == "inv") {
             fillRows(BWareInvHolder.rows, j.optJSONArray("rows"))
@@ -88,6 +88,8 @@ object BWareDraft {
             val h = BWareHolder
             fillRows(h.rows, j.optJSONArray("rows"))
             h.step = j.optInt("step", 0)
+            h.id = j.optString("id")
+            h.created = j.optLong("created")
             h.sender = j.optString("sender")
             h.order = j.optString("order")
             h.truck = j.optString("truck")
@@ -142,6 +144,8 @@ object BWareDraft {
      */
     suspend fun restoreIfEmpty(ctx: Context, kind: String): Boolean {
         if (!isEmpty(kind)) return true
+        // открытый приём из списка: чужой черновик поверх него не подставляется
+        if (kind == "recv" && BWareHolder.id.isNotBlank()) return true
         var local: String? = null
         var localT = 0L
         withContext(Dispatchers.IO) {

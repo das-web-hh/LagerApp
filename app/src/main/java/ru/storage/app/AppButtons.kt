@@ -54,6 +54,9 @@ object AppButtons {
         AppButton("waiting", "Ожидание", BtnIcons.Hourglass, "sec", "Ожидание", 1, count = { Waiting.count() })
     )
 
+    /** Скрытые кнопки: их нет ни в окнах, ни в Настройки → Кнопки окон. Чтобы вернуть кнопку, уберите её id отсюда. */
+    private val hidden = setOf("coglasapp", "notes", "orders")
+
     /** id кнопки → окно (0 — «Работа», 1 — «Прочее»); только то, что отличается от умолчания. */
     private val homes = mutableStateMapOf<String, Int>()
     /** Свой порядок кнопок (id); кнопки, которых здесь нет, идут после них в порядке списка all. */
@@ -91,7 +94,7 @@ object AppButtons {
     /** Кнопки окна (0 — «Работа», 1 — «Прочее») в выбранном пользователем порядке. */
     fun inWindow(c: Context, home: Int, admin: Boolean = Session.isAdmin): List<AppButton> {
         load(c)
-        return all.filter { homeOf(it) == home && (!it.admin || admin) }.sortedBy { rank(it) }
+        return all.filter { it.id !in hidden && homeOf(it) == home && (!it.admin || admin) }.sortedBy { rank(it) }
     }
 
     /** Переставить кнопку окна с позиции from на позицию to. */
