@@ -81,10 +81,12 @@ function doGet(e) {
     // Публично, без токена: мини-приложение «Сборка» в браузере получателя забирает список партии по коду.
     // Отдаётся только файл BATCH_<код>.json; код — длинная случайная строка из ссылки/QR.
     if (String(params.action || '').toLowerCase() === 'auth') return getAuth_(params.code);
-    if (String(params.action || '').toLowerCase() === 'batch') return getBatch_(params.code, params.who);
+    if (String(params.action || '').toLowerCase() === 'batch') return getBatch_(params.code, params.who, params.pt);
+    // Публично: зарегистрировал ли уже этот получатель свой пароль
+    if (String(params.action || '').toLowerCase() === 'pwstate') return pwState_(params.code, params.who, params.d);
     if (String(params.action || '').toLowerCase() === 'app') return getBatchPage_(params.code);
     // Публично, по коду партии: счёт всех устройств (для общего подсчёта в браузере)
-    if (String(params.action || '').toLowerCase() === 'counts') return getCounts_(params.code);
+    if (String(params.action || '').toLowerCase() === 'counts') return getCounts_(params);
     // Публично: состояние партии для конкретного работника (run / stop / del) — окно у работника закрывается само
     if (String(params.action || '').toLowerCase() === 'status') return getStatus_(params.code, params.who);
     // Публично, по коду существующей партии: подсказки сайта stroeh.de и каталог товаров для HTML-страницы партии
@@ -383,7 +385,7 @@ function getAuth_(code) {
 }
 
 // Список товаров: только если имя (хеш) есть в списке партии и сейчас рабочее время.
-function getBatch_(code, who) {
+function getBatch_(code, who, pt) {
   who = String(who || '');
   if (who) {
     var st = ctlState_(code, who);
@@ -395,11 +397,159 @@ function getBatch_(code, who) {
   var a = r.batch.auth;
   if (a && a.names && a.names.length) {
     who = String(who || '');
-    if (!who || a.names.indexOf(who) < 0) return json_({ok: false, error: 'name'});
+    if (!allowed_(a, who)) return json_({ok: false, error: 'name'});
+    if (!ptValid_(String(code), who, pt)) return json_({ok: false, error: 'pass'});
     var isAdm = a.adm && a.adm.indexOf(who) >= 0;
     if (!isAdm && !inWindow_(a.h)) return json_({ok: false, error: 'hours'});
   }
   return json_({ok: true, batch: r.batch, now: Date.now()});
+}
+
+// ───────── личные пароли получателей партии ─────────
+// Пароль придумывает сам получатель. С телефона уходит только ключ PBKDF2 (сам пароль не передаётся), а здесь лежит
+// хеш этого ключа с солью — в свойствах скрипта, а не в файлах Диска, чтобы его нельзя было скачать через действие get.
+// Администратор пароль не видит; он может только сбросить его (действие passreset), и человек придумает новый.
+var PW_HOURS = 12;
+
+function sha256_(s) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s));
+}
+
+function pwKey_(code, who) { return 'PW_' + code + '_' + String(who).slice(0, 32); }
+
+function pwRead_(code, who) {
+  var v = PropertiesService.getScriptProperties().getProperty(pwKey_(code, who));
+  return v ? JSON.parse(v) : null;
+}
+
+// true — в этой партии уже есть пароли: обмен счётом только после входа (или из приложения с токеном)
+function pwUsed_(code) {
+  return !!PropertiesService.getScriptProperties().getProperty('PWB_' + code);
+}
+
+function pwSecret_() {
+  var p = PropertiesService.getScriptProperties(), s = p.getProperty('PW_SECRET');
+  if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); p.setProperty('PW_SECRET', s); }
+  return s;
+}
+
+// Пропуск после входа: «срок.подпись». Сброс пароля делает старые пропуска недействительными.
+function ptMake_(code, who, rec) {
+  var exp = Date.now() + PW_HOURS * 3600000;
+  var sig = Utilities.computeHmacSha256Signature(code + '|' + String(who).slice(0, 32) + '|' + rec.r + '|' + exp, pwSecret_());
+  return exp + '.' + Utilities.base64EncodeWebSafe(sig);
+}
+
+function ptValid_(code, who, pt) {
+  var m = String(pt || '').split('.');
+  if (m.length < 2 || !(Number(m[0]) > Date.now())) return false;
+  var rec = pwRead_(code, who);
+  if (!rec) return false;
+  var sig = Utilities.computeHmacSha256Signature(code + '|' + String(who).slice(0, 32) + '|' + rec.r + '|' + m[0], pwSecret_());
+  return safeEqual_(m[1], Utilities.base64EncodeWebSafe(sig));
+}
+
+function appToken_(value) {
+  if (!value) return false;
+  try { checkToken_(value); return true; } catch (e) { return false; }
+}
+
+// Только имена, которые вписал администратор
+function allowed_(a, who) {
+  return !!(a && /^[0-9a-f]{64}$/.test(who) && a.names && a.names.indexOf(who) >= 0);
+}
+
+function pwName_(code, who) {
+  var r = readBatch_(code);
+  if (r.err) return r.err;
+  return allowed_(r.batch.auth, String(who || '')) ? '' : 'name';
+}
+
+// Имя, под которым человек зарегистрирован: им подписываются счёт и журнал, чужое подставить нельзя
+function pwOwner_(code, who, fallback) {
+  var rec = pwRead_(code, who);
+  return rec && rec.n ? rec.n : String(fallback || '').slice(0, 40);
+}
+
+function hex_(s) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
+
+// Только администратор: кто зарегистрировался в партии
+function pwList_(p) {
+  checkAdmin_(p.token);
+  var code = String(p.code || '');
+  if (!/^[A-Za-z0-9]{6,40}$/.test(code)) return json_({ok: false, error: 'Некорректный код.'});
+  var all = PropertiesService.getScriptProperties().getProperties(), prefix = 'PW_' + code + '_', users = [];
+  for (var k in all) {
+    if (k.indexOf(prefix) !== 0) continue;
+    var rec = JSON.parse(all[k]);
+    if (rec.n) users.push({name: rec.n});
+  }
+  return json_({ok: true, users: users});
+}
+
+// other: true — имя уже привязано к другому телефону
+function pwState_(code, who, device) {
+  var err = pwName_(code, who);
+  if (err) return json_({ok: false, error: err});
+  var rec = pwRead_(String(code), who);
+  return json_({ok: true, reg: !!rec, other: !!rec && rec.d !== hex_(String(device || ''))});
+}
+
+// pwreg — первый вход (регистрация), pwlogin — повторный
+function pwEnter_(p, register) {
+  var code = String(p.code || ''), who = String(p.who || ''), key = String(p.key || '');
+  var err = pwName_(code, who);
+  if (err) return json_({ok: false, error: err});
+  var device = String(p.d || '');
+  if (!/^[0-9a-f]{64}$/.test(key) || !/^[0-9a-f]{32}$/.test(device)) return json_({ok: false, error: 'Некорректный запрос.'});
+  var st = ctlState_(code, who);
+  if (st !== 'run') return json_({ok: false, error: st === 'del' ? 'deleted' : 'stopped'});
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var rec = pwRead_(code, who);
+    if (register) {
+      if (rec) return json_({ok: false, error: 'exists'});
+      var name = String(p.name || '').replace(/[\u0000-\u001f,;]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (name.length < 2 || name.length > 40 || hex_(nmz_(name)) !== who) return json_({ok: false, error: 'Некорректное имя.'});
+      var count = Object.keys(PropertiesService.getScriptProperties().getProperties())
+        .filter(function (k) { return k.indexOf('PW_' + code + '_') === 0; }).length;
+      if (count >= 60) return json_({ok: false, error: 'Слишком много регистраций в этой партии.'});
+      var salt = Utilities.getUuid();
+      rec = {s: salt, h: sha256_(salt + key), r: Utilities.getUuid().slice(0, 8), n: name, d: hex_(device)};
+      var props = PropertiesService.getScriptProperties();
+      props.setProperty(pwKey_(code, who), JSON.stringify(rec));
+      props.setProperty('PWB_' + code, '1');
+    } else {
+      if (!rec) return json_({ok: false, error: 'noreg'});
+      if (rec.d !== hex_(device)) return json_({ok: false, error: 'device'});
+      // 5 неверных паролей подряд — пауза 10 минут
+      var cache = CacheService.getScriptCache(), ck = 'pwf_' + code + '_' + who.slice(0, 32);
+      var fails = Number(cache.get(ck) || 0);
+      if (fails >= 5) return json_({ok: false, error: 'wait'});
+      if (!safeEqual_(rec.h, sha256_(rec.s + key))) {
+        cache.put(ck, String(fails + 1), 600);
+        return json_({ok: false, error: 'wrong', left: 4 - fails});
+      }
+      cache.remove(ck);
+    }
+    return json_({ok: true, pt: ptMake_(code, who, rec)});
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Только администратор: забыли пароль — сброс, при следующем входе получатель придумает новый
+function pwReset_(p) {
+  checkAdmin_(p.token);
+  var code = String(p.code || ''), who = String(p.who || '');
+  if (!/^[A-Za-z0-9]{6,40}$/.test(code) || !/^[0-9a-f]{64}$/.test(who)) return json_({ok: false, error: 'Некорректный код.'});
+  PropertiesService.getScriptProperties().deleteProperty(pwKey_(code, who));
+  CacheService.getScriptCache().remove('pwf_' + code + '_' + who.slice(0, 32));
+  return json_({ok: true});
 }
 
 // ───────── общий счёт партии с нескольких устройств ─────────
@@ -516,9 +666,10 @@ function mergeItems_(data) {
   return out.slice(0, 3000);
 }
 
-function getCounts_(code) {
-  code = String(code || '');
+function getCounts_(params) {
+  var code = String(params.code || '');
   if (!/^[A-Za-z0-9]{6,40}$/.test(code)) return json_({ok: false, error: 'Некорректный код партии.'});
+  if (pwUsed_(code) && !ptValid_(code, params.who, params.pt) && !appToken_(params.token)) return json_({ok: false, error: 'pass'});
   var f = countsFile_(code, false);
   var data = f ? JSON.parse(f.getBlob().getDataAsString('UTF-8')) : {devs: {}};
   var out = {ok: true, devs: devList_(data)};
@@ -532,6 +683,7 @@ function saveCounts_(p) {
   if (!/^[A-Za-z0-9]{6,40}$/.test(code) || !/^[A-Za-z0-9]{6,40}$/.test(dev)) return json_({ok: false, error: 'Некорректный код.'});
   if (!DriveApp.getFilesByName('BATCH_' + code + '.json').hasNext()) return json_({ok: false, error: 'Партия не найдена.'});
   if (ctlState_(code, dev) !== 'run') return json_({ok: false, error: 'blocked'});
+  if (pwUsed_(code) && !ptValid_(code, dev, p.pt) && !appToken_(p.token)) return json_({ok: false, error: 'pass'});
   var src = p.counts || {}, clean = {}, n = 0;
   for (var k in src) {
     var v = Number(src[k]);
@@ -549,7 +701,7 @@ function saveCounts_(p) {
     var data = JSON.parse(f.getBlob().getDataAsString('UTF-8'));
     data.devs = data.devs || {};
     if (!data.devs[dev] && Object.keys(data.devs).length >= 30) return json_({ok: false, error: 'Слишком много устройств.'});
-    var rec = {name: String(p.name || '').slice(0, 40), t: Date.now(), c: clean};
+    var rec = {name: pwOwner_(code, dev, p.name), t: Date.now(), c: clean};
     if (batchEmpty) {
       // пустая партия: ничего лишнего в файле не остаётся
     } else if (hasItems) rec.items = cleanIt;
@@ -622,6 +774,7 @@ function saveLog_(p) {
     var st = ctlState_(code, dev);
     if (st === 'del') return json_({ok: false, error: 'blocked', state: 'del'});
     if (st === 'stop') return json_({ok: false, error: 'blocked', state: 'stop'});
+    if (!viaApp && pwUsed_(code) && !ptValid_(code, dev, p.pt)) return json_({ok: false, error: 'pass'});
   }
   // imp:1 (импорт файла работника) принимается только от администратора; от остальных поле игнорируется — часть пишется как обычно
   var imp = false, impBy = '', impAt = 0, at = 0;
@@ -645,6 +798,7 @@ function saveLog_(p) {
     if (!/^[A-Za-z0-9_-]{1,60}$/.test(key)) continue;
     clean.push({k: key, box: String(pt.box || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60), rows: cleanLogRows_(pt.rows)});
   }
+  if (!viaApp && hasBatch) name = pwOwner_(code, dev, name);
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -769,8 +923,12 @@ function doPost(e) {
     if (String(payload.action || '').toLowerCase() === 'count') return saveCounts_(payload);
     // Публично, по коду партии: журнал инвентаризации (только запись; читает его один администратор)
     if (String(payload.action || '').toLowerCase() === 'log') return saveLog_(payload);
+    var pwAct = String(payload.action || '').toLowerCase();
+    if (pwAct === 'pwreg' || pwAct === 'pwlogin') return pwEnter_(payload, pwAct === 'pwreg');
     checkToken_(payload.token);
     var action = String(payload.action || 'upload').toLowerCase();
+    if (action === 'passreset') return pwReset_(payload);
+    if (action === 'passlist') return pwList_(payload);
     if (action === 'delete') return deleteByName_(payload);
     if (action === 'init') return initResumable_(payload);
     if (action === 'mkshare') return makeShare_(payload);

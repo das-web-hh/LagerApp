@@ -90,8 +90,8 @@ const gk=s=>s.replace(/(^|[^\d.,])2([saouASOU])/g,(m,p,c)=>p+({s:'ß',S:'ß',a:'
 const nq=q=>{const m=/\d+(?:[.,]\d+)?/.exec(q||'');return m?m[0].replace(',','.'):''},pq=s=>parseFloat(nq(s))||0,fq=d=>String(d);
 const LS=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}};
 let USER=LS('lager_user')||'';
-const P=new URLSearchParams(location.search),CODE=P.get('c')||(()=>{try{return JSON.parse(document.getElementById('lager-batch').textContent).code||''}catch(e){return''}})(),BK='lager_b_'+CODE;
-let BT=LS(BK)||{cur:0,list:[]},AU={},WHO='',CLOSED=0;let EMPTY=!!BT.em;let EXTB=null;const exb=()=>EXTB&&document.body.contains(EXTB.el)?EXTB:(EXTB=null);const sid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const P=new URLSearchParams(location.search),CODE=P.get('c')||(()=>{try{return JSON.parse(document.getElementById('lager-batch').textContent).code||''}catch(e){return''}})();let BK='lager_b_'+CODE;
+let PT='';let BT=LS(BK)||{cur:0,list:[]},AU={},WHO='',CLOSED=0;let EMPTY=!!BT.em;let EXTB=null;const exb=()=>EXTB&&document.body.contains(EXTB.el)?EXTB:(EXTB=null);const sid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const cloneS=r=>({name:r.name,qty:r.qty,barcode:r.barcode,article:r.article,extra:r.extra,by:r.by||'',sid:r.sid||sid(),al:r.al,fx:r.fx,orph:r.orph,st:r.st,fact:'',defect:'',expiry:'',photo:'',dph:[]});
 const newB=n=>({id:Date.now()+Math.random(),name:n,stamp:S?S.stamp:'',items:S&&!EMPTY?S.items.map(cloneS):[],saved:false});
 /* Общий список: структура строк (название, план, штрих-код, артикул) едина для всех партий, количества у каждой партии свои */
@@ -161,30 +161,60 @@ function closedUI(on,txt){let e=document.getElementById('blk');if(!on){if(e)e.st
 function stateUI(kind){ST=kind;let e=document.getElementById('blk');if(!e){e=document.createElement('div');e.id='blk';document.body.appendChild(e)}
  const T={stop:['⏸','Партия остановлена','Администратор приостановил работу с партией. Ваш счёт сохранён. Окно откроется само, когда партию возобновят.'],del:['🗑','Партия удалена','Администратор удалил эту партию. Данные на этом устройстве удалены.']}[kind];
  e.innerHTML='<div class=cli>'+T[0]+'</div><h2>'+T[1]+'</h2><p class=cld>'+T[2]+'</p>';e.style.display='flex';CLOSED=1;document.querySelectorAll('.dm,.scn').forEach(x=>x.remove())}
-function wipeLocal(){if(svT){clearTimeout(svT);svT=0}BT.list=BT.list.filter(b=>b.src!==CODE);BT.cur=0;try{localStorage.removeItem(BK)}catch(e){}S=null;LOADED=0;step=0;hlRow=null;RM=new Map();WHO='';USER='';$('#app').innerHTML='';stateUI('del')}
+function wipeLocal(){if(svT){clearTimeout(svT);svT=0}BT.list=BT.list.filter(b=>b.src!==CODE);BT.cur=0;try{Object.keys(localStorage).filter(k=>k.indexOf('lager_b_'+CODE)===0).forEach(k=>localStorage.removeItem(k))}catch(e){}S=null;LOADED=0;step=0;hlRow=null;RM=new Map();WHO='';USER='';$('#app').innerHTML='';stateUI('del')}
 function chk(){if(!WHO||!API||ST==='del')return;fj(ap('action=status&code='+encodeURIComponent(CODE)+'&who='+WHO)).then(j=>{if(!j||!j.ok)return;
  if(j.state==='del')return wipeLocal();
  if(j.state==='stop'){if(ST!=='stop')stateUI('stop');return}
  if(ST==='stop'){ST='';closedUI(0);if(!LOADED)enter()}}).catch(()=>{})}
-function askName(){if(ASK)return;ASK=1;const L=AU.names||[],LOCK_MIN=[3,5,10,30],st=()=>LS('lager_lock')||{fails:0,level:0,until:0,perm:false};
- const {d}=dlg('Вход','<label>Введите ваше имя<input id=n type=text maxlength=40 autocomplete=off autocorrect=off autocapitalize=none spellcheck=false enterkeyhint=go></label><div id=m style="color:#d93025;font-size:14px;font-weight:600;margin-top:10px;min-height:20px"></div>',[['Войти','',(d,c)=>{const k=st();if(k.perm||k.until>Date.now())return;const v=V(d,'#n').trim(),h=hsh(v);
-  if(v&&L.includes(h)){LS('lager_lock',{fails:0,level:0,until:0,perm:false});WHO=h;USER=v;DEV=h.slice(0,32);ASK=0;c();enter();return}
-  k.fails++;let msg='Имя введено неправильно';
-  if(k.fails>=3){k.level++;k.fails=0;if(k.level>LOCK_MIN.length)k.perm=true;else k.until=Date.now()+LOCK_MIN[k.level-1]*60000}
-  LS('lager_lock',k);d.querySelector('#n').value='';tick(msg)}]]);
- d.parentNode.onclick=null;d.parentNode.classList.add('nf');const i=d.querySelector('#n'),btn=d.querySelector('.bt button'),m=d.querySelector('#m');let tm;
+/* пароль не уходит с телефона: на сервер отправляется только ключ PBKDF2 */
+const KDF=async(pw,who)=>{const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode(pw.normalize('NFC')),'PBKDF2',false,['deriveBits']),b=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:e.encode('lager|'+CODE+'|'+who),iterations:150000},k,256);return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('')};
+/* вход по общему QR партии: 1) своё имя (только из списка администратора), 2) пароль — новый дважды или уже созданный.
+   Имя привязывается к браузеру этого телефона: с другого войти нельзя, пока администратор не сбросит доступ. */
+function devId(){let v=LS('lager_dev');if(!v){v=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');LS('lager_dev',v)}return LS('lager_dev')===v?v:''}
+function askName(){if(ASK)return;ASK=1;const L=AU.names||[],LOCK_MIN=[3,5,10,30],st=()=>LS('lager_lock')||{fails:0,level:0,until:0,perm:false},did=devId();
+ if(!did){ASK=0;$('#app').innerHTML='<p style="margin:40px 16px;text-align:center">Браузер не сохраняет данные (приватный режим). Откройте ссылку в обычном окне.</p>';return}
+ const OTHER='Это имя уже привязано к другому телефону или браузеру. Если это ваше имя, попросите администратора сбросить доступ.';
+ let name='',h='',reg=null,busy=0,tm;
+ const inp=(id,type,extra)=>'<input id='+id+' type='+type+' maxlength=40 autocorrect=off autocapitalize=none spellcheck=false enterkeyhint=go '+extra+'>';
+ const {d,close}=dlg('Вход','<label>Ваше имя'+inp('n','text','autocomplete=off')+'</label><div id=s2 style="display:none"><label><span id=pl></span>'+inp('p','password','autocomplete=off')+'</label><label id=l2>Повторите пароль'+inp('p2','password','autocomplete=new-password')+'</label><p id=hn>Придумайте свой пароль (от 4 знаков) и введите его два раза. Изменить его потом нельзя. Администратор его не видит. Имя привяжется к этому телефону.</p></div><div id=m style="color:#d93025;font-size:14px;font-weight:600;margin-top:10px;min-height:20px"></div>',[['Далее','',()=>{submit()}]]);
+ d.parentNode.onclick=null;d.parentNode.classList.add('nf');const i=d.querySelector('#n'),pw=d.querySelector('#p'),p2=d.querySelector('#p2'),btn=d.querySelector('.bt button'),m=d.querySelector('#m');
+ const step1=()=>{reg=null;name=h='';pw.value=p2.value='';d.querySelector('#s2').style.display='none';d.querySelector('h3').textContent='Вход';btn.textContent='Далее'};
+ const step2=r=>{reg=r;d.querySelector('#s2').style.display='';d.querySelector('#l2').style.display=d.querySelector('#hn').style.display=r?'none':'';d.querySelector('#pl').textContent=r?'Ваш пароль':'Новый пароль';d.querySelector('h3').textContent=r?'Вход':'Новый пароль';btn.textContent=r?'Войти':'Сохранить и войти';pw.focus()};
+ const off=v=>{i.disabled=pw.disabled=p2.disabled=btn.disabled=v};
  const tick=msg=>{clearInterval(tm);const k=st(),left=k.until-Date.now();
-  if(k.perm){i.disabled=btn.disabled=true;m.textContent='Доступ заблокирован. Обратитесь к администратору.';return}
-  if(left>0){i.disabled=btn.disabled=true;const f=()=>{const l=Math.max(0,st().until-Date.now()),s=Math.ceil(l/1000);if(l<=0){clearInterval(tm);i.disabled=btn.disabled=false;m.textContent='';i.focus();return}m.textContent=(msg?msg+'. ':'')+'Вход заблокирован. Повторите через '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};f();tm=setInterval(f,500);return}
-  if(i.disabled||btn.disabled)i.disabled=btn.disabled=false;m.textContent=msg?msg+'. Осталось попыток: '+(3-k.fails):'';if(msg)i.focus()};
- i.onkeydown=e=>{if(e.key==='Enter')btn.click()};tick('');setTimeout(()=>!i.disabled&&i.focus(),400)}
-function lock(){ST='';LOADED=0;WHO='';USER='';S=null;step=0;hlRow=null;RM=new Map();$('#app').innerHTML='';document.querySelectorAll('.dm,.scn').forEach(x=>x.remove());closedUI(0);askName()}
-function loadBatch(D){if(D.empty&&!EMPTY){EMPTY=true;BT.em=1}D.rows=D.rows||[];const id=String(D.code||D.rows.length),ex=BT.list.find(b=>b.src===id);if(ex){if(!S)S=ex;return}
+  if(k.perm){off(true);m.textContent='Доступ заблокирован. Обратитесь к администратору.';return}
+  if(left>0){off(true);const f=()=>{const l=Math.max(0,st().until-Date.now()),s=Math.ceil(l/1000);if(l<=0){clearInterval(tm);off(false);m.textContent='';i.focus();return}m.textContent=(msg?msg+'. ':'')+'Вход заблокирован. Повторите через '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};f();tm=setInterval(f,500);return}
+  off(false);m.textContent=msg?msg+'. Осталось попыток: '+(3-k.fails):'';if(msg)i.focus()};
+ async function submit(){const k=st();if(busy||k.perm||k.until>Date.now())return;
+  if(reg===null){const v=V(d,'#n').trim(),x=hsh(v);
+   if(!v||!L.includes(x)){k.fails++;if(k.fails>=3){k.level++;k.fails=0;if(k.level>LOCK_MIN.length)k.perm=true;else k.until=Date.now()+LOCK_MIN[k.level-1]*60000}LS('lager_lock',k);i.value='';tick('Имя введено неправильно');return}
+   busy=1;btn.disabled=true;m.textContent='Проверяю…';
+   try{const j=await fj(ap('action=pwstate&code='+encodeURIComponent(CODE)+'&who='+x+'&d='+did));if(!j.ok)throw j.error;
+    if(hsh(i.value)!==x){m.textContent=''}else if(j.other){m.textContent=OTHER}else{name=v;h=x;m.textContent='';step2(j.reg)}}
+   catch(e){m.textContent=e==='name'?'Этого имени нет в списке партии':'Нет связи с сервером. Повторите.'}
+   finally{busy=0;btn.disabled=false}return}
+  if(!pw.value){m.textContent='Введите пароль';pw.focus();return}
+  if(!reg){if(pw.value.length<4){m.textContent='Пароль — не меньше 4 знаков';pw.focus();return}if(pw.value!==p2.value){m.textContent='Пароли не совпадают';p2.value='';p2.focus();return}}
+  busy=1;btn.disabled=true;m.textContent='Проверяю…';
+  try{const j=await fj(API,{method:'POST',body:JSON.stringify({action:reg?'pwlogin':'pwreg',code:CODE,who:h,name,d:did,key:await KDF(pw.value,h)})});
+   if(!j.ok){if(j.error==='device'){step1();m.textContent=OTHER;return}if(j.error==='exists'){step2(true);m.textContent='Пароль уже создан. Введите его.';pw.value='';return}if(j.error==='noreg'){step2(false);m.textContent='Придумайте новый пароль';return}
+    m.textContent=j.error==='wrong'?'Неверный пароль. Осталось попыток: '+j.left:{wait:'Слишком много попыток. Повторите через 10 минут.',stopped:'Администратор приостановил работу.',deleted:'Администратор удалил ваш доступ.'}[j.error]||j.error;pw.value=p2.value='';pw.focus();return}
+   LS('lager_lock',{fails:0,level:0,until:0,perm:false});PT=j.pt;WHO=h;USER=name;LS('lager_user',name);DEV=h.slice(0,32);useUser();ASK=0;close();enter()}
+  catch(e){m.textContent='Нет связи с сервером. Повторите.'}
+  finally{busy=0;btn.disabled=false}}
+ i.oninput=()=>{if(reg!==null)step1();m.textContent=''};
+ i.onkeydown=e=>{if(e.key==='Enter')submit()};pw.onkeydown=e=>{if(e.key==='Enter'){if(reg)submit();else p2.focus()}};p2.onkeydown=e=>{if(e.key==='Enter')submit()};
+ tick('');setTimeout(()=>!i.disabled&&i.focus(),400)}
+/* счёт на телефоне хранится отдельно у каждого имени: другой человек на этом телефоне не видит и не отправляет чужое */
+function useUser(){BK='lager_b_'+CODE+'_'+DEV;const old=LS('lager_b_'+CODE);if(old){if(!LS(BK))LS(BK,old);try{localStorage.removeItem('lager_b_'+CODE)}catch(e){}}
+ BT=LS(BK)||{cur:0,list:[]};EMPTY=!!BT.em;S=BT.list.find(b=>b.id===BT.cur)||BT.list[0]||null;LSG=LSA=LGS='';PUS=0;query='';drum=null;WEB={q:'',items:[]}}
+function lock(){if(svT){clearTimeout(svT);svT=0;LS(BK,BT)}clearTimeout(pushT);clearTimeout(logT);ST='';LOADED=0;WHO='';USER='';PT='';S=null;step=0;hlRow=null;RM=new Map();$('#app').innerHTML='';document.querySelectorAll('.dm,.scn').forEach(x=>x.remove());closedUI(0);askName()}
+function loadBatch(D){window.BKIND=D.kind||'';if(D.empty&&!EMPTY){EMPTY=true;BT.em=1}D.rows=D.rows||[];const id=String(D.code||D.rows.length),ex=BT.list.find(b=>b.src===id);if(ex){if(!S)S=ex;return}
  const b=newB(D.title||'Партия');b.src=id;b.items=D.rows.map((r,i)=>{const x=mk(String(r.n||''),String(r.q||0));x.sid='r'+i;x.article=String(r.a||'');x.barcode=String(r.b||'');x.pre=String(r.d||'');return x});BT.list.push(b);S=b;step=0;save()}
 function loadUI(on){let e=document.getElementById('ld');if(!on){if(e)e.remove();return}if(e)return;e=E('div','','<div class=spn></div><div>Загружаю список…</div>');e.id='ld';document.body.appendChild(e)}
 function enter(){if(ST)return;if(!inWin()){closedUI(1);return}closedUI(0);if(LOADED||LD)return;LD=1;loadUI(1);
- fj(ap('action=batch&code='+encodeURIComponent(CODE)+'&who='+WHO)).then(j=>{LD=0;loadUI(0);if(!j.ok||!j.batch)throw j.error||0;AU=j.batch.auth||AU;LOADED=1;S=BT.list.find(b=>b.id===BT.cur)||BT.list[0]||null;RST=1;loadBatch(j.batch);render();pull()})
-  .catch(e=>{LD=0;loadUI(0);if(e==='stopped')stateUI('stop');else if(e==='deleted')wipeLocal();else if(e==='name'){lock()}else if(e==='hours')closedUI(1);else closedUI(1,'Не удалось загрузить список. Проверьте интернет — попробуем снова.')})}
+ fj(ap('action=batch&code='+encodeURIComponent(CODE)+'&who='+WHO+'&pt='+PT)).then(j=>{LD=0;loadUI(0);if(!j.ok||!j.batch)throw j.error||0;AU=j.batch.auth||AU;LOADED=1;S=BT.list.find(b=>b.id===BT.cur)||BT.list[0]||null;RST=1;loadBatch(j.batch);render();pull()})
+  .catch(e=>{LD=0;loadUI(0);if(e==='stopped')stateUI('stop');else if(e==='deleted')wipeLocal();else if(e==='name'||e==='pass'){lock()}else if(e==='hours')closedUI(1);else closedUI(1,'Не удалось загрузить список. Проверьте интернет — попробуем снова.')})}
 function tick(){if(!WHO||ST==='del')return;if(!inWin()){if(LOADED)lock();else closedUI(1);return}chk();if(!ST&&(CLOSED||!LOADED))enter()}
 /* общий счёт с других людей: у каждого свой счёт и своя печать, а «всего» складывается */
 function myCounts(){const c={},src=BT.list.filter(b=>b.src===CODE);src.forEach(b=>b.items.forEach(r=>{const v=pq(r.fact);if(v>0&&(!r.extra||!EMPTY))c[r.sid]=(c[r.sid]||0)+v}));return c}
@@ -218,12 +248,14 @@ function mergeX(items){if(EMPTY||!LOADED||!Array.isArray(items)||!BT.list.some(b
 const rebuild=()=>{if(step!==0||!wh())return paint(1);S.items.length&&$('#vp')?build():render()};
 /* отправка счёта и своих позиций: не чаще раза в 20 секунд; сразу (now) — при сворачивании, pagehide и «Далее» */
 function sendX(){if(EMPTY||!LOADED||!API||ST||RST)return;clearTimeout(pushT);const c=myCounts(),it=myItems(),sg=JSON.stringify([c,it]);if(sg===LSG||(sg===LSA&&Date.now()-PUS<3000))return;LSA=sg;PUS=Date.now();
- const o={action:'count',code:CODE,dev:DEV,name:USER,counts:c};if(it)o.items=it;const body=JSON.stringify(o);
- fetch(API,{method:'POST',redirect:'follow',keepalive:body.length<60000,body}).then(r=>r.json()).then(j=>{if(j&&j.ok){LSG=sg;applyDevs(j.devs,j.items)}}).catch(()=>{})}
+ const o={action:'count',code:CODE,dev:DEV,name:USER,counts:c,pt:PT};if(it)o.items=it;const body=JSON.stringify(o);
+ fetch(API,{method:'POST',redirect:'follow',keepalive:body.length<60000,body}).then(r=>r.json()).then(j=>{if(j&&j.ok){LSG=sg;applyDevs(j.devs,j.items)}else passOut(j)}).catch(()=>{})}
+/* пропуск истёк или пароль сброшен — снова вход; посчитанное остаётся на телефоне */
+const passOut=j=>{if(j&&j.error==='pass'&&WHO)lock()};
 function push(now){if(!LOADED||!API||ST||RST)return;clearTimeout(pushT);
- if(EMPTY){pushT=setTimeout(()=>{fetch(API,{method:'POST',redirect:'follow',body:JSON.stringify({action:'count',code:CODE,dev:DEV,name:USER,counts:myCounts()})}).then(r=>r.json()).then(j=>j.ok&&applyDevs(j.devs)).catch(()=>{})},1200);return}
+ if(EMPTY){pushT=setTimeout(()=>{fetch(API,{method:'POST',redirect:'follow',body:JSON.stringify({action:'count',code:CODE,dev:DEV,name:USER,counts:myCounts(),pt:PT})}).then(r=>r.json()).then(j=>j.ok?applyDevs(j.devs):passOut(j)).catch(()=>{})},1200);return}
  if(now)return sendX();pushT=setTimeout(sendX,Math.max(1200,PUS+20000-Date.now()))}
-function pull(){if(!LOADED||!API||document.hidden)return;fj(ap('action=counts&code='+encodeURIComponent(CODE))).then(j=>j.ok&&(EMPTY?applyDevs(j.devs):applyDevs(j.devs,j.items))).catch(()=>{})}
+function pull(){if(!LOADED||!API||document.hidden)return;fj(ap('action=counts&code='+encodeURIComponent(CODE)+'&who='+WHO+'&pt='+PT)).then(j=>j.ok?(EMPTY?applyDevs(j.devs):applyDevs(j.devs,j.items)):passOut(j)).catch(()=>{})}
 /* ---------- личный журнал инвентаризации: кто, что, сколько и когда. Только запись на сервер; читает его один администратор.
    Никуда не возвращается и со счётом/списками других работников не смешивается (в пустой партии тоже). ---------- */
 let LGS='',LGT=0,logT=0;
@@ -236,10 +268,12 @@ function logRows(){pkInit();const T=BT.lg||(BT.lg={}),now=Date.now(),out=[];
    if(m){m.q+=q;m.t0=Math.min(m.t0,z.t0);m.t1=Math.max(m.t1,z.t1)}
    else{const o={n:r.name.trim().slice(0,200),a:String(r.article||art(r)||'').slice(0,40),b:String(r.barcode||'').slice(0,40),e:String(r.expiry||'').trim().slice(0,12),q:q,t0:z.t0,t1:z.t1,ad:r.extra?(r.ts||0):0,x:r.extra?1:0};MJ.set(mk2,o);rows.push(o)}});
   out.push({k:DEV.slice(0,16)+'_'+bid,box:b.name||'',rows})});return out}
-function logPush(now){if(!LOADED||!API||ST||!WHO||!DEV)return;const parts=logRows(),sg=JSON.stringify(parts);if(sg===LGS)return;
+/* Один общий payload журнала: его отправляет logPush и кладёт в файл «Отправить» (shareRep, поле log) — администратор может записать его в базу вместо работника */
+function logBody(){return{action:'log',code:CODE,dev:DEV,name:USER,src:'h',ver:'',parts:logRows()}}
+function logPush(now){if(!LOADED||!API||ST||!WHO||!DEV)return;const lb=logBody(),parts=lb.parts,sg=JSON.stringify(parts);if(sg===LGS)return;
  if(!now&&Date.now()-LGT<20000){clearTimeout(logT);logT=setTimeout(()=>logPush(),LGT+20050-Date.now());return}
- LGT=Date.now();const body=JSON.stringify({action:'log',code:CODE,dev:DEV,name:USER,src:'h',parts});
- fetch(API,{method:'POST',redirect:'follow',keepalive:body.length<60000,body}).then(r=>r.json()).then(j=>{if(j&&j.ok)LGS=sg}).catch(()=>{})}
+ LGT=Date.now();const body=JSON.stringify(Object.assign({pt:PT},lb));
+ fetch(API,{method:'POST',redirect:'follow',keepalive:body.length<60000,body}).then(r=>r.json()).then(j=>{if(j&&j.ok)LGS=sg;else passOut(j)}).catch(()=>{})}
 function boot(){const msg=t=>{$('#app').innerHTML='<p style="margin:40px 16px;text-align:center">'+t+'</p>'};
  if(!CODE||!/^https:\/\/script\.google(usercontent)?\.com\//.test(API))return msg('Ссылка неполная. Откройте её целиком или отсканируйте QR-код ещё раз.');
  msg('Проверяю доступ…');
@@ -547,8 +581,8 @@ const mgRows=()=>{pkInit();const M=new Map();S.items.forEach(r=>{if(!r.name.trim
 const ls=()=>S.items.filter(r=>r.name.trim()).map(r=>({n:r.name.trim(),p:r.extra?0:pq(r.qty),f:pq(r.fact),o:oth(r),x:r.extra,a:art(r),r}));
 const kind=l=>l.x&&l.f>0?3:l.x?0:l.f<l.p?1:l.f>l.p?2:0,fn=d=>Number.isInteger(d)?String(d):d.toFixed(2).replace(/0+$/,'').replace(/\.$/,'');
 function summary(A){fab_();pkInit();const AL=ls(),T={};AL.forEach(l=>{const k=pk(l.r),t=T[k]||(T[k]={f:0,o:0,p:0});t.f+=l.f;t.o+=l.o;t.p+=l.p});const MG=new Map();AL.filter(l=>l.f>0).forEach(l=>{const k=pk(l.r)+'|'+exk(l.r),m=MG.get(k);if(m){m.f+=l.f;m.o+=l.o;m.p+=l.p}else MG.set(k,{...l})});const C=[...MG.values()];A.style.overflow='auto';
- A.innerHTML='<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:2px 0 6px"><button id=bk style="justify-self:start;display:flex;align-items:center;gap:4px;background:none;color:var(--pri);font-size:17px;padding:8px 8px 8px 0"><svg width=12 height=20 viewBox="0 0 12 20" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M10 2 2 10l8 8"/></svg>Назад</button><h2 style="font-weight:600;font-size:17px;margin:0;max-width:50vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(S.name)+'</h2><span></span></div><div style="display:flex;gap:8px;margin:12px 0"><button class="btn o" id=pr style="flex:1">🖨 Печать</button></div><div id=lb>'+(C.length?C.map(l=>'<div class=ln><span>'+esc(l.n)+(l.r.expiry?' <small style=\"color:gray\">('+esc(l.r.expiry)+')</small>':'')+'</span><span style=\"color:gray\">'+(EMPTY?'':fn(l.p))+'</span><span style=\"font-weight:700;color:'+(EMPTY?'var(--tx)':(t=>t.f+t.o===t.p)(T[pk(l.r)])?'#2e7d32':'var(--er)')+'\">'+fn(l.f)+'</span></div>').join(''):'<div style=\"color:var(--osv)\">Пока ничего не посчитано</div>')+'</div>';
- $('#bk').onclick=()=>{step=0;A.style.overflow='';render()};$('#pr').onclick=()=>printRep()}
+ A.innerHTML='<div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:2px 0 6px"><button id=bk style="justify-self:start;display:flex;align-items:center;gap:4px;background:none;color:var(--pri);font-size:17px;padding:8px 8px 8px 0"><svg width=12 height=20 viewBox="0 0 12 20" fill=none stroke=currentColor stroke-width=2.6 stroke-linecap=round stroke-linejoin=round><path d="M10 2 2 10l8 8"/></svg>Назад</button><h2 style="font-weight:600;font-size:17px;margin:0;max-width:50vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(S.name)+'</h2><span></span></div><div style="display:flex;gap:8px;margin:12px 0"><button class="btn o" id=pr style="flex:1">🖨 Печать</button><button class="btn o" id=sn style="flex:1">📤 Отправить</button></div><div id=lb>'+(C.length?C.map(l=>'<div class=ln><span>'+esc(l.n)+(l.r.expiry?' <small style=\"color:gray\">('+esc(l.r.expiry)+')</small>':'')+'</span><span style=\"color:gray\">'+(EMPTY?'':fn(l.p))+'</span><span style=\"font-weight:700;color:'+(EMPTY?'var(--tx)':(t=>t.f+t.o===t.p)(T[pk(l.r)])?'#2e7d32':'var(--er)')+'\">'+fn(l.f)+'</span></div>').join(''):'<div style=\"color:var(--osv)\">Пока ничего не посчитано</div>')+'</div>';
+ $('#bk').onclick=()=>{step=0;A.style.overflow='';render()};$('#pr').onclick=()=>printRep();$('#sn').onclick=()=>printRep(1)}
 const fab_=()=>{const f=$('#fab');f&&f.remove()};
 const BL=['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'],BG=['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'],BR=['1110010','1100110','1101100','1000010','1011100','1001110','1010000','1000100','1001000','1110100'],BP=['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
 function bars(b,l,r,d0,gl,sh){let x='';for(let i=0;i<b.length;){if(b[i]==='1'){let j=i;while(b[j]==='1')j++;const g=gl(i);x+='<rect x="'+i+'" width="'+(j-i)+'" height="'+(g?24.5:19)+'"/>';i=j}else i++}
@@ -569,7 +603,7 @@ function ean(code){const raw=String(code||'').replace(/\s/g,'');if(!raw)return''
  if(/^\d{8}$/.test(c)&&gtinOk(c)){b='101';for(let i=0;i<4;i++)b+=BL[+c[i]];b+='01010';for(let i=4;i<8;i++)b+=BR[+c[i]];b+='101';
   return bars(b,tx(17,26,c.slice(0,4)),tx(50,26,c.slice(4)),'',i=>i<3||(i>=31&&i<36)||i>=64,14)}
  return c128(raw)}
-function printRep(){logPush(1);const mhd=v=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec((v||'').trim());return m?m[1]+'.'+m[2]+'.'+m[3].slice(2):esc((v||'').trim())};
+function printRep(share){logPush(1);const mhd=v=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec((v||'').trim());return m?m[1]+'.'+m[2]+'.'+m[3].slice(2):esc((v||'').trim())};
  const list=mgRows();if(!list.length)return note('Нет посчитанных товаров');
  /* Страницы режем сами (счётчики страниц в CSS на iPhone не работают): на каждом листе «Seite N von M», последний лист без лишнего разрыва — иначе выходит пустая оборотная сторона */
  const nf=t=>{const n=t.length;return n<=38?13:n<=66?11.5:n<=90?10:8.5};
@@ -589,8 +623,28 @@ function printRep(){logPush(1);const mhd=v=>{const m=/^(\d{2})\.(\d{2})\.(\d{4})
  '.gr{display:grid;grid-template-columns:repeat(3,60mm);gap:4mm}.gr img{width:60mm;height:80mm;object-fit:cover;display:block}.pl{font-size:9pt;height:6mm;overflow:hidden}',
  css='@page{size:A4;margin:10mm}@media screen{#prDoc{display:none}}@media print{html,body{height:auto!important;overflow:visible!important;background:#fff!important;padding:0!important;margin:0!important}body>*:not(#prDoc){display:none!important}#prDoc{display:block;font-family:"DejaVu Sans",Verdana,Arial,sans-serif;color:#000;background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
  rules.replace(/(^|\})([^{}]+)\{/g,(m,a,t)=>a+t.split(',').map(x=>'#prDoc '+x.trim()).join(',')+'{')+'}';
+ if(share)return shareRep(rules,out,list);
  let pd=document.getElementById('prDoc');if(pd)pd.remove();pd=E('div');pd.id='prDoc';pd.innerHTML='<style>'+css+'</style>'+out.join('');document.body.appendChild(pd);
  Promise.all([...pd.querySelectorAll('img')].map(i=>i.decode?i.decode().catch(()=>{}):0)).then(()=>setTimeout(()=>window.print(),250))}
+
+/* «Отправить»: список одним файлом LGRP-….html через системное «Поделиться» (запасной путь при сбое печати на iPhone). Приложение на Android находит файл по имени и печатает. */
+function shareRep(rules,out,list){
+ const d=new Date(),z=n=>String(n).padStart(2,'0'),rnd=n=>Array.from({length:n},()=>'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random()*31)]).join('');
+ let id='';try{id=localStorage.getItem('lgrpid')||'';if(!/^[a-z0-9]{4}$/.test(id)){id=rnd(4);localStorage.setItem('lgrpid',id)}}catch(e){id=''}
+ if(!id)id=rnd(4);
+ const name='LGRP-'+id+'-'+d.getFullYear()+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds())+'-'+rnd(2)+'.html';
+ const at=Date.now();let lg=null;
+ if(DEV&&CODE){try{lg=logBody();lg.action='log'}catch(e){lg=null;note('Журнал не добавлен в файл: '+((e&&e.message)||e))}}
+ const data={v:lg?2:1,app:'lager',title:S.name,user:USER||'',dev:DEV||'',code:CODE||'',kind:window.BKIND||'',at:at,rows:list.map(({r,f})=>({n:r.name.trim(),a:String(art(r)||''),b:String(r.barcode||(byNm(r.name)||{}).barcode||''),q:f,e:String(r.expiry||'').trim()}))};
+ if(lg)data.log=lg;
+ const css='@page{size:A4;margin:10mm}body{margin:8px;background:#fff;color:#000;font-family:"DejaVu Sans",Verdana,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}@media screen{.pg{margin:0 auto 14px;max-width:190mm;border-bottom:1px dashed #999}}'+rules;
+ const html='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(S.name)+'</title><style>'+css+'</style></head><body>'+out.join('')+'<script type="application/json" id="lagerp">'+JSON.stringify(data).replace(/</g,'\\u003c')+'<\/script></body></html>';
+ const mk=t=>new File([html],name,{type:t});
+ let f=mk('text/html');
+ if(!(navigator.canShare&&navigator.canShare({files:[f]})))f=mk('text/plain');
+ if(navigator.share&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:S.name}).catch(e=>{if(!e||e.name!=='AbortError')note('Не удалось отправить: '+((e&&e.message)||e))});return}
+ try{const u=URL.createObjectURL(new Blob([html],{type:'text/html'})),a=E('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);note('Файл сохранён: '+name)}catch(e){note('Отправка не поддерживается этим браузером')}
+}
 
 /* Bluetooth-сканер (эмулирует клавиатуру): каждый скан = строго +1 */
 (function(){let buf='',last=0,fast=0,tm,pre=null;const take=()=>{const c=buf,f=fast;buf='';fast=0;clearTimeout(tm);return{c,f}};

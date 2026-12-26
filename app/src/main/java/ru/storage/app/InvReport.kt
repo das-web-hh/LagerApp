@@ -399,14 +399,15 @@ private fun dayKey(text: String): String? = try {
 
 /** «Прочее → Отчёт инвентаризации»: только администратор. Загрузка журналов, просмотр, печать, отправка Excel, очистка. */
 /** Один товар в итоге по партии: сколько насчитано всего (без разбивки по людям и дням). */
-private class Counted(val name: String, val article: String, val barcode: String, val expiry: String, val qty: Double)
+private class Counted(val name: String, val article: String, val barcode: String, val expiry: String, val qty: Double, val who: String)
 
 private fun sumGoods(rows: List<InvRow>): List<Counted> = rows.groupBy {
     it.barcode.trim().ifBlank { it.article.trim() }.ifBlank { it.name.trim().lowercase() } + "|" + it.expiry.trim()
 }.values.map { l ->
     Counted(
         l.first().name, l.firstOrNull { it.article.isNotBlank() }?.article.orEmpty(),
-        l.firstOrNull { it.barcode.isNotBlank() }?.barcode.orEmpty(), l.first().expiry, l.sumOf { it.qty }
+        l.firstOrNull { it.barcode.isNotBlank() }?.barcode.orEmpty(), l.first().expiry, l.sumOf { it.qty },
+        l.groupBy { it.worker }.entries.joinToString(", ") { (w, rs) -> w + ": " + qtyText(rs.sumOf { it.qty }) }
     )
 }.sortedBy { it.name.lowercase() }
 
@@ -418,8 +419,8 @@ private fun countedHtml(party: String, goods: List<Counted>): String {
     val sb = StringBuilder("<html><head><meta charset='utf-8'><style>@page{size:A4;margin:12mm}body{font:11px/1.3 Arial,sans-serif}h1{font-size:18px}" +
         "table{border-collapse:collapse;width:100%}th,td{border:1px solid #444;padding:2px 4px;text-align:left}td.n{text-align:right}tr{page-break-inside:avoid}</style></head><body>")
     sb.append("<h1>Gezählte Ware – ${e(party)}</h1><p>Erstellt am $date · Positionen: ${goods.size} · <b>Stück gesamt: ${qtyText(goods.sumOf { it.qty })}</b></p>")
-    sb.append("<table><tr><th>Artikelbezeichnung</th><th>Artikel-Nr.</th><th>EAN</th><th>MHD</th><th>Menge</th></tr>")
-    goods.forEach { sb.append("<tr><td>${e(it.name)}</td><td>${e(it.article)}</td><td>${e(it.barcode)}</td><td>${e(it.expiry)}</td><td class='n'>${qtyText(it.qty)}</td></tr>") }
+    sb.append("<table><tr><th>Artikelbezeichnung</th><th>Artikel-Nr.</th><th>EAN</th><th>MHD</th><th>Menge</th><th>Gezählt von</th></tr>")
+    goods.forEach { sb.append("<tr><td>${e(it.name)}</td><td>${e(it.article)}</td><td>${e(it.barcode)}</td><td>${e(it.expiry)}</td><td class='n'>${qtyText(it.qty)}</td><td>${e(it.who)}</td></tr>") }
     return sb.append("</table></body></html>").toString()
 }
 
@@ -533,6 +534,7 @@ internal fun CountedBatchScreen(batch: Batch, autoLoad: Boolean = false, onBack:
                             Text(g.name)
                             val info = listOf(g.article, g.barcode, g.expiry).filter { it.isNotBlank() }.joinToString(" · ")
                             if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodySmall)
+                            Text(g.who, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                         }
                         Text(qtyText(g.qty), style = MaterialTheme.typography.titleMedium)
                     }

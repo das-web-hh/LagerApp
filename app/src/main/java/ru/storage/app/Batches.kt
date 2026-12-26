@@ -401,6 +401,15 @@ private class CtlAsk(val who: String?)
 
 // ───────────────────────────── экраны ─────────────────────────────
 
+/** Лист A4 с QR-кодом партии — повесить на стену. */
+private fun qrPrintHtml(title: String, bmp: Bitmap): String {
+    val png = java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val img = android.util.Base64.encodeToString(png, android.util.Base64.NO_WRAP)
+    return "<html><head><meta charset='utf-8'><style>@page{size:A4;margin:15mm}body{font-family:Arial,sans-serif;text-align:center}h1{font-size:30px}p{font-size:18px}img{width:150mm;height:150mm}</style></head><body>" +
+        "<h1>" + DocLayout.esc(title) + "</h1><img src='data:image/png;base64," + img + "'>" +
+        "<p>Отсканируйте камерой телефона, напишите своё имя и пароль.</p></body></html>"
+}
+
 private fun displayName(ctx: Context, uri: Uri): String = try {
     ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
@@ -736,7 +745,10 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
     var ctlOpen by remember(b.id) { mutableStateOf(false) }
     var ctlBusy by remember(b.id) { mutableStateOf(false) }
     var ctlAsk by remember(b.id) { mutableStateOf<CtlAsk?>(null) }
-    val workers = b.names.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { BatchShare.normName(it) }
+    val invited = b.names.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { BatchShare.normName(it) }
+    /** кто сам зарегистрировался по QR / ссылке */
+    var registered by remember(b.id) { mutableStateOf(emptyList<String>()) }
+    val workers = (invited + registered).distinctBy { BatchShare.normName(it) }
 
     fun ctlLoad() {
         if (b.link.isBlank()) return
@@ -744,6 +756,22 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
         scope.launch {
             try { ctl = withContext(Dispatchers.IO) { BatchCtl.load(app, b.code) } }
             catch (e: Exception) { Toast.makeText(app, "Не удалось получить состояние: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show() }
+            try { registered = withContext(Dispatchers.IO) { DriveApi.batchUsers(app, b.code) } }
+            catch (e: Exception) { Toast.makeText(app, "Не удалось получить список имён: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show() }
+        }
+    }
+    fun passReset(who: String) {
+        if (ctlBusy) return
+        ctlBusy = true
+        val app = ctx.applicationContext
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { DriveApi.batchPassReset(app, b.code, BatchShare.sha(BatchShare.normName(who))) }
+                Toast.makeText(app, "Доступ сброшен: $who создаст новый пароль при следующем входе", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(app, "Не получилось: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
+            }
+            ctlBusy = false
         }
     }
     fun ctlDo(who: String?, op: String) {
@@ -754,8 +782,13 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
             try {
                 val hash = who?.let { BatchShare.sha(BatchShare.normName(it)) }
                 ctl = withContext(Dispatchers.IO) { BatchCtl.set(app, b, hash, op) }
+                // вернули удалённого: имя снова в списке получателей
+                if (who != null && op == "run" && invited.none { BatchShare.normName(it) == BatchShare.normName(who) }) {
+                    b.names = (invited + who).joinToString(", ")
+                    BatchStore.save(app)
+                }
                 if (who != null && op == "del") {
-                    b.names = workers.filter { it != who }.joinToString(", ")
+                    b.names = invited.filter { BatchShare.normName(it) != BatchShare.normName(who) }.joinToString(", ")
                     BatchStore.save(app)
                 }
                 Toast.makeText(app, when (op) { "stop" -> "Остановлено"; "run" -> "Возобновлено"; else -> "Удалено" } +
@@ -826,7 +859,7 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         RecipientNames(b)
         Text(
-            "HTML откроется только с этими именами и только в рабочее время (часы задаёт администратор в Настройки → Доступ по месту и времени).",
+            "Войти могут только эти имена: общий QR, своё имя и свой пароль, с одного телефона. Открывается только в рабочее время (часы задаёт администратор в Настройки → Доступ по месту и времени).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 4.dp, top = 2.dp)
         )
@@ -863,10 +896,11 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
                                     Text(n, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(stText(st) + if (allSt != "run" && st == "run") " (партия в целом: " + stText(allSt) + ")" else "", style = MaterialTheme.typography.bodySmall)
                                 }
-                                if (st == "stop") TextButton(enabled = !ctlBusy, onClick = { ctlDo(n, "run") }) { Text("Пуск") }
+                                if (st == "stop" || st == "del") TextButton(enabled = !ctlBusy && allSt != "del", onClick = { ctlDo(n, "run") }) { Text(if (st == "del") "Вернуть" else "Пуск") }
                                 else TextButton(enabled = !ctlBusy && st == "run", onClick = { ctlDo(n, "stop") }) { Text("Стоп") }
                                 TextButton(enabled = !ctlBusy && st != "del", onClick = { ctlAsk = CtlAsk(n) }) { Text("✕", color = MaterialTheme.colorScheme.error) }
                             }
+                            TextButton(enabled = !ctlBusy, onClick = { passReset(n) }, contentPadding = PaddingValues(0.dp)) { Text("Сбросить пароль и телефон") }
                             HorizontalDivider()
                         }
                     }
@@ -920,7 +954,7 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
             text = {
                 Text(
                     if (a.who == null) "У всех получателей окно закроется, а данные на их устройствах сотрутся при следующем подключении. Ссылка и QR перестанут открывать партию. Вернуть доступ можно кнопкой «Пуск» для всех."
-                    else "У этого получателя окно закроется, данные на его устройстве сотрутся при следующем подключении. Имя уберётся из списка получателей; чтобы вернуть его, добавьте имя снова и обновите доступ."
+                    else "У этого получателя окно закроется, данные на его устройстве сотрутся при следующем подключении. Вернуть его можно кнопкой «Вернуть» рядом с именем."
                 )
             },
             confirmButton = { Button(onClick = { val w = a.who; ctlAsk = null; ctlDo(w, "del") }) { Text("Удалить") } },
@@ -966,7 +1000,12 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
                 }
             },
             confirmButton = { TextButton(onClick = { qrLink = null }) { Text("Закрыть") } },
-            dismissButton = { TextButton(onClick = { BatchShare.share(ctx, b, link, whatsapp = false) }) { Text("Поделиться") } }
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { Printer.print(ctx, "QR_" + b.title, qrPrintHtml(b.title, bmp), key = "qr:${b.code}") }) { Text("Печать") }
+                    TextButton(onClick = { BatchShare.share(ctx, b, link, whatsapp = false) }) { Text("Поделиться") }
+                }
+            }
         )
     }
 }

@@ -339,11 +339,23 @@ object DriveApi {
 
     /** Общий счёт и позиции партии (публичное действие скрипта counts, токен не нужен). Ответ скрипта как есть. */
     fun batchCounts(ctx: Context, code: String): JSONObject =
-        http(DriveCfg.url(ctx) + "?action=counts&code=" + enc(code), null)
+        http(DriveCfg.url(ctx) + "?action=counts&code=" + enc(code) + "&token=" + enc(DriveCfg.token(ctx)), null)
 
     /** Отправка своего счёта и добавленных позиций (публичное действие count). В ответе то же, что у counts. */
     fun batchCount(ctx: Context, payload: JSONObject): JSONObject =
-        http(DriveCfg.url(ctx), payload.toString())
+        http(DriveCfg.url(ctx), JSONObject(payload.toString()).put("token", DriveCfg.token(ctx)).toString())
+
+    /** Сброс личного пароля получателя партии. Только администратор. */
+    fun batchPassReset(ctx: Context, code: String, who: String) {
+        check(http(DriveCfg.url(ctx), JSONObject().put("action", "passreset").put("token", DriveCfg.token(ctx)).put("code", code).put("who", who).toString()))
+    }
+
+    /** Имена тех, кто зарегистрировался в партии. Только администратор. */
+    fun batchUsers(ctx: Context, code: String): List<String> {
+        val r = check(http(DriveCfg.url(ctx), JSONObject().put("action", "passlist").put("token", DriveCfg.token(ctx)).put("code", code).toString()))
+        val a = r.optJSONArray("users") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it).optString("name") }.filter { it.isNotBlank() }.sorted()
+    }
 
     /** Личный журнал инвентаризации устройства (публичное действие log; из приложения с токеном входа). */
     fun batchLog(ctx: Context, payload: JSONObject): JSONObject = http(DriveCfg.url(ctx), payload.toString())
