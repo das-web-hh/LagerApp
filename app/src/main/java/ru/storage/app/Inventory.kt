@@ -469,7 +469,7 @@ private fun InventoryEditor(job: InvJob, receiver: String, onClose: () -> Unit) 
                                 // 2. состояние (количество, срок годности, брак…): телефон и Google Диск
                                 val stateOnDrive = stage("Данные на Google Диск", 60_000) { invSaveState(app, job, stamp, fileBase) } ?: false
                                 // 3. документ в «Документы» на телефоне
-                                try { DocStore.recordPrinted(ctx, fileBase, html) } catch (e: Exception) { problems.add("Документы: ${e.message ?: e.javaClass.simpleName}") }
+                                try { DocStore.recordPrinted(ctx, fileBase, html, "inv:${job.id}") } catch (e: Exception) { problems.add("Документы: ${e.message ?: e.javaClass.simpleName}") }
                                 // 4. фото и PDF на Диск
                                 try { Media.uploadPending(app, ProductDb.get(app)) } catch (e: Exception) { problems.add("Фото: ${e.message ?: e.javaClass.simpleName}") }
                                 if (DriveCfg.ready(app)) {
@@ -479,6 +479,7 @@ private fun InventoryEditor(job: InvJob, receiver: String, onClose: () -> Unit) 
                                             val name = "$fileBase.pdf"
                                             try { DriveApi.delete(app, name) } catch (e: Exception) { }
                                             DriveApi.uploadBytes(app, name, "application/pdf", pdf)
+                                            DocStore.replaceDrivePdf(app, "inv:${job.id}", name)
                                         }
                                         true
                                     }
@@ -502,7 +503,7 @@ private fun InventoryEditor(job: InvJob, receiver: String, onClose: () -> Unit) 
                 ) { Text(if (busy) "…" else "Сохранить") }
                 OutlinedButton(
                     modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
-                    onClick = { Printer.print(ctx, fileBase, html) }
+                    onClick = { Printer.print(ctx, fileBase, html, key = "inv:${job.id}") }
                 ) { Text("Печать") }
                 OutlinedButton(
                     modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),

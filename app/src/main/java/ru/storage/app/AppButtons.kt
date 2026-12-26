@@ -36,7 +36,8 @@ object AppButtons {
         AppButton("unload", "Выгрузка", BtnIcons.Unload, "old", "Выгрузка", 1),
         AppButton("batches", "Партии", BtnIcons.Layers, "sec", "Партии", 1),
         AppButton("assembly", "Сборка", BtnIcons.CartBox, "sec", "Сборка", 1),
-        AppButton("ios", "WMS сервис", BtnIcons.PhoneList, "sec", "Списки с iPhone", 1),
+        AppButton("ios", "Список инв. товаров", BtnIcons.PhoneList, "sec", "Списки с iPhone", 1),
+        AppButton("wms", "WMS Service", BtnIcons.CubeGrid, "sec", "WMS Service", 1),
         AppButton("invreport", "Отчёт инвентаризации", BtnIcons.Report, "sec", "Отчёт инвентаризации", 1, admin = true),
         AppButton("templates", "Шаблоны накладных", BtnIcons.Template, "sec", "Шаблоны накладных", 1, count = { InvoiceProfiles.newCount }),
         AppButton("catalog", "Каталог товаров", BtnIcons.Grid, "sec", "Каталог товаров", 1),
@@ -55,7 +56,7 @@ object AppButtons {
     )
 
     /** Скрытые кнопки: их нет ни в окнах, ни в Настройки → Кнопки окон. Чтобы вернуть кнопку, уберите её id отсюда. */
-    private val hidden = setOf("coglasapp", "notes", "orders")
+    private val hidden = setOf("coglasapp", "notes", "orders", "batches", "invreport") // «Партии» и «Отчёт инвентаризации» — внутри WMS Service
 
     /** id кнопки → окно (0 — «Работа», 1 — «Прочее»); только то, что отличается от умолчания. */
     private val homes = mutableStateMapOf<String, Int>()

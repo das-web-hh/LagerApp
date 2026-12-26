@@ -14,6 +14,10 @@ object PrintCfg {
     var ru by mutableStateOf(true)
     var en by mutableStateOf(true)
     var sign by mutableStateOf(true)
+    /** Фото в документах: true — цветные (по умолчанию), false — чёрно-белые. */
+    var colorPhotos by mutableStateOf(true)
+    /** Фото на одном листе: 0 — «Авто», иначе 1, 2, 4, 6 или 9. */
+    var photosPerSheet by mutableStateOf(0)
     /** Язык документа «Инвентаризация» (один): ru, en или de. */
     var invLang by mutableStateOf("ru")
     /** Адрес в шапке документов (несколько строк). Пусто — шапка без адреса. */
@@ -27,6 +31,8 @@ object PrintCfg {
         ru = s.getBoolean("ru", true)
         en = s.getBoolean("en", true)
         sign = s.getBoolean("sign", true)
+        colorPhotos = s.getBoolean("colorPhotos", true)
+        photosPerSheet = s.getInt("photosPerSheet", 0).takeIf { it in PHOTO_PER_SHEET } ?: 0
         invLang = (s.getString("invLang", "ru") ?: "ru").takeIf { it in listOf("ru", "en", "de") } ?: "ru"
         address = s.getString("address", "") ?: ""
         if (!de && !ru && !en) ru = true
@@ -34,6 +40,8 @@ object PrintCfg {
 
     private fun store(ctx: Context) {
         sp(ctx).edit().putBoolean("de", de).putBoolean("ru", ru).putBoolean("en", en).putBoolean("sign", sign)
+            .putBoolean("colorPhotos", colorPhotos)
+            .putInt("photosPerSheet", photosPerSheet)
             .putString("address", address).putString("invLang", invLang).apply()
     }
 
@@ -66,6 +74,16 @@ object PrintCfg {
         store(ctx)
     }
 
+    fun setColorPhotos(ctx: Context, on: Boolean) {
+        colorPhotos = on
+        store(ctx)
+    }
+
+    fun setPhotosPerSheet(ctx: Context, v: Int) {
+        photosPerSheet = v
+        store(ctx)
+    }
+
     fun setSign(ctx: Context, on: Boolean) {
         sign = on
         store(ctx)
@@ -79,7 +97,9 @@ object PrintCfg {
     }
 
     /** Применить значения из аккаунта (Firebase). */
-    fun applyCloud(ctx: Context, langs: List<*>?, signOn: Boolean?, addr: String? = null, inv: String? = null) {
+    fun applyCloud(ctx: Context, langs: List<*>?, signOn: Boolean?, addr: String? = null, inv: String? = null, color: Boolean? = null, perSheet: Int? = null) {
+        if (perSheet != null && perSheet in PHOTO_PER_SHEET) photosPerSheet = perSheet
+        if (color != null) colorPhotos = color
         if (inv != null && inv in listOf("ru", "en", "de")) invLang = inv
         if (langs != null) {
             val l = langs.mapNotNull { it as? String }

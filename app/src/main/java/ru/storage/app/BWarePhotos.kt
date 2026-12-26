@@ -84,6 +84,17 @@ suspend fun bwPhotosFor(ctx: Context, code: String): List<String> = withContext(
  */
 suspend fun bwPhotosHtml(ctx: Context, names: List<String>): String = withContext(Dispatchers.IO) {
     if (names.isEmpty()) return@withContext ""
+    val per = PrintCfg.photosPerSheet
+    if (per > 0) {
+        val cards = names.mapNotNull { n ->
+            try {
+                Media.load(ctx, n)?.let { PrintPhoto.base64(it) }?.let { it to "" }
+            } catch (e: Exception) {
+                null
+            }
+        }
+        return@withContext photoSheetsHtml(DocLayout.esc(trList("photos").joinToString(" / ")), cards, per)
+    }
     val sb = StringBuilder()
     // второй лист: фото 6×8 см (вертикальный кадр, края обрезаются по рамке); лист начинается с новой страницы за счёт .phrow
     sb.append("<style>.ph{display:inline-block;width:60mm;height:80mm;vertical-align:top;margin:0 4mm 4mm 0;page-break-inside:avoid;overflow:hidden}.ph img{width:100%;height:100%;object-fit:cover;display:block}</style>")

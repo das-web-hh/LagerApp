@@ -479,27 +479,55 @@ object ManualReport {
         val areaTop = 44f
         val areaBottom = H - 48f
         val areaW = W - 2 * M
+        // сколько листов скана на странице и какими цветами — по настройкам печати
+        val (cols, rows) = if (PrintCfg.photosPerSheet > 1) photoGrid(PrintCfg.photosPerSheet) else 1 to 1
+        val cw = (areaW - (cols - 1) * 8f) / cols
+        val ch = (areaBottom - 24f - (rows - 1) * 8f) / rows
+        var slot = 0
+        fun closeSheet() {
+            if (slot > 0) {
+                pg.finish()
+                slot = 0
+            }
+        }
+        // следующая ячейка на странице: подпись сверху, content рисует под ней
+        fun cell(label: String, content: (RectF) -> Unit) {
+            if (slot == 0) pg.start()
+            val x = M + (slot % cols) * (cw + 8f)
+            val y = 24f + (slot / cols) * (ch + 8f)
+            pg.c.save()
+            pg.c.clipRect(x, y, x + cw, y + ch)
+            pg.c.drawText(label, x, y + 9f, cap)
+            content(RectF(x, y + 20f, x + cw, y + ch))
+            pg.c.restore()
+            slot++
+            if (slot == cols * rows) closeSheet()
+        }
         for (d in docs) {
             try {
                 forEachScanPage(d.file) { bmp ->
-                    pg.start()
-                    pg.c.drawText(d.label, M, 30f, cap)
-                    val k = minOf(areaW / bmp.width, (areaBottom - areaTop) / bmp.height)
-                    val dw = bmp.width * k
-                    val dh = bmp.height * k
-                    val left = M + (areaW - dw) / 2f
-                    pg.c.drawBitmap(bmp, null, RectF(left, areaTop, left + dw, areaTop + dh), bmpP)
-                    pg.finish()
+                    val shown = PrintPhoto.tone(bmp)
+                    try {
+                        cell(d.label) { r ->
+                            val k = minOf(r.width() / shown.width, r.height() / shown.height)
+                            val dw = shown.width * k
+                            val dh = shown.height * k
+                            val left = r.left + (r.width() - dw) / 2f
+                            pg.c.drawBitmap(shown, null, RectF(left, r.top, left + dw, r.top + dh), bmpP)
+                        }
+                    } finally {
+                        if (shown !== bmp) shown.recycle()
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                // файл не читается: пометка на странице, остальные документы всё равно попадут в PDF
-                pg.start()
-                pg.c.drawText(d.label, M, 30f, cap)
-                pg.c.drawText("Dokument konnte nicht gelesen werden.", M, 70f, paint(11f, true, Color.rgb(150, 20, 40)))
-                pg.finish()
+                // файл не читается: пометка вместо листа, остальные документы всё равно попадут в PDF
+                cell(d.label) { r ->
+                    pg.c.drawText("Dokument konnte nicht gelesen werden.", r.left, r.top + 20f, paint(9f, true, Color.rgb(150, 20, 40)))
+                }
             }
         }
+        closeSheet()
         val out = java.io.ByteArrayOutputStream()
         doc.writeTo(out)
         doc.close()
@@ -511,6 +539,7 @@ object ManualReport {
         val dir = File(ctx.cacheDir, "export").also { it.mkdirs() }
         val f = File(dir, "Wareneingang_Tag_${day}_" + (if (withDocs) "mit_Lieferscheinen" else "Liste") + ".pdf")
         f.writeBytes(pdf)
+        DocStore.recordPdf(ctx, f.nameWithoutExtension, pdf, "day:$day:$withDocs")
         val i = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f))
@@ -526,6 +555,7 @@ object ManualReport {
         val tag = (s.order.ifBlank { "Annahme" }).replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').take(30).ifBlank { "Annahme" }
         val f = File(dir, "Wareneingang_${kind}_$tag.pdf")
         f.writeBytes(pdf)
+        DocStore.recordPdf(ctx, f.nameWithoutExtension, pdf, "manual:${s.id}:$kind")
         val i = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f))

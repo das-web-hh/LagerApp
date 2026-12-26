@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -397,29 +398,44 @@ private fun dayKey(text: String): String? = try {
 } catch (e: Exception) { null }
 
 /** «Прочее → Отчёт инвентаризации»: только администратор. Загрузка журналов, просмотр, печать, отправка Excel, очистка. */
+/** Один товар в итоге по партии: сколько насчитано всего (без разбивки по людям и дням). */
+private class Counted(val name: String, val article: String, val barcode: String, val expiry: String, val qty: Double)
+
+private fun sumGoods(rows: List<InvRow>): List<Counted> = rows.groupBy {
+    it.barcode.trim().ifBlank { it.article.trim() }.ifBlank { it.name.trim().lowercase() } + "|" + it.expiry.trim()
+}.values.map { l ->
+    Counted(
+        l.first().name, l.firstOrNull { it.article.isNotBlank() }?.article.orEmpty(),
+        l.firstOrNull { it.barcode.isNotBlank() }?.barcode.orEmpty(), l.first().expiry, l.sumOf { it.qty }
+    )
+}.sortedBy { it.name.lowercase() }
+
+private fun qtyText(d: Double): String = BigDecimal(d).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+
+private fun countedHtml(party: String, goods: List<Counted>): String {
+    fun e(t: String) = DocLayout.esc(t)
+    val date = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.GERMANY).format(Date())
+    val sb = StringBuilder("<html><head><meta charset='utf-8'><style>@page{size:A4;margin:12mm}body{font:11px/1.3 Arial,sans-serif}h1{font-size:18px}" +
+        "table{border-collapse:collapse;width:100%}th,td{border:1px solid #444;padding:2px 4px;text-align:left}td.n{text-align:right}tr{page-break-inside:avoid}</style></head><body>")
+    sb.append("<h1>Gezählte Ware – ${e(party)}</h1><p>Erstellt am $date · Positionen: ${goods.size} · <b>Stück gesamt: ${qtyText(goods.sumOf { it.qty })}</b></p>")
+    sb.append("<table><tr><th>Artikelbezeichnung</th><th>Artikel-Nr.</th><th>EAN</th><th>MHD</th><th>Menge</th></tr>")
+    goods.forEach { sb.append("<tr><td>${e(it.name)}</td><td>${e(it.article)}</td><td>${e(it.barcode)}</td><td>${e(it.expiry)}</td><td class='n'>${qtyText(it.qty)}</td></tr>") }
+    return sb.append("</table></body></html>").toString()
+}
+
+/** Активные партии (созданы, отправлены и не удалены). Нажатие открывает посчитанные товары партии. */
 @Composable
 fun InvReportScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    BackHandler(onBack = onBack)
     LaunchedEffect(Unit) { BatchStore.load(ctx) }
-    val sel = remember { mutableStateMapOf<String, Boolean>() }
-    var rows by remember { mutableStateOf<List<InvRow>?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf("") }
-    var clearDlg by remember { mutableStateOf(false) }
-    val wsel = remember { mutableStateMapOf<String, Boolean>() }
-    // период отчёта: по умолчанию сегодня (Berlin)
-    var fromTxt by remember { mutableStateOf(dayText(0)) }
-    var toTxt by remember { mutableStateOf(dayText(0)) }
-    val fromKey = dayKey(fromTxt)
-    val toKey = dayKey(toTxt)
-    val rangeOk = fromKey != null && toKey != null && fromKey <= toKey
-    fun setRange(a: String, b: String) { fromTxt = a; toTxt = b; rows = null; msg = "" }
-    val list = listOf(InvLog.APP_CODE to "Инвентаризация в приложении") +
-        BatchStore.batches.toList().filter { it.link.isNotBlank() }.map { it.code to (it.title + (if (it.kind == "bware") " · B-Ware" else if (it.kind == "expired") " · просрочка" else if (it.empty) " (пустая)" else "")) }
-    fun chosen() = list.map { it.first }.filter { sel[it] != false }
-
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    val active = BatchStore.batches.toList().filter { it.link.isNotBlank() }.sortedByDescending { it.created }
+    val open = active.firstOrNull { it.id == openId }
+    if (open != null && Session.isAdmin) {
+        CountedBatchScreen(open) { openId = null }
+        return
+    }
+    BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("← Назад") }
@@ -429,131 +445,116 @@ fun InvReportScreen(onBack: () -> Unit) {
             Text("Отчёт доступен только администратору.")
             return@Column
         }
-        Text(
-            "Кто, что, сколько, артикул, штрих-код и время — по всем работникам (браузер и приложение). Отчёт на немецком.",
-            style = MaterialTheme.typography.bodySmall
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = fromTxt, onValueChange = { setRange(it, toTxt) }, singleLine = true, isError = fromKey == null,
-                label = { Text("С (дд.мм.гггг)") }, modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = toTxt, onValueChange = { setRange(fromTxt, it) }, singleLine = true, isError = toKey == null,
-                label = { Text("По") }, modifier = Modifier.weight(1f)
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { setRange(dayText(0), dayText(0)) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Сегодня") }
-            TextButton(onClick = { setRange(dayText(1), dayText(1)) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Вчера") }
-            TextButton(onClick = { setRange(dayText(6), dayText(0)) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("7 дней") }
-        }
-        if (fromKey != null && toKey != null && fromKey > toKey) Text("Дата «С» позже даты «По».", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        Text("Партии и дни (отметьте нужные):", style = MaterialTheme.typography.labelMedium)
-        Column(Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
-            list.forEach { (code, title) ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = sel[code] != false, onCheckedChange = { sel[code] = it })
-                    Text(title, maxLines = 1)
+        if (active.isEmpty()) Text("Активных партий нет.")
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            active.forEach { b ->
+                val kind = if (b.kind == "bware") " · B-Ware" else if (b.kind == "expired") " · просрочка" else ""
+                OutlinedButton(onClick = { openId = b.id }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(b.title.ifBlank { "Партия" } + kind, maxLines = 2)
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                enabled = !busy && rangeOk && chosen().isNotEmpty(),
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    busy = true
-                    msg = ""
-                    val app = ctx.applicationContext
-                    val codes = chosen()
-                    val dFrom = fromKey ?: return@Button
-                    val dTo = toKey ?: return@Button
-                    scope.launch {
-                        try {
-                            val r = KeepAlive.run(app, "Отчёт инвентаризации") { withContext(Dispatchers.IO) { InvReport.fetch(app, codes, dFrom, dTo) } }
-                            rows = r
-                            wsel.clear()
-                            val per = if (dFrom == dTo) InvReport.dayLabel(dFrom) else InvReport.dayLabel(dFrom) + " – " + InvReport.dayLabel(dTo)
-                            msg = if (r.isEmpty()) "За $per записей нет." else "$per: записей ${r.size}, работников ${r.map { it.worker }.distinct().size}"
-                        } catch (e: Exception) {
-                            msg = "Не удалось загрузить: ${invErr(e)}"
-                        } finally {
-                            busy = false
-                        }
-                    }
-                }
-            ) { Text(if (busy) "Загружаю…" else "Загрузить отчёт") }
-        }
-        if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-        val r = rows
-        if (r != null && r.isNotEmpty()) {
-            val shown = remember(r, wsel.toMap()) { r.filter { wsel[it.worker] != false } }
-            Text("Работники (отметьте нужных):", style = MaterialTheme.typography.labelMedium)
-            Column(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) {
-                r.map { it.worker }.distinct().sortedBy { it.lowercase() }.forEach { w ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = wsel[w] != false, onCheckedChange = { wsel[w] = it })
-                        Text(w, maxLines = 1)
-                    }
-                }
+    }
+}
+
+@Composable
+internal fun CountedBatchScreen(batch: Batch, autoLoad: Boolean = false, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    BackHandler(onBack = onBack)
+    var goods by remember { mutableStateOf<List<Counted>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    var clearDlg by remember { mutableStateOf(false) }
+    val title = batch.title.ifBlank { "Партия" }
+
+    fun work(action: suspend () -> Unit) {
+        busy = true
+        msg = ""
+        scope.launch {
+            try {
+                action()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                msg = "Ошибка: ${invErr(e)}"
+            } finally {
+                busy = false
             }
-            Spacer(Modifier.height(6.dp))
+        }
+    }
+
+    fun load() = work {
+        val app = ctx.applicationContext
+        val rows = withContext(Dispatchers.IO) { InvReport.fetch(app, listOf(batch.code), "00000000", "99999999") }
+        val list = sumGoods(rows)
+        goods = list
+        msg = if (list.isEmpty()) "Посчитанных товаров пока нет." else "Позиций: ${list.size}, всего штук: ${qtyText(list.sumOf { it.qty })}"
+    }
+    LaunchedEffect(batch.id) { if (autoLoad) load() }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("← Назад") }
+            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+        }
+        Button(
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { load() }
+        ) { Text(if (busy) "Загружаю…" else "Загрузить посчитанные товары") }
+        if (msg.isNotBlank()) Text(msg, modifier = Modifier.padding(top = 4.dp))
+        val list = goods
+        if (list != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Button(
-                    enabled = !busy && shown.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
-                    onClick = {
-                        busy = true
-                        val app = ctx.applicationContext
-                        scope.launch {
-                            try {
-                                val f = withContext(Dispatchers.IO) { InvReport.writeXlsx(app, shown) }
-                                InvReport.share(ctx, f)
-                            } catch (e: Exception) {
-                                Toast.makeText(app, "Не удалось создать Excel: ${e.message ?: e.javaClass.simpleName}", Toast.LENGTH_LONG).show()
-                            } finally {
-                                busy = false
-                            }
-                        }
-                    }
-                ) { Text("Excel · отправить") }
                 OutlinedButton(
-                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
-                    enabled = shown.isNotEmpty(), onClick = { Printer.print(ctx, "Inventurbericht", InvReport.html(shown)) }
+                    enabled = !busy && list.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
+                    onClick = { Printer.print(ctx, "Inventur_$title", countedHtml(title, list), key = "count:${batch.code}") }
                 ) { Text("Печать") }
                 OutlinedButton(
-                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
+                    enabled = !busy && list.isNotEmpty(), modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
+                    onClick = {
+                        work {
+                            val html = countedHtml(title, list)
+                            DocStore.recordPrinted(ctx, "Inventur_$title", html, "count:${batch.code}")
+                            shareHtmlDoc(ctx, "Inventur_$title", html)
+                        }
+                    }
+                ) { Text("Поделиться") }
+                OutlinedButton(
+                    enabled = !busy, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
                     onClick = { clearDlg = true }
                 ) { Text("Очистить") }
             }
-            Spacer(Modifier.height(6.dp))
-            val html = remember(shown) { InvReport.html(shown) }
-            HtmlPreview(html, Modifier.weight(1f).fillMaxWidth())
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                list.forEach { g ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(g.name)
+                            val info = listOf(g.article, g.barcode, g.expiry).filter { it.isNotBlank() }.joinToString(" · ")
+                            if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(qtyText(g.qty), style = MaterialTheme.typography.titleMedium)
+                    }
+                    HorizontalDivider()
+                }
+            }
         }
     }
     if (clearDlg) {
         AlertDialog(
             onDismissRequest = { clearDlg = false },
             title = { Text("Очистить журнал?") },
-            text = { Text("Журналы выбранных партий на Диске будут стёрты целиком, а инвентаризация в приложении — только за выбранные дни (счёт партий не затрагивается). Сначала отправьте Excel.") },
+            text = { Text("Журнал партии «$title» на Диске будет стёрт целиком. Сначала отправьте или напечатайте список.") },
             confirmButton = {
                 Button(onClick = {
                     clearDlg = false
                     val app = ctx.applicationContext
-                    val codes = chosen()
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) {
-                                for (c in codes) {
-                                    val j = if (c == InvLog.APP_CODE) DriveApi.invLogClear(app, c, fromKey ?: "", toKey ?: "") else DriveApi.invLogClear(app, c)
-                                    if (!j.optBoolean("ok")) throw RuntimeException(j.optString("error", "ошибка Диска"))
-                                }
-                            }
-                            rows = null
-                            msg = "Журнал очищен."
-                        } catch (e: Exception) {
-                            msg = "Не удалось очистить: ${invErr(e)}"
-                        }
+                    work {
+                        val j = withContext(Dispatchers.IO) { DriveApi.invLogClear(app, batch.code) }
+                        if (!j.optBoolean("ok")) throw RuntimeException(j.optString("error", "ошибка Диска"))
+                        goods = null
+                        msg = "Журнал очищен."
                     }
                 }) { Text("Очистить") }
             },

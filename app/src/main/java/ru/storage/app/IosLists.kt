@@ -425,7 +425,7 @@ object IosLists {
         if (!nm.areNotificationsEnabled()) return
         val sys = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= 26 && sys.getNotificationChannel(CH) == null) {
-            val ch = NotificationChannel(CH, "WMS сервис", NotificationManager.IMPORTANCE_HIGH)
+            val ch = NotificationChannel(CH, "Список инв. товаров", NotificationManager.IMPORTANCE_HIGH)
             ch.description = "Пришёл файл со списком для печати"
             sys.createNotificationChannel(ch)
         }
@@ -601,7 +601,7 @@ fun IosListsScreen(onBack: () -> Unit) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("← Назад") }
-                Text("WMS сервис", style = MaterialTheme.typography.titleLarge)
+                Text("Список инв. товаров", style = MaterialTheme.typography.titleLarge)
             }
             Text(
                 "Файлы LGRP-…, которые прислали с iPhone (кнопка «Отправить» рядом с «Печать»). Их можно открыть, напечатать или удалить; изменить нельзя.",

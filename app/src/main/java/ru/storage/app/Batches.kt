@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -746,10 +747,26 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
         }
     }
 
+    // окно посчитанных товаров этой партии (то же, что в «Отчёт инвентаризации»)
+    var counted by rememberSaveable(b.id) { mutableStateOf(false) }
+    if (counted) {
+        CountedBatchScreen(b, autoLoad = true) { counted = false }
+        return
+    }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("← Назад") }
             Text("Партия", style = MaterialTheme.typography.titleLarge)
+        }
+        // посчитанное хранится в базе только у отправленной партии; доступ, как и к отчёту, у администратора
+        if (Session.isAdmin) {
+            Button(
+                enabled = b.link.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                onClick = { counted = true }
+            ) { Text("Загрузить посчитанные товары") }
+            Spacer(Modifier.height(8.dp))
         }
         // над списком: «Отправить» и «QR»
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

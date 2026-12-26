@@ -432,7 +432,7 @@ private fun AssemblyEditor(job: InvJob, receiver: String, onClose: () -> Unit) {
                     val app = ctx.applicationContext
                     scope.launch {
                         try {
-                            Printer.print(ctx, fileBase, html) // копия попадает в «Документы», печать — в «Журнал»
+                            Printer.print(ctx, fileBase, html, key = "asm:${job.id}") // копия попадает в «Документы», печать — в «Журнал»
                             Media.uploadPending(app, ProductDb.get(app))
                             if (DriveCfg.ready(app)) withContext(Dispatchers.IO) {
                                 try {
@@ -441,6 +441,7 @@ private fun AssemblyEditor(job: InvJob, receiver: String, onClose: () -> Unit) {
                                         val name = "$fileBase.pdf"
                                         try { DriveApi.delete(app, name) } catch (e: Exception) { }
                                         DriveApi.uploadBytes(app, name, "application/pdf", pdf)
+                                        DocStore.replaceDrivePdf(app, "asm:${job.id}", name)
                                     }
                                 } catch (e: Exception) { }
                             }
@@ -465,7 +466,7 @@ private fun AssemblyEditor(job: InvJob, receiver: String, onClose: () -> Unit) {
                         val app = ctx.applicationContext
                         scope.launch {
                             try {
-                                DocStore.recordPrinted(ctx, fileBase, html)
+                                DocStore.recordPrinted(ctx, fileBase, html, "asm:${job.id}")
                                 Media.uploadPending(app, ProductDb.get(app))
                                 if (DriveCfg.ready(app)) {
                                     val pdf = withContext(Dispatchers.IO) { HtmlPdf.render(app, html) }
@@ -473,6 +474,7 @@ private fun AssemblyEditor(job: InvJob, receiver: String, onClose: () -> Unit) {
                                         val name = "$fileBase.pdf"
                                         try { DriveApi.delete(app, name) } catch (e: Exception) { }
                                         DriveApi.uploadBytes(app, name, "application/pdf", pdf)
+                                        DocStore.replaceDrivePdf(app, "asm:${job.id}", name)
                                     }
                                     Toast.makeText(app, "Сборка сохранена: «Документы» и Google Диск", Toast.LENGTH_LONG).show()
                                 } else {
@@ -488,7 +490,7 @@ private fun AssemblyEditor(job: InvJob, receiver: String, onClose: () -> Unit) {
                         }
                     }
                 ) { Text(if (busy) "…" else "Завершить") }
-                OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp), onClick = { Printer.print(ctx, fileBase, html) }) { Text("Печать") }
+                OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp), onClick = { Printer.print(ctx, fileBase, html, key = "asm:${job.id}") }) { Text("Печать") }
                 OutlinedButton(modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp), onClick = { sendDlg = true }) { Text("Отправить") }
             }
             Spacer(Modifier.height(8.dp))

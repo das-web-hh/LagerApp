@@ -72,6 +72,8 @@ object CloudSettings {
             "theme" to Ui.mode,
             "printLangs" to PrintCfg.codes(),
             "printSign" to PrintCfg.sign,
+            "printColorPhotos" to PrintCfg.colorPhotos,
+            "printPhotosPerSheet" to PrintCfg.photosPerSheet.toLong(),
             "docAddress" to PrintCfg.address,
             "invLang" to PrintCfg.invLang,
             "screenOn" to ScreenCfg.enabled,
@@ -143,7 +145,7 @@ object CloudSettings {
             prefs.formats = (snap.get("formats") as? List<*>)
                 ?.mapNotNull { (it as? Number)?.toInt() }?.toSet() ?: emptySet()
             snap.getString("theme")?.let { Ui.set(ctx, it) }
-            PrintCfg.applyCloud(ctx, snap.get("printLangs") as? List<*>, snap.getBoolean("printSign"), snap.getString("docAddress"), snap.getString("invLang"))
+            PrintCfg.applyCloud(ctx, snap.get("printLangs") as? List<*>, snap.getBoolean("printSign"), snap.getString("docAddress"), snap.getString("invLang"), snap.getBoolean("printColorPhotos"), snap.getLong("printPhotosPerSheet")?.toInt())
             ScreenCfg.applyCloud(ctx, snap.getBoolean("screenOn"), snap.getLong("screenMinutes"))
             DateCfg.applyCloud(ctx, snap.getBoolean("dateSimple"))
             DateCfg.applyCloudMonths(ctx, snap.getBoolean("dateMonthNums"))
@@ -1050,6 +1052,39 @@ private fun PrintSettings(prefs: Prefs, onBack: () -> Unit) {
                     CloudSettings.save(ctx, prefs)
                 }
             )
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Цветные фото и сканы", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Для всех создаваемых документов: включено — фото и сканы цветные, выключено — чёрно-белые.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(
+                checked = PrintCfg.colorPhotos,
+                onCheckedChange = {
+                    PrintCfg.setColorPhotos(ctx, it)
+                    CloudSettings.save(ctx, prefs)
+                }
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("Фото на одном листе", style = MaterialTheme.typography.titleMedium)
+        Text("«Авто» — как раньше. Число — столько фото на каждом листе.", style = MaterialTheme.typography.bodySmall)
+        PHOTO_PER_SHEET.chunked(3).forEach { line ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                line.forEach { n ->
+                    val pick = {
+                        PrintCfg.setPhotosPerSheet(ctx, n)
+                        CloudSettings.save(ctx, prefs)
+                    }
+                    val label = if (n == 0) "Авто" else n.toString()
+                    if (PrintCfg.photosPerSheet == n) Button(onClick = pick, modifier = Modifier.weight(1f)) { Text(label) }
+                    else OutlinedButton(onClick = pick, modifier = Modifier.weight(1f)) { Text(label) }
+                }
+            }
         }
         Spacer(Modifier.height(20.dp))
         var photoQr by remember { mutableStateOf(PhotoQr.enabled(ctx)) }

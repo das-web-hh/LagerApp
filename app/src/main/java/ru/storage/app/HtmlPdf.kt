@@ -2,6 +2,8 @@ package ru.storage.app
 
 import android.content.Context
 import android.print.PdfWriter
+import android.os.Handler
+import android.os.Looper
 import android.print.PrintAttributes
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -31,7 +33,9 @@ object HtmlPdf {
                         if (started) return
                         started = true
                         // небольшая пауза: картинки и вёрстка успевают дорисоваться
-                        view.postDelayed({
+                        // не view.postDelayed: у WebView, не показанного на экране, такая задача не запускается вовсе
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            if (!cont.isActive) return@postDelayed
                             val out = File(app.cacheDir, "bw_${System.nanoTime()}.pdf")
                             val land = html.contains("name=\"x-landscape\"")
                             val attrs = PrintAttributes.Builder()

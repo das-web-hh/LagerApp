@@ -28,6 +28,8 @@ import java.util.Locale
 
 object BWareInvHolder {
     val rows = mutableStateListOf<ItemRow>()
+    /** постоянный номер этой инвентаризации для замены её документа; после очистки — новый */
+    var docId = java.util.UUID.randomUUID().toString()
     /** Склад / адрес, где проводится инвентаризация (вводится слева над поиском). */
     var warehouse by mutableStateOf("")
     /** 0 — список, 1 — предпросмотр и печать */
@@ -35,6 +37,7 @@ object BWareInvHolder {
 
     fun clear() {
         rows.clear()
+        docId = java.util.UUID.randomUUID().toString()
         warehouse = ""
         step = 0
         BWareDraft.delete("inv")
@@ -179,7 +182,7 @@ fun BWareInventoryScreen(receiver: String, onBack: () -> Unit) {
                     onClick = {
                         busy = true
                         val app = ctx.applicationContext
-                        DocStore.recordPrinted(ctx, fileBase, html)
+                        DocStore.recordPrinted(ctx, fileBase, html, "bwinv:${BWareInvHolder.docId}")
                         scope.launch {
                             try {
                                 if (!DriveCfg.ready(app)) {
@@ -191,6 +194,7 @@ fun BWareInventoryScreen(receiver: String, onBack: () -> Unit) {
                                     withContext(Dispatchers.IO) {
                                         try { DriveApi.delete(app, name) } catch (e: Exception) { }
                                         DriveApi.uploadBytes(app, name, "application/pdf", pdf)
+                                        DocStore.replaceDrivePdf(app, "bwinv:${BWareInvHolder.docId}", name)
                                     }
                                     Toast.makeText(app, "Сохранено: «Документы» и Google Диск", Toast.LENGTH_LONG).show()
                                 }
@@ -224,7 +228,7 @@ fun BWareInventoryScreen(receiver: String, onBack: () -> Unit) {
                 ) { Text("Экспортировать") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { Printer.print(ctx, fileBase, html) }) { Text("🖨 Печать") }
+                TextButton(onClick = { Printer.print(ctx, fileBase, html, key = "bwinv:${BWareInvHolder.docId}") }) { Text("🖨 Печать") }
                 TextButton(onClick = { clearOpen = true }) { Text("Закончить и очистить") }
             }
         }

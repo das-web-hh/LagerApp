@@ -247,7 +247,12 @@ object ProblemPdf {
         var pageNo = pg.num
 
         // порядок документа: 1) сам документ (отчёт) → 2) фото документа (снятые кнопкой «Фото») → 3) отсканированный документ (накладная) → 4) фото товаров
-        docPhotos.forEachIndexed { i, file ->
+        val per = PrintCfg.photosPerSheet
+        if (per > 1) {
+            pageNo = gridPages(doc, pageNo, per, docPhotos.mapIndexed { i, file ->
+                file to "Foto Dokument  ·  ${i + 1} von ${docPhotos.size}"
+            })
+        } else docPhotos.forEachIndexed { i, file ->
             val bmp = loadBitmap(file) ?: return@forEachIndexed
             try {
                 pageNo++
@@ -256,7 +261,14 @@ object ProblemPdf {
                 bmp.recycle()
             }
         }
-        markedDocs.forEachIndexed { i, (row, file) ->
+        if (per > 1) {
+            pageNo = gridPages(doc, pageNo, per, markedDocs.mapIndexed { i, (row, file) ->
+                val cap = "Foto Dokument (markiert)  ·  ${i + 1} von ${markedDocs.size}  ·  " +
+                    listOf(row.article.trim().takeIf { it.isNotEmpty() }?.let { "Artikel-Nr. $it" } ?: "", row.name.trim())
+                        .filter { it.isNotEmpty() }.joinToString("  ·  ")
+                file to cap
+            })
+        } else markedDocs.forEachIndexed { i, (row, file) ->
             val bmp = loadBitmap(file, 2000) ?: return@forEachIndexed
             try {
                 pageNo++
@@ -271,7 +283,14 @@ object ProblemPdf {
         if (scan != null) pageNo = appendScan(doc, pageNo, scan, pdfMarks)
 
         // фото: каждое цветное фото — отдельный лист в самом конце документа и занимает больше 80% листа
-        photos.forEachIndexed { i, (row, file) ->
+        if (per > 1) {
+            pageNo = gridPages(doc, pageNo, per, photos.mapIndexed { i, (row, file) ->
+                val cap = "Foto ${i + 1} von ${photos.size}  ·  " +
+                    listOf(row.article.trim().takeIf { it.isNotEmpty() }?.let { "Artikel-Nr. $it" } ?: "", row.name.trim())
+                        .filter { it.isNotEmpty() }.joinToString("  ·  ")
+                file to cap
+            })
+        } else photos.forEachIndexed { i, (row, file) ->
             val bmp = loadBitmap(file) ?: return@forEachIndexed
             try {
                 pageNo++
@@ -319,7 +338,8 @@ object ProblemPdf {
                     no++
                     val cap = "Gescanntes Dokument  ·  Seite ${i + 1} von $n" +
                         if (here.isEmpty()) "" else "  ·  markiert: " + here.map { it.first }.sorted().joinToString(", ")
-                    photoPage(doc, no, bmp!!, cap)
+                    val shown = PrintPhoto.tone(bmp!!)
+                    try { photoPage(doc, no, shown, cap) } finally { if (shown !== bmp) shown.recycle() }
                 } finally {
                     bmp?.recycle()
                 }
@@ -359,7 +379,7 @@ object ProblemPdf {
                     if (nb !== b) b.recycle()
                     b = nb
                 }
-                b
+                if (PrintCfg.colorPhotos) b else PrintPhoto.prepare(b).also { if (it !== b) b.recycle() }
             }
         }
     } catch (e: Throwable) {
@@ -370,6 +390,37 @@ object ProblemPdf {
      * Лист с одним фото: альбомное фото — альбомный лист, книжное — книжный, поля 6 pt и узкая строка подписи сверху;
      * фото вписывается без обрезки (для обычного кадра 4:3 это 84–90% площади листа).
      */
+    /** Фото по per штук на книжном листе A4, вписаны без обрезки. Возвращает номер последней страницы. */
+    private fun gridPages(doc: PdfDocument, startNo: Int, per: Int, items: List<Pair<File, String>>): Int {
+        var no = startNo
+        val (cols, rows) = photoGrid(per)
+        val mg = 18f
+        val gap = 8f
+        val capH = 14f
+        val cw = (W - 2 * mg - (cols - 1) * gap) / cols
+        val ch = (H - 2 * mg - (rows - 1) * gap) / rows
+        for (sheet in items.chunked(cols * rows)) {
+            no++
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, no).create())
+            val c = page.canvas
+            sheet.forEachIndexed { i, (file, caption) ->
+                val bmp = loadBitmap(file) ?: return@forEachIndexed
+                val x = mg + (i % cols) * (cw + gap)
+                val y = mg + (i / cols) * (ch + gap)
+                c.drawText(wrap(caption, paint(8f), cw).first(), x, y + 9f, paint(8f, color = GRAY))
+                val sc = minOf(cw / bmp.width, (ch - capH) / bmp.height)
+                val dw = bmp.width * sc
+                val dh = bmp.height * sc
+                val dx = x + (cw - dw) / 2f
+                val dy = y + capH + (ch - capH - dh) / 2f
+                c.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+                bmp.recycle()
+            }
+            doc.finishPage(page)
+        }
+        return no
+    }
+
     private fun photoPage(doc: PdfDocument, no: Int, bmp: Bitmap, caption: String) {
         val land = bmp.width >= bmp.height
         val pw = if (land) H else W

@@ -653,7 +653,7 @@ private fun ReceivePreview(job: RecvJob) {
                 modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
                 onClick = {
                     try {
-                        DocStore.recordPrinted(ctx, fileBase, html)
+                        DocStore.recordPrinted(ctx, fileBase, html, "coglas:${job.orderId}:${job.waybill}:${fileBase.takeLast(13).take(8)}")
                         Toast.makeText(ctx, "Сохранено в «Документы»", Toast.LENGTH_LONG).show()
                         ReceiveStore.remove(ctx, job)
                         st.receiveOpen = false
@@ -665,7 +665,7 @@ private fun ReceivePreview(job: RecvJob) {
             ) { Text("Сохранить") }
             OutlinedButton(
                 modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),
-                onClick = { Printer.print(ctx, fileBase, html) }
+                onClick = { Printer.print(ctx, fileBase, html, key = "coglas:${job.orderId}:${job.waybill}:${fileBase.takeLast(13).take(8)}") }
             ) { Text("Печать") }
             OutlinedButton(
                 modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp),

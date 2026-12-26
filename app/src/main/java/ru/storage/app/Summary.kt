@@ -45,12 +45,12 @@ object Printer {
     }
 
     /** record = true: копия напечатанного попадает в «Документы»; печать всегда пишется в «Журнал». */
-    fun print(ctx: Context, jobName: String, html: String, record: Boolean = true, noMargins: Boolean = false) {
+    fun print(ctx: Context, jobName: String, html: String, record: Boolean = true, noMargins: Boolean = false, key: String = "") {
         var c: Context? = ctx
         while (c is ContextWrapper && c !is Activity) c = c.baseContext
         val activity = c as? Activity ?: return
         Journal.log("Печать", "Печать: " + jobName.replace('_', ' ').trim())
-        if (record) DocStore.recordPrinted(ctx, jobName, html)
+        if (record) DocStore.recordPrinted(ctx, jobName, html, key)
         val wv = WebView(activity)
         var done = false
         // альбомный документ (метка в HTML из редактора) печатается как альбомный
@@ -277,6 +277,14 @@ private fun qrNumberOf(job: AutoJob): String {
     return if (st.length >= 8) "R$st" else "R" + Integer.toHexString(job.file.name.hashCode()).uppercase().padStart(8, '0')
 }
 
+/** Данные одного фото для листов по N штук: (base64, подпись); null — файла нет. */
+private fun photoData(ctx: Context, photo: String, caption: String): Pair<String, String>? = try {
+    val f = Media.file(ctx, photo)
+    if (!f.exists() || f.length() == 0L) null else PrintPhoto.base64(f)?.let { it to caption }
+} catch (e: Exception) {
+    null
+}
+
 /** Одна фото-карточка 6×8 см с подписью; null — файла нет. */
 private fun photoCardHtml(ctx: Context, photo: String, caption: String): String? {
     return try {
@@ -295,6 +303,17 @@ private fun itemPhotosHtml(ctx: Context, job: AutoJob): String {
     // фото брака печатаются только у товаров, где брак действительно записан
     val bad = job.items.filter { it.name.isNotBlank() && num(it.defect) > 0 && it.defectPhotos.isNotEmpty() }
     if (list.isEmpty() && bad.isEmpty()) return ""
+    val per = PrintCfg.photosPerSheet
+    if (per > 0) {
+        val goods = list.mapNotNull { photoData(ctx, it.photo, it.name.trim()) }
+        val defects = bad.flatMap { r ->
+            val cap = r.name.trim() + " — " + tr("th_defect") + " " + fmtNum(num(r.defect))
+            r.defectPhotos.mapNotNull { photoData(ctx, it, cap) }
+        }
+        return listOf("photos" to goods, "defect_photos" to defects)
+            .filter { it.second.isNotEmpty() }
+            .joinToString(SHEET_BREAK) { photoSheetsHtml(esc(trList(it.first).joinToString(" / ")), it.second, per) }
+    }
     val sb = StringBuilder()
     sb.append("<style>.ip{display:inline-block;width:60mm;vertical-align:top;margin:0 4mm 4mm 0;page-break-inside:avoid}.ip .im{width:60mm;height:80mm;overflow:hidden}.ip img{width:100%;height:100%;object-fit:cover;display:block}.ip .cp{font-size:10px;margin-top:2px}.pgb{break-before:page;page-break-before:always}.pgb.first{break-before:auto;page-break-before:auto}</style>")
     // фото новых товаров и фото брака — каждое на своём листе
@@ -338,6 +357,7 @@ private suspend fun shareDiffReport(ctx: Context, job: AutoJob, f: IncomingFile,
     // отправляется тот же документ, что «Печать → Всё»
     val html = buildReport(ctx, job, f, receiver, true, "") ?: return
     val pdf = withTimeoutOrNull(40_000L) { HtmlPdf.render(ctx, html) }
+    DocStore.recordPrinted(ctx, name, html, "rcv:${f.path}:all")
     val send = Intent(Intent.ACTION_SEND)
     if (pdf != null) {
         val file = withContext(Dispatchers.IO) {
@@ -501,7 +521,7 @@ fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: (
                                 if (html == null) {
                                     Toast.makeText(ctx, "Расхождений нет", Toast.LENGTH_SHORT).show()
                                 } else {
-                                    Printer.print(ctx, jobName + "_расхождения", html)
+                                    Printer.print(ctx, jobName + "_расхождения", html, key = "rcv:${f.path}:diff")
                                 }
                             }
                         },
@@ -513,7 +533,7 @@ fun NameSummaryScreen(job: AutoJob, f: IncomingFile, receiver: String, onBack: (
                             printOpen = false
                             printScope.launch {
                                 val qr = PhotoQr.html(ctx, qrNumberOf(job), photosOf(job))
-                                buildReport(ctx, job, f, receiver, true, qr)?.let { Printer.print(ctx, jobName, it) }
+                                buildReport(ctx, job, f, receiver, true, qr)?.let { Printer.print(ctx, jobName, it, key = "rcv:${f.path}:all") }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()

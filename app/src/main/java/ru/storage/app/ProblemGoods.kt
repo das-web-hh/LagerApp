@@ -609,6 +609,7 @@ private fun ProblemSessionScreen(prefs: Prefs, session: PSession, onClose: () ->
                         val dir = File(ctx.cacheDir, "export").apply { mkdirs() }
                         File(dir, name).also { it.writeBytes(pdf) }
                     }
+                    DocStore.recordPdf(ctx, name.removeSuffix(".pdf"), pdf, "problem:${session.id}")
                     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "application/pdf"

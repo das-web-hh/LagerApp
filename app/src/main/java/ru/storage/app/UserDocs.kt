@@ -70,7 +70,9 @@ data class UserDoc(
     val hash: String = "",
     /** имя последней загруженной на Диск версии и время (updatedAt) этой версии */
     val driveName: String = "",
-    val driveAt: Long = 0L
+    val driveAt: Long = 0L,
+    /** постоянный ключ документа: повторное сохранение с тем же ключом заменяет прежнюю версию */
+    val key: String = ""
 )
 
 /**
@@ -98,7 +100,7 @@ object DocStore {
         UserDoc(
             o.getString("id"), o.optString("kind", "text"), o.optString("title"), o.optString("author"),
             o.optLong("createdAt"), o.optLong("updatedAt"), o.optBoolean("draft"),
-            o.optString("hash"), o.optString("driveName"), o.optLong("driveAt")
+            o.optString("hash"), o.optString("driveName"), o.optLong("driveAt"), o.optString("key")
         )
     } catch (e: Exception) {
         null
@@ -108,7 +110,7 @@ object DocStore {
         val o = JSONObject()
             .put("id", d.id).put("kind", d.kind).put("title", d.title).put("author", d.author)
             .put("createdAt", d.createdAt).put("updatedAt", d.updatedAt).put("draft", d.draft)
-            .put("hash", d.hash).put("driveName", d.driveName).put("driveAt", d.driveAt)
+            .put("hash", d.hash).put("driveName", d.driveName).put("driveAt", d.driveAt).put("key", d.key)
         metaFile(c, d.id).writeText(o.toString(), Charsets.UTF_8)
     }
 
@@ -317,32 +319,57 @@ object DocStore {
         return d.joinToString("") { "%02x".format(it) }.take(24)
     }
 
-    /** Любая печать в приложении сохраняет копию документа (повторная печать того же — только обновляет дату). */
-    fun recordPrinted(c: Context, jobName: String, html: String) {
+    /**
+     * Любая печать в приложении сохраняет копию документа. key — постоянный ключ документа: изменённый и повторно
+     * сохранённый документ записывается поверх прежнего (старая версия на Диске удаляется).
+     * Без ключа обновляется только точно такой же документ.
+     */
+    fun recordPrinted(c: Context, jobName: String, html: String, key: String = "") =
+        record(c, "print", jobName, key) { html }
+
+    /** Готовый PDF-отчёт в «Документы» (и на Диск) — оттуда его можно отправить и напечатать ещё раз. */
+    fun recordPdf(c: Context, jobName: String, pdf: ByteArray, key: String) =
+        record(c, "pdf", jobName, key) { Base64.encodeToString(pdf, Base64.NO_WRAP) }
+
+    private fun record(c: Context, kind: String, jobName: String, key: String, content: () -> String) {
         val app = c.applicationContext
         val author = Session.login
         bg.launch {
             try {
                 val title = jobName.replace('_', ' ').trim().ifBlank { "Документ" }
-                val h = hash(html)
+                val body = content()
+                val h = hash(body)
                 val now = System.currentTimeMillis()
                 synchronized(lock) {
-                    val existing = dir(app).listFiles()
+                    val all = dir(app).listFiles()
                         ?.filter { it.name.endsWith(".meta") }
                         ?.mapNotNull { parseMeta(it) }
-                        ?.firstOrNull { it.kind == "print" && it.hash == h }
-                    if (existing != null) {
-                        writeMeta(app, existing.copy(updatedAt = now))
-                    } else {
-                        val id = newId()
-                        bodyFile(app, id).writeText(html, Charsets.UTF_8)
-                        writeMeta(app, UserDoc(id, "print", title, author, now, now, false, h))
-                    }
+                        ?.filter { it.kind == kind } ?: emptyList()
+                    val existing = all.firstOrNull { key.isNotEmpty() && it.key == key }
+                        ?: all.firstOrNull { it.hash == h && (key.isEmpty() || it.key.isEmpty()) }
+                    val id = existing?.id ?: newId()
+                    if (existing == null || existing.hash != h) bodyFile(app, id).writeText(body, Charsets.UTF_8)
+                    val doc = existing?.copy(title = title, updatedAt = now, hash = h, key = key.ifEmpty { existing.key })
+                        ?: UserDoc(id, kind, title, author, now, now, false, h, key = key)
+                    writeMeta(app, doc)
                 }
                 version++
                 flush(app)
             } catch (e: Exception) {
+                status = "Документы: не удалось сохранить (" + (e.message ?: e.javaClass.simpleName) + ")"
             }
+        }
+    }
+
+    /**
+     * PDF с именем по дате: после загрузки новой версии прежний файл этого же документа убирается с Диска.
+     */
+    fun replaceDrivePdf(c: Context, key: String, name: String) {
+        val old = sp(c).getString("pdf_$key", "").orEmpty()
+        sp(c).edit().putString("pdf_$key", name).apply()
+        if (old.isNotEmpty() && old != name) {
+            addToSet(c, "del", old)
+            push(c)
         }
     }
 
@@ -374,7 +401,7 @@ object DocStore {
                 val name = "DC-${d.id}-${d.updatedAt}.json"
                 val json = JSONObject()
                     .put("id", d.id).put("kind", d.kind).put("title", d.title).put("author", d.author)
-                    .put("createdAt", d.createdAt).put("updatedAt", d.updatedAt).put("hash", d.hash)
+                    .put("createdAt", d.createdAt).put("updatedAt", d.updatedAt).put("hash", d.hash).put("key", d.key)
                     .put("body", readBody(c, d.id))
                 val tmp = File(c.cacheDir, name)
                 tmp.writeText(json.toString(), Charsets.UTF_8)
@@ -430,7 +457,7 @@ object DocStore {
             val upd = o.optLong("updatedAt", p.first)
             val doc = UserDoc(
                 id, o.optString("kind", "text"), o.optString("title"), o.optString("author"),
-                o.optLong("createdAt", upd), upd, false, o.optString("hash"), p.second, upd
+                o.optLong("createdAt", upd), upd, false, o.optString("hash"), p.second, upd, o.optString("key")
             )
             synchronized(lock) {
                 bodyFile(c, id).writeText(o.optString("body"), Charsets.UTF_8)
@@ -622,10 +649,27 @@ fun PrintedDocScreen(docId: String, onBack: () -> Unit) {
         }
         HtmlPreview(html, Modifier.weight(1f).fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = { Printer.print(ctx, title, html, false) },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("🖨 Печать") }
+        val scope = rememberCoroutineScope()
+        var busy by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { Printer.print(ctx, title, html, false) },
+                modifier = Modifier.weight(1f)
+            ) { Text("🖨 Печать") }
+            OutlinedButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            shareHtmlDoc(ctx, title, html)
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            ) { Text(if (busy) "Подготовка…" else "Поделиться") }
+        }
     }
 }
 
@@ -661,11 +705,27 @@ fun PdfDocScreen(docId: String, onBack: () -> Unit) {
             else -> PdfPages(f, Modifier.weight(1f).fillMaxWidth())
         }
         Spacer(Modifier.height(8.dp))
-        Button(
-            onClick = { file?.let { Printer.printPdf(ctx, title, it) } },
-            enabled = file != null,
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("🖨 Печать") }
+        val scope = rememberCoroutineScope()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { file?.let { Printer.printPdf(ctx, title, it) } },
+                enabled = file != null,
+                modifier = Modifier.weight(1f)
+            ) { Text("🖨 Печать") }
+            OutlinedButton(
+                enabled = file != null,
+                onClick = {
+                    val source = file ?: return@OutlinedButton
+                    scope.launch {
+                        try {
+                            sharePdfBytes(ctx, title, withContext(Dispatchers.IO) { source.readBytes() })
+                        } catch (e: Exception) {
+                            error = "Не удалось поделиться"
+                        }
+                    }
+                }
+            ) { Text("Поделиться") }
+        }
     }
 }
 

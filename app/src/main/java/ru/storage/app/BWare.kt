@@ -275,8 +275,13 @@ private suspend fun bwPrintAndSave(ctx: Context, jobName: String, receiver: Stri
     val qr = readyQr.ifBlank { bwQr(app, code, h.photos.toList()) }
     val html = bwareHtml(receiver, stamp, bwPhotosHtml(app, h.photos.toList()), qr)
 
-    Printer.print(ctx, jobName, html)
+    Printer.print(ctx, jobName, html, key = "bw:$code")
 
+    bwSaveDrive(app, code, html, driveOn)
+}
+
+/** PDF приёма на Диск под постоянным именем: новая версия заменяет прежнюю. */
+private fun bwSaveDrive(app: Context, code: String, html: String, driveOn: Boolean) {
     if (!driveOn) {
         bwToast(app, "На Диск не сохранено: Google Диск не настроен (Профиль → Настройки)")
         return
@@ -308,6 +313,8 @@ private suspend fun bwShare(ctx: Context, jobName: String, receiver: String, sta
         val qr = readyQr.ifBlank { bwQr(app, code, h.photos.toList()) }
         val html = bwareHtml(receiver, stamp, bwPhotosHtml(app, h.photos.toList()), qr)
         val pdf = HtmlPdf.render(app, html) ?: throw RuntimeException("не удалось создать PDF")
+        DocStore.recordPrinted(app, jobName, html, "bw:$code")
+        bwSaveDrive(app, code, html, DriveCfg.ready(app))
         val file = withContext(Dispatchers.IO) {
             val dir = java.io.File(app.cacheDir, "export").apply { mkdirs() }
             java.io.File(dir, "${jobName.take(60)}.pdf").apply { writeBytes(pdf) }

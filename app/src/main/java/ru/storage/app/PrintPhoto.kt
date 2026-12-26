@@ -14,6 +14,20 @@ import kotlin.math.pow
  * (тёмные фото осветляются) и тени слегка приподнимаются, чтобы не расплывались в чёрное пятно.
  */
 object PrintPhoto {
+
+    /**
+     * Цвет для листов, нарисованных на холсте (сканы): в цветном режиме возвращает тот же bitmap,
+     * в чёрно-белом — серую копию того же размера (без уменьшения, чтобы текст остался читаемым).
+     */
+    fun tone(src: android.graphics.Bitmap): android.graphics.Bitmap {
+        if (PrintCfg.colorPhotos) return src
+        val out = android.graphics.Bitmap.createBitmap(src.width, src.height, android.graphics.Bitmap.Config.ARGB_8888)
+        val gray = android.graphics.ColorMatrix().apply { setSaturation(0f) }
+        val p = android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(gray) }
+        android.graphics.Canvas(out).drawBitmap(src, 0f, 0f, p)
+        return out
+    }
+
     private const val MAX_SIDE = 1100
 
     fun prepare(src: Bitmap): Bitmap {
@@ -87,11 +101,11 @@ object PrintPhoto {
         return out
     }
 
-    /** Файл фото → серый JPEG в base64 для вставки в HTML документа; null — файла нет или он не читается. */
+    /** Файл фото → JPEG (цветной или серый — по настройке) в base64 для вставки в HTML документа; null — файла нет или он не читается. */
     fun base64(f: File): String? {
         // снято камерой «для документов»: чёрно-белая версия уже готова по настройкам с экрана камеры
         val ready = File(File(f.parentFile?.parentFile, "printbw"), f.name)
-        if (ready.exists() && ready.length() > 0L) {
+        if (!PrintCfg.colorPhotos && ready.exists() && ready.length() > 0L) {
             Media.thumb(ready, 900)?.let { b ->
                 val bos = ByteArrayOutputStream()
                 b.compress(Bitmap.CompressFormat.JPEG, 88, bos)
@@ -99,9 +113,9 @@ object PrintPhoto {
             }
         }
         val bmp = Media.thumb(f, 900) ?: return null
-        val gray = prepare(bmp)
+        val img = if (PrintCfg.colorPhotos) bmp else prepare(bmp)
         val bos = ByteArrayOutputStream()
-        gray.compress(Bitmap.CompressFormat.JPEG, 88, bos)
+        img.compress(Bitmap.CompressFormat.JPEG, 88, bos)
         return android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
     }
 }
