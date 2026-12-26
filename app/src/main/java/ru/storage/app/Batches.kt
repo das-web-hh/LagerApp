@@ -681,6 +681,46 @@ private fun BatchesScreenImpl(prefs: Prefs, onBack: () -> Unit) {
 }
 
 /** Открытая партия: сверху «Отправить» и «QR», ниже список с количеством. */
+/** Имена получателей: каждое в своей строке. В партии хранятся как раньше — одной строкой через запятую, без пустых. */
+@Composable
+private fun RecipientNames(b: Batch) {
+    fun parse() = b.names.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+    val names = remember(b.id) { parse().ifEmpty { listOf("") }.toMutableStateList() }
+    // имена могли измениться в другом месте (получателя удалили в «Управлении партией»): обновляем строки
+    LaunchedEffect(b.names) {
+        val stored = parse()
+        if (stored != names.map { it.trim() }.filter { it.isNotEmpty() }) {
+            names.clear()
+            names.addAll(stored.ifEmpty { listOf("") })
+        }
+    }
+    fun store() {
+        b.names = names.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+    }
+    // при многих именах строки прокручиваются, чтобы не вытеснить список товаров
+    Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+        names.forEachIndexed { i, name ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                CompactField(
+                    value = name,
+                    // запятая разделяет имена при хранении, поэтому внутри строки её не вводим
+                    onChange = { names[i] = it.replace(",", "").replace(";", ""); store() },
+                    hint = "Имя получателя ${i + 1}",
+                    modifier = Modifier.weight(1f)
+                )
+                if (names.size > 1) {
+                    TextButton(onClick = { names.removeAt(i); store() }) { Text("✕") }
+                }
+            }
+        }
+    }
+    OutlinedButton(
+        enabled = names.last().isNotBlank(),
+        onClick = { names.add("") },
+        modifier = Modifier.fillMaxWidth()
+    ) { Text("Добавить имя") }
+}
+
 @Composable
 private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
@@ -784,7 +824,7 @@ private fun BatchEditor(b: Batch, onAddMore: () -> Unit, onClose: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         CompactField(value = b.title, onChange = { b.title = germanKeys(it) }, hint = "Название партии", modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
-        CompactField(value = b.names, onChange = { b.names = it }, hint = "Имена получателей (через запятую)", modifier = Modifier.fillMaxWidth())
+        RecipientNames(b)
         Text(
             "HTML откроется только с этими именами и только в рабочее время (часы задаёт администратор в Настройки → Доступ по месту и времени).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
