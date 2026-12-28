@@ -53,13 +53,13 @@ object Handoff {
     }
 
     /** Партия (JSON) сообщениями чата; получатель видит карточку с кнопкой «Принять». null — отправлено. */
-    fun sendPacked(me: AppUser, peer: AppUser, json: String, title: String, count: Int): String? {
+    suspend fun sendPacked(me: AppUser, peer: AppUser, json: String, title: String, count: Int): String? {
         val chunks = pack(json).chunked(1700)
         if (chunks.size > 20) return "Партия слишком большая для передачи"
         val id = UUID.randomUUID().toString()
         chunks.forEachIndexed { i, c ->
             val head = "📦 Задача «Приём по имени»: ${title.take(60)} · позиций $count"
-            if (!Chat.send(me, peer, "$head\n#H:$id:${i + 1}/${chunks.size}:$c")) return "Чат не принял сообщение"
+            Chat.sendConfirmed(me, peer, "$head\n#H:$id:${i + 1}/${chunks.size}:$c")?.let { return it }
         }
         return null
     }

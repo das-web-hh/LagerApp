@@ -548,6 +548,32 @@ object Chat {
         return true
     }
 
+    /** Как send, но ждёт ответа базы. null — записано, иначе причина. */
+    suspend fun sendConfirmed(me: AppUser, peer: AppUser, text: String): String? {
+        val t = Security.checkText(text) ?: return "Чат не принял сообщение"
+        return try {
+            val write = fs.collection("chat").document(UUID.randomUUID().toString()).set(
+                hashMapOf<String, Any>(
+                    "chatId" to chatId(me.login, peer.login),
+                    "participants" to listOf(me.login, peer.login),
+                    "from" to me.login, "fromName" to me.name, "to" to peer.login,
+                    "text" to t, "ts" to System.currentTimeMillis(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            // без интернета запись не подтверждается — ждём не дольше 20 секунд
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.google.android.gms.tasks.Tasks.await(write, 20, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            null
+        } catch (e: java.util.concurrent.TimeoutException) {
+            "Нет ответа базы. Проверьте интернет и чат, прежде чем отправлять ещё раз"
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            "База не приняла: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
     /** Правка текста: администратор — всегда, автор — только первые 3 минуты (проверяют правила Firestore). */
     fun edit(id: String, text: String): Boolean {
         val t = Security.checkText(text) ?: return false

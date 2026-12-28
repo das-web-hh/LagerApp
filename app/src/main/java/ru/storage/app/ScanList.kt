@@ -4,6 +4,11 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -55,6 +60,8 @@ object ScanListStore {
     /** сообщение, если названия с сайта Coglas получить не удалось ("" — всё в порядке) */
     var siteError by mutableStateOf("")
     var sending by mutableStateOf(false)
+    /** итог отправки для окна на экране: заголовок и текст */
+    var result by mutableStateOf<Pair<String, String>?>(null)
     private var loadedFor: String? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -150,6 +157,7 @@ object ScanListStore {
         if (sending || lines.isEmpty()) return
         sending = true
         val app = ctx.applicationContext
+        var sentTo = ""
         scope.launch {
             val err = try {
                 Media.uploadPending(app, ProductDb.get(app))
@@ -163,17 +171,20 @@ object ScanListStore {
                     val login = try { Users.adminLogin() } catch (e: Exception) { null }
                     val admin = Live.users.firstOrNull { it.login == login } ?: Live.users.firstOrNull { it.isAdmin }
                     if (admin == null) "Администратор не найден. Проверьте интернет"
-                    else Handoff.sendPacked(me, admin, o.toString(), "Список сканера", lines.size)
+                    else { sentTo = admin.name; Handoff.sendPacked(me, admin, o.toString(), "Список сканера", lines.size) }
                 }
             } catch (e: Exception) {
                 "Не отправлено: ${e.message ?: e.javaClass.simpleName}"
             }
             sending = false
+            val count = "Позиций: ${lines.size}, штук: ${lines.sumOf { it.qty }}"
             if (err == null) {
                 lines.clear()
                 save(app)
             }
-            Toast.makeText(app, err ?: if (me.isAdmin) "Список в «Приёме по имени»" else "Отправлено администратору", Toast.LENGTH_LONG).show()
+            result = if (err != null) "Не отправлено" to "$err\n\nСписок остался на месте."
+                else if (me.isAdmin) "Готово" to "Вы администратор: список открыт в «Приёме по имени».\n$count"
+                else "Отправлено" to "Получатель: $sentTo\n$count\n\nСписок виден в чате."
         }
     }
 }
@@ -238,8 +249,10 @@ fun ScanListScreen(onBack: () -> Unit) {
             trailingIcon = { IconButton(onClick = { camera = true }) { Icon(BtnIcons.Barcode, contentDescription = "Сканировать камерой") } },
             modifier = Modifier.fillMaxWidth()
         )
-        Text("Позиций: ${store.lines.size} · штук: ${store.lines.sumOf { it.qty }}", style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Позиций: ${store.lines.size}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("${store.lines.sumOf { it.qty }} шт.", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
         if (store.siteError.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(store.siteError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -253,12 +266,13 @@ fun ScanListScreen(onBack: () -> Unit) {
             items(shown, key = { it.code }) { l ->
                 ScanLineRow(
                     l,
+                    last = l === store.lines.firstOrNull(),
                     onQty = { qtyFor = l },
                     onExpiry = { expiryFor = l },
                     onPhoto = { photoFor = l; takePhoto() },
                     onDelete = { delFor = l }
                 )
-                HorizontalDivider()
+                Spacer(Modifier.height(6.dp))
             }
         }
         Button(
@@ -268,6 +282,14 @@ fun ScanListScreen(onBack: () -> Unit) {
         ) { Text(if (store.sending) "Отправка…" else "Отправить", style = MaterialTheme.typography.titleMedium) }
     }
 
+    store.result?.let { (head, text) ->
+        AlertDialog(
+            onDismissRequest = { store.result = null },
+            title = { Text(head) },
+            text = { Text(text) },
+            confirmButton = { Button(onClick = { store.result = null }) { Text("OK") } }
+        )
+    }
     if (camera) {
         Dialog(onDismissRequest = { camera = false }, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
             Surface(Modifier.fillMaxSize()) {
@@ -276,7 +298,15 @@ fun ScanListScreen(onBack: () -> Unit) {
                     continuous = true,
                     status = store.lines.firstOrNull()?.let { "${it.name} · ${it.qty}" } ?: "",
                     onResult = { store.scan(ctx, it) },
-                    onClose = { camera = false }
+                    onClose = { camera = false },
+                    bottomContent = {
+                        store.lines.firstOrNull()?.let {
+                            Text(
+                                it.qty.toString(), fontSize = 72.sp, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 )
             }
         }
@@ -336,10 +366,12 @@ fun ScanListScreen(onBack: () -> Unit) {
 
 /** Свайп влево открывает «Срок», «Фото», «Удалить»; тап по строке — количество. */
 @Composable
-private fun ScanLineRow(l: ScanLine, onQty: () -> Unit, onExpiry: () -> Unit, onPhoto: () -> Unit, onDelete: () -> Unit) {
+private fun ScanLineRow(l: ScanLine, last: Boolean, onQty: () -> Unit, onExpiry: () -> Unit, onPhoto: () -> Unit, onDelete: () -> Unit) {
     val width = with(LocalDensity.current) { 240.dp.toPx() }
     var offset by remember(l.code) { mutableFloatStateOf(0f) }
     fun act(a: () -> Unit) { offset = 0f; a() }
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
     Box(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         if (offset < 0f) Row(Modifier.align(Alignment.CenterEnd).width(240.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             TextButton(onClick = { act(onExpiry) }) { Text("Срок") }
@@ -349,7 +381,10 @@ private fun ScanLineRow(l: ScanLine, onQty: () -> Unit, onExpiry: () -> Unit, on
         Row(
             Modifier.fillMaxWidth()
                 .offset { IntOffset(offset.roundToInt(), 0) }
-                .background(MaterialTheme.colorScheme.background)
+                .heightIn(min = 64.dp)
+                .clip(shape)
+                .background(if (last) scheme.tertiaryContainer else scheme.surfaceVariant)
+                .then(if (last) Modifier.border(2.5.dp, scheme.tertiary, shape) else Modifier)
                 .pointerInput(l.code) {
                     detectHorizontalDragGestures(onDragEnd = { offset = if (offset < -width / 3) -width else 0f }) { change, d ->
                         change.consume()
@@ -357,11 +392,11 @@ private fun ScanLineRow(l: ScanLine, onQty: () -> Unit, onExpiry: () -> Unit, on
                     }
                 }
                 .clickable { if (offset < 0f) offset = 0f else onQty() }
-                .padding(vertical = 10.dp, horizontal = 4.dp),
+                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(l.name)
+                Text(l.name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 2)
                 Text(
                     listOfNotNull(l.code, l.expiry.takeIf { it.isNotBlank() }?.let { "срок $it" }, "фото ✓".takeIf { l.photo.isNotBlank() })
                         .joinToString(" · "),
@@ -369,7 +404,13 @@ private fun ScanLineRow(l: ScanLine, onQty: () -> Unit, onExpiry: () -> Unit, on
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Text(l.qty.toString(), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Box(
+                Modifier.defaultMinSize(minWidth = 56.dp).clip(RoundedCornerShape(12.dp)).background(scheme.surface)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(l.qty.toString(), fontSize = if (last) 28.sp else 22.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
