@@ -162,6 +162,10 @@ class ItemRow(
     /** Фото товара (имя файла в медиа-папке), снятое при добавлении товара вручную; печатается на последнем листе документа. */
     var photo by mutableStateOf("")
 
+    /** Сверка списка сканера: название этой позиции в накладной и взято ли своё название с сайта. */
+    var invName = ""
+    var fromSite = false
+
     /** Срок годности (дд.мм.гггг), только «Приём B-Ware»; "" — не указан. */
     var expiry by mutableStateOf("")
 
@@ -280,6 +284,10 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
     var createdByName = ""
     /** Партия отправлена коллеге: при удалении из списка не помечать «удалена». */
     var sent = false
+    /** Список сканера, к которому ещё не отсканирована накладная. */
+    var scanList by mutableStateOf(false)
+    /** Накладная уже сверена со списком сканера: есть окно результата и PDF. */
+    var matched by mutableStateOf(false)
 
     /** SHA-256 файла накладной (считается один раз). Вызывать не в главном потоке. */
     fun docHash(): String = hashCache ?: InvoiceCheck.sha256(File(file.path)).also { hashCache = it }
@@ -878,6 +886,7 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
                 JSONObject().put("n", r.name).put("q", r.qty).put("x", r.extra).put("p", r.productId)
                     .put("s", r.status).put("pr", r.printed).put("f", r.fact).put("d", r.defect)
                     .put("e", r.expiry).put("b", r.barcode).put("bs", r.barcodeSoft).put("nt", r.note).put("ph", r.photo)
+                    .put("in", r.invName).put("sn", r.fromSite)
                     .put("dph", JSONArray(r.defectPhotos.toList()))
                     .put("rs", JSONArray(r.reasons.toList()))
             )
@@ -887,7 +896,7 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         return JSONObject().put("v", 1).put("id", draftId).put("name", file.name).put("path", file.path).put("dn", file.driveName)
             .put("nameMode", nameMode).put("step", step).put("sender", sender).put("order", order)
             .put("truck", truck).put("trailer", trailer)
-            .put("stamp", stamp).put("hf", handFrom).put("bid", bid).put("cb", createdBy).put("cbn", createdByName).put("h", hashCache.orEmpty()).put("pagesOk", pg).put("items", arr).toString()
+            .put("stamp", stamp).put("hf", handFrom).put("bid", bid).put("cb", createdBy).put("cbn", createdByName).put("h", hashCache.orEmpty()).put("sl", scanList).put("mt", matched).put("pagesOk", pg).put("items", arr).toString()
     }
 
     /** Записать черновик сразу (при сворачивании приложения). */
@@ -913,6 +922,8 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
         createdByName = o.optString("cbn")
         o.optString("h").takeIf { it.isNotEmpty() }?.let { hashCache = it }
         step = o.optInt("step", 0)
+        scanList = o.optBoolean("sl")
+        matched = o.optBoolean("mt")
         val arr = o.optJSONArray("items") ?: JSONArray()
         val list = ArrayList<ItemRow>()
         for (i in 0 until arr.length()) {
@@ -928,6 +939,8 @@ class AutoJob(private val app: Context, val file: IncomingFile, startNameMode: B
             r.barcodeSoft = j.optBoolean("bs")
             r.note = j.optString("nt")
             r.photo = j.optString("ph")
+            r.invName = j.optString("in")
+            r.fromSite = j.optBoolean("sn")
             j.optJSONArray("dph")?.let { a -> for (k in 0 until a.length()) r.defectPhotos.add(a.getString(k)) }
             j.optJSONArray("rs")?.let { a -> for (k in 0 until a.length()) r.reasons.add(a.getString(k)) }
             list.add(r)
@@ -1763,7 +1776,9 @@ private fun ColumnScope.NameModeMain(
             jump(row)
         }
     )
+    if (job.scanList || job.matched) InvoiceMatchButton(job)
     }
+    LaunchedEffect(job.file.path) { InvoiceMatch.fetchPhotos(ctx, job) }
     if (editable && job.items.isNotEmpty()) {
         FreeScanFab { scanStatus = ""; scanFor = "count" }
     }
@@ -2026,6 +2041,8 @@ fun AutoReceiveScreen(f: IncomingFile, receiver: String, mode: String, onClose: 
     var addTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(f.path, nameMode) { job.setMode(nameMode) }
+    // исправили количество после сверки — PDF обновляется на итоговом окне и после сохранения приёма
+    LaunchedEffect(f.path, job.step, job.saved) { if (job.matched && (job.step == 1 || job.saved)) MatchPdf.build(ctx, job) }
 
     // До распознавания: не обрабатывался ли этот файл раньше (имя файла, затем дата и время)
     LaunchedEffect(f.path) {
@@ -2105,7 +2122,7 @@ fun AutoReceiveScreen(f: IncomingFile, receiver: String, mode: String, onClose: 
                 error = error,
                 addTick = addTick,
                 onNext = {
-                    val e = checkFacts(job)
+                    val e = if (job.scanList) "Сначала отсканируйте накладную (кнопка внизу)" else checkFacts(job)
                     if (e != null) error = e else {
                         error = ""
                         job.step = 1

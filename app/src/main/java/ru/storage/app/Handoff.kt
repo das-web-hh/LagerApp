@@ -44,17 +44,23 @@ object Handoff {
             dn to job.docHash()
         }
         o.put("dn", extra.first).put("h", extra.second).put("hf", me.login).remove("path")
-        val chunks = pack(o.toString()).chunked(1700)
-        if (chunks.size > 20) return "Партия слишком большая для передачи"
-        val id = UUID.randomUUID().toString()
         val title = job.sender.takeIf { it.isNotBlank() && it != "none" } ?: job.file.name
-        chunks.forEachIndexed { i, c ->
-            val head = "📦 Задача «Приём по имени»: ${title.take(60)} · позиций ${job.items.size}"
-            if (!Chat.send(me, peer, "$head\n#H:$id:${i + 1}/${chunks.size}:$c")) return "Чат не принял сообщение"
-        }
+        sendPacked(me, peer, o.toString(), title, job.items.size)?.let { return it }
         job.sent = true
         BatchSync.mark(job, "sent", "${me.name} передал: ${peer.name}")
         AutoReceiveHolder.remove(job) // чтобы одну поставку не сохранили дважды
+        return null
+    }
+
+    /** Партия (JSON) сообщениями чата; получатель видит карточку с кнопкой «Принять». null — отправлено. */
+    fun sendPacked(me: AppUser, peer: AppUser, json: String, title: String, count: Int): String? {
+        val chunks = pack(json).chunked(1700)
+        if (chunks.size > 20) return "Партия слишком большая для передачи"
+        val id = UUID.randomUUID().toString()
+        chunks.forEachIndexed { i, c ->
+            val head = "📦 Задача «Приём по имени»: ${title.take(60)} · позиций $count"
+            if (!Chat.send(me, peer, "$head\n#H:$id:${i + 1}/${chunks.size}:$c")) return "Чат не принял сообщение"
+        }
         return null
     }
 
