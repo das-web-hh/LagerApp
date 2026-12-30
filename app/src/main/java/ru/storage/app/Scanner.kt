@@ -84,7 +84,9 @@ private const val CONFIRM_WINDOW_MS = 3000L
 private const val REARM_MS = 600L
 
 /** Из результатов кадра берём только код, у которого сходится контрольная цифра (EAN/UPC), — ошибочные чтения отбрасываются. */
-private fun validValue(list: List<Barcode>): String? = list.firstOrNull { b ->
+private fun validValue(list: List<Barcode>, any: Boolean = false): String? = if (any) {
+    list.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf { v -> v.isNotEmpty() } }
+} else list.firstOrNull { b ->
     val v = b.rawValue?.trim()
     v != null && v.isNotEmpty() && (
         (b.format != Barcode.FORMAT_EAN_13 && b.format != Barcode.FORMAT_EAN_8 && b.format != Barcode.FORMAT_UPC_A) || gtinOk(v)
@@ -146,7 +148,9 @@ fun ScannerScreen(
     /** не null — полоса внизу экрана сканера (например, срок годности последнего товара) */
     bottomContent: (@Composable () -> Unit)? = null,
     /** false — код не сверяется с «Регистром» (когда сканируют в сам регистр) */
-    watchRegister: Boolean = true
+    watchRegister: Boolean = true,
+    /** true — без фильтра: все типы кодов, значение отдаётся как есть */
+    anyCode: Boolean = false
 ) {
     val context = LocalContext.current
     // каждый код с камеры сверяется с «Регистром», потом уходит в окно, открывшее сканер
@@ -241,7 +245,7 @@ fun ScannerScreen(
                     val preview = Preview.Builder().build()
                     preview.setSurfaceProvider(previewView.surfaceProvider)
 
-                    val codes = if (onlyQr) listOf(Barcode.FORMAT_QR_CODE) else prefs.formats.toList()
+                    val codes = if (onlyQr) listOf(Barcode.FORMAT_QR_CODE) else if (anyCode) emptyList() else prefs.formats.toList()
                     val options = BarcodeScannerOptions.Builder().apply {
                         if (codes.isEmpty()) setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
                         else setBarcodeFormats(codes.first(), *codes.drop(1).toIntArray())
@@ -266,7 +270,7 @@ fun ScannerScreen(
                                 val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
                                 scanner.process(image)
                                     .addOnSuccessListener { result ->
-                                        val value = validValue(result)
+                                        val value = validValue(result, anyCode)
                                         if (alive.get() && !done.get()) {
                                             val now = SystemClock.elapsedRealtime()
                                             if (value == null) {

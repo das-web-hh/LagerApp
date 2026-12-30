@@ -16,6 +16,9 @@ object ScanKinds {
     var mode by mutableIntStateOf(0)
     /** Проверять контрольную цифру (отсекает неверно считанные коды). */
     var checksum by mutableStateOf(false)
+    /** Фильтр кодов, уходящих на сайт (Настройки → Сканер). false — на сайт уходит любой код, как отсканирован. */
+    var siteFilter by mutableStateOf(true)
+        private set
     private var loaded = false
 
     private fun sp(ctx: Context) = ctx.applicationContext.getSharedPreferences("bluetooth", Context.MODE_PRIVATE)
@@ -26,10 +29,17 @@ object ScanKinds {
         val s = sp(ctx)
         mode = s.getInt("kindMode", 0).coerceIn(0, 2)
         checksum = s.getBoolean("kindChecksum", false)
+        siteFilter = s.getBoolean("siteFilter", true)
     }
 
     fun save(ctx: Context) {
         sp(ctx).edit().putInt("kindMode", mode).putBoolean("kindChecksum", checksum).apply()
+    }
+
+    fun switchSiteFilter(ctx: Context, on: Boolean) {
+        load(ctx)
+        siteFilter = on
+        sp(ctx).edit().putBoolean("siteFilter", on).apply()
     }
 
     /** Контрольная цифра EAN-13 / EAN-8 / UPC-A: вес 3 и 1 справа налево, начиная с цифры перед контрольной. */

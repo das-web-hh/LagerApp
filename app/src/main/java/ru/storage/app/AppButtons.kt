@@ -23,6 +23,8 @@ object AppButtons {
         AppButton("manual", "Приём товаров", BtnIcons.Receive, "sec", "Ручной", 0),
         AppButton("byname", "Приём по имени", BtnIcons.ByInvoice, "old", "По наименованию", 0,
             count = { AutoReceiveHolder.jobs.count { it.nameMode && !it.saved } }),
+        AppButton("scanlist", "Сканирование товаров", BtnIcons.Barcode, "old", "Сканирование товаров", 0,
+            count = { ScanListStore.lists.size }),
         AppButton("worktime", "Рабочее время", BtnIcons.Clock, "sec", "Рабочее время", 0),
         AppButton("orders", "Заказы", BtnIcons.Bag, "sec", "Заказы", 1),
         AppButton("notes", "Накладные", BtnIcons.Doc, "sec", "Накладные", 1),
@@ -68,6 +70,7 @@ object AppButtons {
 
     fun load(c: Context) {
         Waiting.load(c)
+        ScanListStore.load(c)
         if (loaded) return
         loaded = true
         try {

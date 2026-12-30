@@ -309,6 +309,10 @@ fun ReceiveScreen(prefs: Prefs, receiver: String, fromWork: Boolean = false) {
         NameReceiveHub(onBack = { mode = null })
         return
     }
+    if (current == "Сканирование товаров") {
+        ScanHubScreen { mode = null }
+        return
+    }
     if (current == "Приём B-Ware") {
         BWareReceiveScreen(receiver) { mode = null }
         return
@@ -442,12 +446,6 @@ fun NameReceiveHub(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val ctx = LocalContext.current
     var deleteJob by remember { mutableStateOf<AutoJob?>(null) }
-    var scanList by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    if (scanList) {
-        ScanListScreen { scanList = false }
-        return
-    }
-
     val excelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
         if (uris.isNotEmpty()) thread { uris.forEach { Incoming.accept(ctx, it, "name", open = uris.size == 1) } }
     }
@@ -495,10 +493,6 @@ fun NameReceiveHub(onBack: () -> Unit) {
                             "application/vnd.ms-excel.sheet.macroEnabled.12"
                         ))
                     }
-                )
-                DropdownMenuItem(
-                    text = { Text("Сканировать товары") },
-                    onClick = { addMenu = false; scanList = true }
                 )
                 DropdownMenuItem(
                     text = { Text("Сканировать документ") },

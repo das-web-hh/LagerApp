@@ -430,6 +430,21 @@ private fun ScannerSettings(prefs: Prefs, onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(16.dp))
+        Text("Сайт", style = MaterialTheme.typography.titleMedium)
+        remember { ScanKinds.load(ctx) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Фильтр кодов для сайта")
+                Text(
+                    if (ScanKinds.siteFilter) "Включён: на сайт идут только подходящие штрихкоды"
+                    else "Выключен: на сайт идёт любой код (и QR, и с буквами)",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(checked = ScanKinds.siteFilter, onCheckedChange = { ScanKinds.switchSiteFilter(ctx, it) })
+        }
+
+        Spacer(Modifier.height(16.dp))
         Text("Типы кодов", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(

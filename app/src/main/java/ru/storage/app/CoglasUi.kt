@@ -311,8 +311,10 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     LaunchedEffect(OrderRecv.scanReq) { if (OrderRecv.scanReq > 0) { scanFor = "recv"; OrderRecv.scanReq = 0 } }
     if (scanFor.isNotEmpty()) {
         val target = scanFor
+        ScanKinds.load(ctx)
         ScannerScreen(
             prefs = prefs,
+            anyCode = (target == "site" || target == "wl") && !ScanKinds.siteFilter,
             onResult = { code ->
                 scanFor = ""
                 CoglasWeb.scanClosed()
@@ -361,6 +363,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 }
             }
         }
+        BtScan.siteHandler = h
         BtScan.handler = h
         BtScan.lenient = true
         onDispose { if (BtScan.handler === h) { BtScan.handler = null; BtScan.lenient = false } }

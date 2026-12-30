@@ -65,6 +65,12 @@ object BtScan {
      */
     @Volatile var lenient = false
 
+    /** Обработчик окна сайта: по нему понятно, что код идёт на сайт, и можно ли отключить фильтр. */
+    @Volatile var siteHandler: ((String) -> Unit)? = null
+
+    /** Код идёт на сайт, а фильтр выключен в настройках: принимаем всё. */
+    private fun anyCode() = !testing && handler != null && handler === siteHandler && !ScanKinds.siteFilter
+
     /** На сайте открыта панель «Bereit zum scannen» окна подсчёта (сообщает страница). */
     @Volatile var palletPanel = false
 
@@ -93,7 +99,8 @@ object BtScan {
         val scanned = code.trim()
         if (scanned.isEmpty()) return
         // 2D-код GS1 превращаем в обычный штрихкод товара ещё до фильтра типов (в окне проверки виден исходный код)
-        val c = if (testing) scanned else Gs1.gtin(scanned) ?: scanned
+        val any = anyCode()
+        val c = if (testing || any) scanned else Gs1.gtin(scanned) ?: scanned
         // «Регистр» смотрит на код до фильтра типов (например, EAN-8 при режиме «Только EAN-13»)
         if (!testing) app?.let { Register.check(it, c) }
         // не те коды (QR сайтов, DataMatrix, Code 128 с буквами…) — молча пропускаем; в окне «Bluetooth» они видны с пометкой
@@ -101,7 +108,7 @@ object BtScan {
         // номер палеты: 4–7 цифр (например 02389) — принимается всегда, кроме окна проверки Bluetooth
         val palletLike = c.length in 4..7 && c.all { it in '0'..'9' }
         val forPanel = palletPanel && handler != null && !testing && c.length in 4..30 && c.all { it in '0'..'9' }
-        if (!forPanel && !ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
+        if (!any && !forPanel && !ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
             log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
             while (log.size > 30) log.removeAt(log.size - 1)
             version++
@@ -144,7 +151,7 @@ object BtScan {
         // сканер без Enter в конце: цифровой код из 6+ знаков, после которого 200 мс тишины, считаем завершённым
         val c = buf.toString()
         buf.setLength(0)
-        if (c.length >= 4 && (c.all { it.isDigit() } || Gs1.gtin(c) != null)) post(c)
+        if (c.isNotEmpty() && anyCode() || c.length >= 4 && (c.all { it.isDigit() } || Gs1.gtin(c) != null)) post(c)
     }
 
     private val seen = StringBuilder()
