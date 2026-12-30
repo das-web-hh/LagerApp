@@ -481,17 +481,32 @@ object CoglasWeb {
     var homeMode by mutableStateOf(false)
     var homeRunning by mutableStateOf(false)
 
-    /** «Домик»: пять раз «Назад» на сайте за 1,2 секунды (каждые 300 мс), потом снова обычная «→». */
+    /** «Домик»: «Назад» на сайте, пока не откроется главная (не больше 9 раз); не дошли — открываем главную напрямую. */
     fun homeFiveBack() {
         if (homeRunning) return
         homeRunning = true
-        for (i in 0 until 5) main.postDelayed({ runJs(SITE_BACK_JS) { } }, i * 300L)
-        main.postDelayed({
-            homeRunning = false
-            homeMode = false
-            MoveAll.visible = false
-        }, 1500L)
+        homeStep(0)
     }
+
+    private fun homeStep(n: Int) {
+        runJs(HOME_PAGE_JS) { at ->
+            if (at == "yes") { homeDone(); return@runJs }
+            if (n >= 9) { home(); homeDone(); return@runJs }
+            runJs(SITE_BACK_JS) { r ->
+                if (r == "clicked") main.postDelayed({ homeStep(n + 1) }, 400L)
+                else { home(); homeDone() }
+            }
+        }
+    }
+
+    private fun homeDone() {
+        homeRunning = false
+        homeMode = false
+        MoveAll.visible = false
+    }
+
+    /** Главная страница сайта: на экране сразу плитки «Kommissionierung», «Verladung», «Verpackung». */
+    private const val HOME_PAGE_JS = "(function(){var t=document.body.innerText||'';return /Kommissionierung|Комплектаци|Подбор/i.test(t)&&/Verladung|Погрузк/i.test(t)&&/Verpackung|Упаковк/i.test(t)?'yes':'no';})()"
 
     var dnOnPage by mutableStateOf(false)
     fun addDeliveryNote() {

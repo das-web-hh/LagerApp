@@ -1628,7 +1628,7 @@ private fun HomeArrow(modifier: Modifier = Modifier) {
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (CoglasWeb.homeRunning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Filled.Home, contentDescription = "Пять раз назад")
+            else Icon(Icons.Filled.Home, contentDescription = "На главную")
         }
     }
 }

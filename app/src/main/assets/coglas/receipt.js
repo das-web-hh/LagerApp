@@ -98,8 +98,12 @@
     window.__wmsAllowFocus = true;
     setting = true;
     try { sel.focus({ preventScroll: true }); } catch (x) {}
-    sel.value = opt.value;
+    try { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, opt.value); } catch (x) { sel.value = opt.value; }
+    opt.selected = true;
     fire(sel, ['input', 'change']);
+    // сайт мог не услышать обычное событие: сообщаем ещё и через его библиотеки
+    try { if (window.angular) window.angular.element(sel).triggerHandler('change'); } catch (x) {}
+    try { if (window.jQuery) window.jQuery(sel).trigger('change'); } catch (x) {}
     try { sel.blur(); } catch (x) {}
     setting = false;
     setTimeout(function(){ window.__wmsAllowFocus = false; }, 500);
@@ -359,7 +363,7 @@
   function pickStep(r, st, act){
     if (!r.unit) return false;
     var now = Date.now();
-    if (now < holdUntil) return true;
+    if (now < holdUntil || now < (window.__cgErfUntil || 0)) return true;
     if (now - st.at < 800) return true;           // ждём, пока сайт обновит строку
     var h = hand[r.key] || {};
     var cur = selText(r.unit);

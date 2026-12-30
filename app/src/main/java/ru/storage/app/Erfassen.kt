@@ -40,6 +40,7 @@ object Erfassen {
                 if (!ready) { CoglasWeb.siteToast("Не открылось «Erfassen». Код: $code"); return@launch }
                 // способ 1: как внешний сканер — сайт сам знает, куда поставить
                 delay(300)
+                js(w, "window.__cgErf.blur()")
                 type(w, code)
                 for (t in 0 until 8) {
                     delay(250)

@@ -78,7 +78,7 @@ object MoveAll {
         while (System.currentTimeMillis() - t0 < 180_000L) {
             delay(250)
             when (js("(window.__cgMove ? window.__cgMove('finish') : 'nohook')")) {
-                "ok" -> { fail(app, "«Umlagern» нажата — проверьте сообщение сайта."); return }
+                "ok" -> { CoglasWeb.homeMode = true; visible = false; fail(app, "«Umlagern» нажата — проверьте сообщение сайта."); return }
                 // форму закрыли (или страницу перезагрузили) — больше не ждём
                 "noform", "nohook" -> if (++noForm >= 8) return
                 else -> noForm = 0

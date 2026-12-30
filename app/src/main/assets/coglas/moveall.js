@@ -9,8 +9,8 @@
  * «Buchen» скрипт не нажимает.
  */
 (function(){
-  if (window.__cgMoveVer === 4) return;
-  window.__cgMoveVer = 4;
+  if (window.__cgMoveVer === 5) return;
+  window.__cgMoveVer = 5;
   var tappedAt = 0, tries = 0, shown = null, armed = null;
 
   function vis(e){ try { var r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; var cs = getComputedStyle(e); return cs.visibility !== 'hidden' && cs.display !== 'none'; } catch (x) { return false; } }
@@ -75,15 +75,20 @@
   window.__cgMove = function(step){
     try {
       if (step === 'pallet') {
+        // номер палеты — синяя ссылка: длинный NVE или короткий номер вида 04833
         var c = [].slice.call(document.querySelectorAll('a,span,td,div,b,label')).filter(function(e){
-          return vis(e) && e.children.length === 0 && /^\d{15,20}$/.test(String(e.textContent || '').trim()) && !e.closest('header,nav,.navbar,.topbar');
+          return vis(e) && e.children.length === 0 && /^\d{4,20}$/.test(String(e.textContent || '').trim()) && !e.closest('header,nav,.navbar,.topbar');
+        }).filter(function(e){
+          var a = e.closest('a') || e;
+          if (a.tagName === 'A') return true;
+          try { return getComputedStyle(a).cursor === 'pointer'; } catch (x) { return false; }
         });
-        for (var i = 0; i < c.length; i++) {
-          var a = c[i].closest('a') || c[i];
-          var pointer = a.tagName === 'A' || (function(){ try { return getComputedStyle(a).cursor === 'pointer'; } catch (x) { return false; } })();
-          if (pointer) { tap(a); return 'ok'; }
-        }
-        return 'wait';
+        if (!c.length) return 'wait';
+        // сначала длинный номер, затем с нулём впереди (04833), затем первый по порядку
+        var num = function(e){ return String(e.textContent || '').trim(); };
+        var best = c.filter(function(e){ return num(e).length >= 15; })[0] || c.filter(function(e){ return /^0\d{3,}$/.test(num(e)); })[0] || c[0];
+        tap(best.closest('a') || best);
+        return 'ok';
       }
       if (step === 'move') {
         var bs = [].slice.call(document.querySelectorAll('button,a.btn,[role=button]')).filter(function(b){ return vis(b) && !b.disabled && RX_MOVE.test(txt(b)); });

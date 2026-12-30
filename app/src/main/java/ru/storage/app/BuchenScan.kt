@@ -24,17 +24,20 @@ import kotlinx.coroutines.delay
 object BuchenScan {
     var open by mutableStateOf(false)
     var lastCode by mutableStateOf("")
+    var scans by mutableStateOf(0)
 
     fun scan(ctx: Context, code: String, external: Boolean) {
         lastCode = code.trim()
         val s = ManualHolder.today(ctx)
         s.receiver = Session.displayName
         s.counter.onScan(lastCode, external = external)
+        scans++
     }
 
     fun close() {
         open = false
         lastCode = ""
+        scans = 0
         ManualHolder.autoSave()
     }
 }
@@ -46,6 +49,12 @@ fun BuchenScanOverlay(onCamera: () -> Unit) {
     val counter = session.counter
     var query by remember { mutableStateOf("") }
     BackHandler { BuchenScan.close() }
+    // через 2 секунды после скана окно закрывается само; новый скан начинает отсчёт заново.
+    // Пока палета ждёт (20 с) или нужен ответ о повторной палете — не закрываем.
+    val waiting = counter.pallets.size + counter.repeatPallets.size
+    LaunchedEffect(BuchenScan.scans, waiting) {
+        if (BuchenScan.scans > 0 && waiting == 0) { delay(2000); BuchenScan.close() }
+    }
     LaunchedEffect(session.rows.size, counter.searching.size) { session.refreshPlans() }
     LaunchedEffect(counter.banner) { if (counter.banner != null) { delay(2500); counter.banner = null } }
     // затемнение забирает касания: пока окно открыто, сайт не нажимается

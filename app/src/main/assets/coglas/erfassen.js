@@ -43,6 +43,13 @@
     b.click();
   }
   window.__cgErfWindow = isWindow;
+  // Enter от сканера не должен «нажимать» кнопку под фокусом (из-за этого окно уходило на главную)
+  ['keydown', 'keypress', 'keyup'].forEach(function(t){
+    window.addEventListener(t, function(ev){
+      var el = ev.target;
+      if (ev.key === 'Enter' && !(el && /^(INPUT|TEXTAREA)$/.test(el.tagName)) && isWindow()) ev.preventDefault();
+    }, true);
+  });
   window.__cgErf = {
     open: function(code){
       if (window.__cgRecvActive || !isWindow()) return 'no';
@@ -55,14 +62,17 @@
       });
       cur = on >= 0 ? on : (free >= 0 ? free : b.length - 1);
       before = count(code);
+      window.__cgErfUntil = Date.now() + 12000;   // пока вводится код, «A / Typ» не заполняются
       if (!panel()) press(false);
       return 'ok';
     },
     ready: function(){ return panel() ? 'yes' : 'no'; },
+    blur: function(){ var a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); return 'ok'; },
     again: function(){ if (!panel()) press(true); return 'ok'; },
     done: function(code){
       if (count(code) <= before) return 'no';
       used[key(cur)] = true;
+      window.__cgErfUntil = 0;
       return 'yes';
     },
     manual: function(code){ return window.__cgPanelScan ? window.__cgPanelScan(code) : 'no'; }
