@@ -49,6 +49,9 @@ object ScanSession {
     private var lastClosed = ""
     private var lastClosedAt = 0L
 
+    /** Запись, в которой нажали «Провести» / Buchen: её подсчёт больше не откладывается ("" — такой нет). */
+    private var booked = ""
+
     /** Номер Lieferschein из формы создания → номер заказа. Сканы заказа переходят в эту накладную. */
     private val links = HashMap<String, String>()
 
@@ -107,8 +110,9 @@ object ScanSession {
             val ln = o.optJSONObject("links") ?: JSONObject()
             ln.keys().forEach { links[it] = ln.getString(it) }
             // приложение запустили заново: прошлый подсчёт откладываем, при входе в заказ спросим «Продолжить?»
+            booked = o.optString("booked")
             if (current.isNotEmpty()) {
-                if (items.isNotEmpty() || manual.isNotEmpty()) archive[current] = Saved(day, items.toList(), manual.toList())
+                if (current != booked && (items.isNotEmpty() || manual.isNotEmpty())) archive[current] = Saved(day, items.toList(), manual.toList())
                 items.clear()
                 manual.clear()
                 current = ""
@@ -122,7 +126,7 @@ object ScanSession {
         try {
             val ar = JSONObject()
             archive.forEach { (id, r) -> ar.put(id, JSONObject().put("day", r.day).put("items", toJson(r.items)).put("manual", JSONArray(r.manual))) }
-            val o = JSONObject().put("day", today()).put("current", current).put("items", toJson(items)).put("manual", JSONArray(manual.toList())).put("archive", ar)
+            val o = JSONObject().put("day", today()).put("current", current).put("booked", booked).put("items", toJson(items)).put("manual", JSONArray(manual.toList())).put("archive", ar)
                 .put("links", JSONObject(links as Map<*, *>)).put("names", JSONObject(names as Map<*, *>))
             file(ctx).writeText(o.toString(), Charsets.UTF_8)
         } catch (e: Exception) {
@@ -146,6 +150,7 @@ object ScanSession {
         load(ctx)
         if (id == current) return
         if (current.isNotEmpty()) close(ctx)
+        booked = ""
         archive.entries.removeAll { it.value.day != today() }
         current = id
         openedAt = System.currentTimeMillis()
@@ -186,7 +191,7 @@ object ScanSession {
         load(ctx)
         if (current.isEmpty()) return
         // на вопрос не ответили: старый отложенный подсчёт не затираем
-        if (resumeAsk == null && (items.isNotEmpty() || manual.isNotEmpty())) archive[current] = Saved(today(), items.toList(), manual.toList())
+        if (current != booked && resumeAsk == null && (items.isNotEmpty() || manual.isNotEmpty())) archive[current] = Saved(today(), items.toList(), manual.toList())
         lastClosed = current
         lastClosedAt = System.currentTimeMillis()
         current = ""
@@ -195,6 +200,35 @@ object ScanSession {
         ScanMarker.clear()
         reset()
         save(ctx)
+    }
+
+    /**
+     * Нажали «Провести» / Buchen: всё отсканированное по этой записи забывается — при следующем открытии вопроса
+     * «Продолжить подсчёт?» не будет. Пока окно открыто, числа на нём остаются (если сайт ответит ошибкой).
+     */
+    fun buchenPressed(ctx: Context) {
+        load(ctx)
+        if (current.isEmpty()) return
+        booked = current
+        archive.remove(current)
+        orderOf(current)?.let { archive.remove(it) }
+        links.remove(current)
+        resumeAsk = null
+        save(ctx)
+    }
+
+    /** Сайт подтвердил Buchen. Если уже открыта другая запись, её сканы не трогаем. */
+    fun posted(ctx: Context) {
+        load(ctx)
+        val rec = booked
+        booked = ""
+        if (rec.isNotEmpty() && current.isNotEmpty() && current != rec) {
+            archive.remove(rec)
+            save(ctx)
+        } else {
+            forgetAfterPost(ctx)
+            clear(ctx)
+        }
     }
 
     /** Ответ «Продолжить»: старые количества плюс то, что отсканировано уже после открытия. */
@@ -311,6 +345,7 @@ object ScanSession {
         val c = code.trim()
         if (c.isEmpty()) return
         load(ctx)
+        if (current == booked) booked = ""   // после Buchen снова сканируют (например, он не прошёл): считаем как обычно
         val i = items.indexOfFirst { it.code == c }
         val now = System.currentTimeMillis()
         if (i >= 0) items[i] = items[i].copy(count = items[i].count + 1, lastAt = now)

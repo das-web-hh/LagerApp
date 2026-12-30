@@ -4,6 +4,11 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -199,12 +204,36 @@ object PalletGuess {
     }
 }
 
+/** Та же палета второй раз за день. Нажатие мимо окна ничего не добавляет и не закрывает его. */
+@Composable
+private fun PalletRepeatDialog(c: ManualCounter, info: PalletInfo, plan: PalletPlan) {
+    AlertDialog(
+        onDismissRequest = { c.answerRepeat(null) },
+        properties = DialogProperties(dismissOnClickOutside = false),
+        title = { Text("Палета уже сканирована") },
+        text = {
+            Text(
+                "Палета ${info.code} сегодня уже добавлена. Добавить её содержимое ещё раз? Позиций на палете: ${info.lines.size}." +
+                    if (plan.add.isNotEmpty()) " С прошлого раза на ней появилось новое: ${plan.add.size}." else ""
+            )
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                Button(onClick = { c.answerRepeat(null) }) { Text("Не добавлять") }
+                if (plan.add.isNotEmpty()) TextButton(onClick = { c.answerRepeat(plan) }) { Text("Только новое") }
+                TextButton(onClick = { c.answerRepeat(PalletPlan(info.lines, plan.baseline, false, 1.0)) }) { Text("Добавить ещё раз") }
+            }
+        }
+    )
+}
+
 /**
  * Круг-таймер над списком: кольцо уходит против часовой стрелки за 20 секунд, в середине круглая кнопка «✕» (отмена).
  * Без текста. Работа с остальными сканами не останавливается; если палет несколько, показывается первая, рядом — число.
  */
 @Composable
 fun PalletPendingUi(c: ManualCounter) {
+    c.repeatPallets.firstOrNull()?.let { (info, plan) -> PalletRepeatDialog(c, info, plan) }
     val p = c.pallets.firstOrNull() ?: return
     var progress by remember(p) { mutableStateOf(1f) }
     LaunchedEffect(p) {

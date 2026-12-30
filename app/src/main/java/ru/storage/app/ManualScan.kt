@@ -73,6 +73,11 @@ class ManualCounter(
     /** Палеты, которые ждут 20 секунд (круг-таймер с отменой): потом их товары добавятся сами. */
     val pallets = mutableStateListOf<PendingPallet>()
 
+    /** Палеты, отсканированные сегодня повторно: ждут ответа «добавить ещё раз?». */
+    val repeatPallets = mutableStateListOf<Pair<PalletInfo, PalletPlan>>()
+    /** Коды, которые сейчас читаются с сайта: быстрый второй скан той же палеты не добавит её дважды. */
+    private val loadingPallets = HashSet<String>()
+
     /** Активная строка каждого товара (по штрих-коду): сюда идут сканы. */
     private val active = HashMap<String, ItemRow>()
 
@@ -180,7 +185,10 @@ class ManualCounter(
         if (known && quiet) { done?.invoke(false); return }   // номер набран руками: это код товара из каталога, не палета
         if (known) { newProduct(code, external); done?.invoke(true); return }
         if (pallets.any { it.info.code == code }) { show("Палета $code · уже ждёт", true); done?.invoke(true); return }
+        if (repeatPallets.any { it.first.code == code }) { done?.invoke(true); return }
+        if (!loadingPallets.add(code)) { done?.invoke(false); return }
         show("Палета $code …", true)
+        try {
         var info: PalletInfo? = null
         var err = ""
         ManualHolder.siteLock.withLock {
@@ -211,16 +219,22 @@ class ManualCounter(
         }
         handlePallet(inf)
         done?.invoke(true)
+        } finally { loadingPallets.remove(code) }
     }
 
     /** Палета прочитана: догадываемся, что в ней новое. Круг-таймер — только если есть прошлое состояние и оно частично совпало. */
     private fun handlePallet(info: PalletInfo) {
         val now = System.currentTimeMillis()
         val snap0 = PalletMemory.get(ctx, info.code)
-        // в этом приёме товаров этой палеты ещё не было (палету смотрели раньше или в другом сеансе) — берём всё, как в первый раз
-        val sessionHas = info.lines.any { l -> scans.any { e -> (l.gtin.isNotBlank() && sameBarcode(e.code, l.gtin)) || (l.article.isNotBlank() && e.article.trim().equals(l.article.trim(), true)) } }
-        val snap = if (snap0 != null && ScanLog.dayKey(snap0.t) == ScanLog.dayKey(now) && !sessionHas) null else snap0
-        val plan = PalletGuess.plan(info, snap, PalletMemory.others(ctx, info.code), now)
+        if (pallets.any { it.info.code == info.code } || repeatPallets.any { it.first.code == info.code }) return
+        val plan = PalletGuess.plan(info, snap0, PalletMemory.others(ctx, info.code), now)
+        // эту палету сегодня уже добавляли: по умолчанию — одна палета один раз в день, второй раз только по ответу человека
+        if (snap0 != null && ScanLog.dayKey(snap0.t) == ScanLog.dayKey(now)) {
+            repeatPallets.add(info to plan)
+            Haptics.pulse(ctx, Haptics.TAP)
+            ScanFeedback.beep(false)
+            return
+        }
         if (plan.add.isEmpty()) {
             PalletMemory.put(ctx, PalletSnap(info.code, now, info.arrival, plan.baseline))
             show("Палета ${info.code} · нового нет", true)
@@ -238,6 +252,12 @@ class ManualCounter(
         }
     }
 
+    /** Ответ на «Палета уже сканирована»: add = null — не добавлять. */
+    fun answerRepeat(add: PalletPlan?) {
+        val p = repeatPallets.removeFirstOrNull() ?: return
+        if (add != null) commitPallet(p.first, add) else show("Палета ${p.first.code} · не добавлена", true)
+    }
+
     /** Кнопка «✕» в круге: эта палета не добавляется и в память не попадает. */
     fun cancelPallet(p: PendingPallet) {
         p.job?.cancel()
@@ -247,6 +267,8 @@ class ManualCounter(
 
     /** Добавить товары палеты в список (одна строка на товар и срок), записать в журнал сканов и в память палет. */
     private fun commitPallet(info: PalletInfo, plan: PalletPlan) {
+        // сразу в память: повторный скан, пока товары добавляются, уже считается повторным
+        PalletMemory.put(ctx, PalletSnap(info.code, System.currentTimeMillis(), info.arrival, plan.baseline))
         scope.launch {
             val db = ProductDb.get(ctx)
             val hits = withContext(Dispatchers.IO) {
@@ -279,7 +301,6 @@ class ManualCounter(
                 scans.add(ScanEvent(now, l.gtin.ifBlank { info.code }, l.qty, name, article = article))
                 last = row
             }
-            PalletMemory.put(ctx, PalletSnap(info.code, now, info.arrival, plan.baseline))
             ManualHolder.syncSoon()
             Haptics.pulse(ctx, Haptics.TAP)
             ScanFeedback.beep(true)

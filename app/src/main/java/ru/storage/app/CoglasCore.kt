@@ -129,6 +129,13 @@ class CgBridge {
         main.post { CoglasWeb.onProcessed(doc, json) }
     }
 
+    /** Палец или кнопка «→» нажали «Провести» / Buchen (в любом окне, до ответа сайта). */
+    @JavascriptInterface
+    fun buchenPressed() {
+        if (quiet) return
+        main.post { CoglasWeb.onBuchenPressed() }
+    }
+
     /** Нажата кнопка «Провести» / Buchen: запоминаем количество товаров. */
     @JavascriptInterface
     fun buchenClick(rows: Int) {
@@ -1036,6 +1043,8 @@ object CoglasWeb {
 
     fun onBuchenClick(rows: Int) { try { BuchenLog.snapshot(appCtx, rows) } catch (e: Exception) { } }
 
+    fun onBuchenPressed() { appCtx?.let { try { ScanSession.buchenPressed(it) } catch (e: Exception) { } } }
+
     fun onNewNote(order: String, note: String) {
         appCtx?.let { ScanSession.link(it, order, note) }
     }
@@ -1078,7 +1087,7 @@ object CoglasWeb {
         MoveAll.visible = true   // после «Buchen» появляется плавающая кнопка «Переместить всё»
         try { BuchenLog.posted(c, text) } catch (e: Exception) { }
         // партия закрыта и тогда, когда вспомогательные уведомления выключены
-        try { ScanSession.forgetAfterPost(c); ScanSession.clear(c) } catch (e: Exception) { }
+        try { ScanSession.posted(c) } catch (e: Exception) { }
         try { MissingBarcodes.endSession(c) } catch (e: Exception) { }
     }
 

@@ -2744,6 +2744,7 @@
       }
       // «Провести» / Buchen: запоминаем, сколько позиций на странице (приложение дополнит своими цифрами)
       if (/(^|\s)(buchen|провести|проводить)(\s|$|\()/i.test(t)) {
+        try { window.WmsBridge.buchenPressed(); } catch (x) {}
         collect();
         if (Object.keys(colors).length) {   // окно с палетами: запись только после смены цвета
           var d = /EB\d{7}/.exec(docNo());
