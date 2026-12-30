@@ -477,6 +477,22 @@ object CoglasWeb {
         }
     }
 
+    /** После «Buchen»: на месте «→» стоит «домик», а кнопка «Переместить всё» видна. */
+    var homeMode by mutableStateOf(false)
+    var homeRunning by mutableStateOf(false)
+
+    /** «Домик»: пять раз «Назад» на сайте за 1,2 секунды (каждые 300 мс), потом снова обычная «→». */
+    fun homeFiveBack() {
+        if (homeRunning) return
+        homeRunning = true
+        for (i in 0 until 5) main.postDelayed({ runJs(SITE_BACK_JS) { } }, i * 300L)
+        main.postDelayed({
+            homeRunning = false
+            homeMode = false
+            MoveAll.visible = false
+        }, 1500L)
+    }
+
     var dnOnPage by mutableStateOf(false)
     fun addDeliveryNote() {
         // пока отметки на паузе, дальше не идём: часть позиций ещё не отмечена
@@ -865,6 +881,12 @@ object CoglasWeb {
      * Выключены уведомления — каждый скан уходит на сайт, ничего не запоминается.
      */
     fun deliverScan(code: String) {
+        // автоматика ждёт код палеты — её путь; иначе окно «Vereinnahmung» принимает код через «Erfassen»
+        if (OrderRecv.expectsPalletCode()) deliverScanUsual(code)
+        else main.post { Erfassen.scan(web, code.trim()) { deliverScanUsual(code) } }
+    }
+
+    private fun deliverScanUsual(code: String) {
         main.post { OrderScan.hideBig() }   // следующий код: прежнее число убираем сразу
         // идёт ввод штрихкода палеты в окне «Оприходование»: код не товар, в сеанс сканов и «ненайденные» не пишем,
         // повторный ввод того же кода тоже уходит на сайт. Проверяем сразу: после этого вызов afterSiteScan сбросит ожидание.
@@ -962,8 +984,12 @@ object CoglasWeb {
     /** Код с внешнего сканера: если на окне подсчёта ждёт панель «Bereit zum scannen», вводим в неё; иначе обычный путь. */
     fun deliverExternal(code: String) {
         val clean = code.trim()
-        runJs("window.__cgPanelScan ? window.__cgPanelScan(" + JSONObject.quote(clean) + ") : 'no'") { r ->
-            if (r != "ok") deliverScan(clean)
+        main.post {
+            Erfassen.scan(web, clean) {
+                runJs("window.__cgPanelScan ? window.__cgPanelScan(" + JSONObject.quote(clean) + ") : 'no'") { r ->
+                    if (r != "ok") deliverScanUsual(clean)
+                }
+            }
         }
     }
 
@@ -1043,7 +1069,12 @@ object CoglasWeb {
 
     fun onBuchenClick(rows: Int) { try { BuchenLog.snapshot(appCtx, rows) } catch (e: Exception) { } }
 
-    fun onBuchenPressed() { appCtx?.let { try { ScanSession.buchenPressed(it) } catch (e: Exception) { } } }
+    fun onBuchenPressed() {
+        homeMode = true
+        MoveAll.visible = true
+        BuchenScan.open = true
+        appCtx?.let { try { ScanSession.buchenPressed(it) } catch (e: Exception) { } }
+    }
 
     fun onNewNote(order: String, note: String) {
         appCtx?.let { ScanSession.link(it, order, note) }
@@ -1084,7 +1115,7 @@ object CoglasWeb {
 
     fun onPosted(text: String) {
         val c = appCtx ?: return
-        MoveAll.visible = true   // после «Buchen» появляется плавающая кнопка «Переместить всё»
+        if (homeMode) MoveAll.visible = true   // «домик» уже нажали — «Переместить всё» заново не показываем
         try { BuchenLog.posted(c, text) } catch (e: Exception) { }
         // партия закрыта и тогда, когда вспомогательные уведомления выключены
         try { ScanSession.posted(c) } catch (e: Exception) { }
@@ -1177,7 +1208,7 @@ object CoglasWeb {
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
         // sitesearch.js: поисковик сайта на самом верху (кроме заказов и накладных).
         // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "rowtap.js") + "\n" + asset(app, "uncheck.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "fit.js")
+        script = asset(app, "hook.js") + "\n" + asset(app, "rowtap.js") + "\n" + asset(app, "uncheck.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "erfassen.js") + "\n" + asset(app, "fit.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),

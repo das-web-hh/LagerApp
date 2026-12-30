@@ -102,7 +102,7 @@
   }
   var told = false;
   setInterval(function(){
-    var on = palletPanel();
+    var on = palletPanel() || !!(window.__cgErfWindow && window.__cgErfWindow());
     if (on !== told) { told = on; try { window.WmsBridge.codePanel(on); } catch (x) {} }
   }, 500);
   // касание значка «как пальцем»

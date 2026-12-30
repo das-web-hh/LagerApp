@@ -1,0 +1,89 @@
+package ru.storage.app
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+
+/**
+ * Мини-окно сканера после «Buchen»: поверх сайта, без списка.
+ * Всё отсканированное (камера, внешний сканер, номер вручную) идёт в сегодняшний «Приём товаров».
+ */
+object BuchenScan {
+    var open by mutableStateOf(false)
+    var lastCode by mutableStateOf("")
+
+    fun scan(ctx: Context, code: String, external: Boolean) {
+        lastCode = code.trim()
+        val s = ManualHolder.today(ctx)
+        s.receiver = Session.displayName
+        s.counter.onScan(lastCode, external = external)
+    }
+
+    fun close() {
+        open = false
+        lastCode = ""
+        ManualHolder.autoSave()
+    }
+}
+
+@Composable
+fun BuchenScanOverlay(onCamera: () -> Unit) {
+    val ctx = LocalContext.current
+    val session = remember { ManualHolder.today(ctx) }
+    val counter = session.counter
+    var query by remember { mutableStateOf("") }
+    BackHandler { BuchenScan.close() }
+    LaunchedEffect(session.rows.size, counter.searching.size) { session.refreshPlans() }
+    LaunchedEffect(counter.banner) { if (counter.banner != null) { delay(2500); counter.banner = null } }
+    // затемнение забирает касания: пока окно открыто, сайт не нажимается
+    Box(
+        Modifier.fillMaxSize().background(Color(0x66000000))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+    ) {
+        Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(10.dp)) {
+            Surface(shape = RoundedCornerShape(18.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Приём · сегодня · позиций ${session.rows.size}", style = MaterialTheme.typography.titleMedium)
+                    SearchBar(
+                        query = query,
+                        onChange = { query = it },
+                        onScan = onCamera,
+                        placeholder = BuchenScan.lastCode.ifEmpty { "Палета или штрих-код" },
+                        onSubmit = {
+                            if (query.isNotBlank()) { BuchenScan.scan(ctx, query, external = false); query = "" }
+                        }
+                    )
+                    Button(onClick = onCamera, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Сканировать") }
+                    OutlinedButton(onClick = { BuchenScan.close() }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
+                }
+            }
+            counter.banner?.let { (text, ok) ->
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = if (ok) Color(0xFF2E7D32) else Color(0xFFC62828),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        (if (ok) "✓ " else "✕ ") + text, color = Color.White, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+    }
+    PalletPendingUi(counter)
+}

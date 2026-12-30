@@ -255,6 +255,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
         st.active = true
         onDispose {
             st.active = false
+            BuchenScan.open = false
             CoglasWeb.landscape = false
             CoglasAuto.close()
             CoglasWeb.onSiteScan = null
@@ -318,7 +319,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
             onResult = { code ->
                 scanFor = ""
                 CoglasWeb.scanClosed()
-                if (target == "site") {
+                if (target == "buchen") {
+                    BuchenScan.scan(ctx, code, external = false)
+                } else if (target == "site") {
                     st.tab = 1
                     CoglasWeb.deliverScan(code)
                     try { OrderRecv.afterSiteScan(ctx, code) } catch (e: Exception) { }
@@ -352,7 +355,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     DisposableEffect(extOn, mode) {
         if (!extOn) return@DisposableEffect onDispose { }
         val h: (String) -> Unit = { code ->
-            if (scanFor.isEmpty()) {
+            if (BuchenScan.open && st.tab == 1) {
+                BuchenScan.scan(ctx, code, external = true)
+            } else if (scanFor.isEmpty()) {
                 if (isList) {
                     val wd = WorkLists.st(mode).detail
                     if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
@@ -566,19 +571,19 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 // плавающие стрелки выключены: кнопка пропущенных внизу слева
                 SkippedButton(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 16.dp))
                 // и «→» для «Buchen» внизу справа (выше запасной кнопки «Скан», если она есть)
-                if (CoglasWeb.buchenOnPage || CoglasWeb.dnOnPage) {
+                if (CoglasWeb.buchenOnPage || CoglasWeb.dnOnPage || CoglasWeb.homeMode) {
                     val scanBelow = !landscape && !CoglasWeb.siteBar
                     Row(
                         Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (scanBelow) 72.dp else 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (CoglasWeb.buchenOnPage) BuchenArrow()
+                        if (CoglasWeb.homeMode) HomeArrow() else if (CoglasWeb.buchenOnPage) BuchenArrow()
                         if (CoglasWeb.dnOnPage) SiteArrow()
                     }
                 }
             }
 
-            if (tab == 1 && !CoglasWeb.fabs && MoveAll.visible && CoglasWeb.buchenOnPage && CoglasWeb.loadError.isEmpty()) {
+            if (tab == 1 && !CoglasWeb.fabs && MoveAll.visible && (CoglasWeb.buchenOnPage || CoglasWeb.homeMode) && CoglasWeb.loadError.isEmpty()) {
                 MoveAllFab(Modifier.align(Alignment.TopEnd))
             }
 
@@ -602,6 +607,9 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                     Button(onClick = { CoglasWeb.reload() }) { Text("Повторить") }
                 }
             }
+
+            // мини-окно сканера после «Buchen»: поверх сайта
+            if (tab == 1 && BuchenScan.open) BuchenScanOverlay(onCamera = { scanFor = "buchen" })
 
             if (tab == 1 && CoglasAuto.visible) {
                 CoglasAutoBanner(Modifier.align(Alignment.BottomCenter))
@@ -1562,6 +1570,7 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
         // ещё одна «→» — на окне с кнопкой «Buchen»
         val dn = CoglasWeb.dnOnPage
         val buchen = CoglasWeb.buchenOnPage
+        val homeMode = CoglasWeb.homeMode
         // места постоянные: «←», оранжевая «Скан», «→». Стрелки появляются и пропадают, ничего не сдвигая.
         val next: @Composable (Modifier) -> Unit = { drag ->
             Box(Modifier.size(48.dp)) {
@@ -1576,14 +1585,15 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
             }
             // вторая «→» (когда нужны обе) встаёт над первой
             Box(Modifier.size(48.dp)) {
-                if (buchen) BuchenArrow()
-                if (dn) SiteArrow(if (buchen) Modifier.offset(y = (-56).dp) else Modifier)
+                // после «Buchen» на этом месте «домик»
+                if (homeMode) HomeArrow() else if (buchen) BuchenArrow()
+                if (dn) SiteArrow(if (buchen || homeMode) Modifier.offset(y = (-56).dp) else Modifier)
                 // действия на странице нет: «→» возвращает в окно, закрытое «←»; некуда — серая
-                if (!dn && !buchen) ForwardArrow()
+                if (!dn && !buchen && !homeMode) ForwardArrow()
             }
         }
         // «Переместить всё»: постоянное место над «←» и «Скан», правая колонка остаётся для стрелок
-        val above: (@Composable () -> Unit)? = if (MoveAll.visible && buchen) ({
+        val above: (@Composable () -> Unit)? = if (MoveAll.visible && (buchen || homeMode)) ({
             Surface(
                 onClick = { MoveAll.start(ctx) },
                 modifier = Modifier.size(width = 104.dp, height = 48.dp),
@@ -1600,6 +1610,25 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
         val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
         DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, above = above, onLongClick = onBackLong) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+        }
+    }
+}
+
+/** «Домик» после «Buchen»: пять раз «Назад» на сайте, потом на этом месте снова «→». */
+@Composable
+private fun HomeArrow(modifier: Modifier = Modifier) {
+    Surface(
+        onClick = { CoglasWeb.homeFiveBack() },
+        enabled = !CoglasWeb.homeRunning,
+        modifier = modifier.size(48.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 6.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (CoglasWeb.homeRunning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else Icon(Icons.Filled.Home, contentDescription = "Пять раз назад")
         }
     }
 }
