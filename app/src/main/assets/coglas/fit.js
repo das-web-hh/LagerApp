@@ -34,7 +34,8 @@
     function pick(rx){
       return b.filter(function(e){
         var t = (source(e) + ' ' + (e.value || '')).trim();
-        return rx.test(t) && !/\(pos/i.test(t);
+        // «…mit offener Bestellmenge hinzufügen» — это кнопки заказа, а не формы
+        return rx.test(t) && !/\(pos|offener bestellmenge|open order|открыт|остав/i.test(t);
       }).pop() || null;
     }
     return pick(/(lieferschein|delivery note|накладн).*(hinzufügen|add|добав)|(add|добавить).*(delivery note|накладн)/i)
@@ -70,7 +71,8 @@
   }
   var pressedAt = 0;
   window.__cgAddDn = function(){
-    var f = formButton(), v = f ? null : proc(), e = f || v || find() || manual();
+    // на странице заказа нажимаем только «… hinzufügen (Pos)»
+    var d = find(), f = d ? null : formButton(), v = d || f ? null : proc(), e = d || f || v || manual();
     if (!e || e.disabled || /(^|\s)disabled(\s|$)/.test(String(e.className))) return;
     // двойное нажатие на форме не должно создать две накладные
     if (f) {

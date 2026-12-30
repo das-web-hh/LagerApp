@@ -109,6 +109,20 @@
     setTimeout(function(){ window.__wmsAllowFocus = false; }, 500);
   }
 
+  // «Typ» выбираем как человек: касание по списку, затем по нужной строке (до 3 раз, потом прежним способом)
+  var pickUntil = 0;
+  function tapType(sel, opt, st){
+    if ((st.taps || 0) >= 3 || !window.WmsBridge || !window.WmsBridge.pickSelect) { setSelect(sel, opt); return; }
+    st.taps = (st.taps || 0) + 1;
+    pickUntil = Date.now() + 3000;
+    try { sel.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (x) {}
+    setTimeout(function(){
+      var b = sel.getBoundingClientRect(), ok = false, vv = window.visualViewport;
+      try { ok = window.WmsBridge.pickSelect(b.left + b.width / 2 - (vv ? vv.offsetLeft : 0), b.top + b.height / 2 - (vv ? vv.offsetTop : 0), vv ? vv.width : window.innerWidth, String(opt.text).trim()); } catch (x) {}
+      if (!ok) setSelect(sel, opt);
+    }, 300);
+  }
+
   // одно нажатие на пустое место страницы: поле теряет фокус, сайт сохраняет число
   function tapEmpty(){
     var el = document.getElementById('page-wrapper') || document.body;
@@ -337,15 +351,18 @@
   var holdUntil = 0;
   ['pointerdown', 'touchstart', 'mousedown', 'focusin'].forEach(function(t){
     document.addEventListener(t, function(e){
-      if (!setting && e.isTrusted && e.target && e.target.tagName === 'SELECT') holdUntil = Date.now() + 8000;
+      if (Date.now() > pickUntil && !setting && e.isTrusted && e.target && e.target.tagName === 'SELECT') holdUntil = Date.now() + 8000;
     }, true);
   });
   ['input', 'change'].forEach(function(t){
     document.addEventListener(t, function(e){
-      if (!e.isTrusted || !e.target || e.target.tagName !== 'SELECT') return;
+      if (Date.now() < pickUntil || !e.isTrusted || !e.target || e.target.tagName !== 'SELECT') return;
       holdUntil = Date.now() + 1000;
       var hit = rowOfSelect(e.target);
-      if (!hit) return;
+      if (!hit) {
+        if (pickOption(e.target, RX_EURO) && !RX_PH.test(selText(e.target))) saveLastType(selText(e.target));
+        return;
+      }
       var h = hand[hit.r.key] || (hand[hit.r.key] = {});
       h[hit.field] = selText(e.target);
       if (hit.field === 'type' && !RX_PH.test(h.type)) saveLastType(h.type);
@@ -402,8 +419,9 @@
     }
     if (!act.left) return true;
     if (st.setT) careful = true;
-    act.left--; st.setT = true; st.typeTries++; st.at = now;
-    setSelect(r.type, to);
+    act.left--; st.setT = true; st.typeTries++; st.at = now + 2500;   // список открывается и закрывается не мгновенно
+    holdUntil = now + 2500;
+    tapType(r.type, to, st);
     return true;
   }
 
@@ -818,7 +836,7 @@
   function isOn(cb){ return cb.tagName === 'INPUT' ? !!cb.checked : cb.getAttribute('aria-checked') === 'true'; }
   function tell(msg){ try { window.WmsBridge.toast(msg); } catch (x) {} }
   // стрелка «→» приложения нажимает «Lieferschein hinzufügen» за человека — дальше всё так же, как после пальца
-  window.__cgArmOpenManual = function(){ setPending({ at: Date.now(), seen: 0 }); };
+  window.__cgArmOpenManual = function(){ setPending({ at: Date.now(), seen: 0, arrow: 1 }); };
 
   document.addEventListener('click', function(ev){
     if (!ev.isTrusted) return;   // нажатия самой автоматики приложения не считаются
@@ -849,6 +867,8 @@
     loadCounts();
     var rows = posRows();
     var want = rows.filter(function(r){ var e = !r.done && entryFor(r); return !!e && e.count > 0; });
+    // стрелка «→»: посчитанных нет — после ожидания отмечаем все невыполненные и идём дальше
+    if (!want.length && p.arrow && p.seen >= 6) want = rows.filter(function(r){ return !r.done; });
     if (!want.length) {
       // список и сканы накладной подгружаются не сразу
       if (p.seen < 10) { setPending(p); return true; }

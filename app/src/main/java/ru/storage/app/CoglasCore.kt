@@ -100,6 +100,15 @@ class CgBridge {
     @JavascriptInterface
     fun realTap(x: Double, y: Double, innerWidth: Double): Boolean = CoglasWeb.realTapOn(quiet, x, y, innerWidth)
 
+    /** Открыть список сайта касанием и нажать в нём строку text. false — так не получится (старый Android, фоновая вкладка). */
+    @JavascriptInterface
+    fun pickSelect(x: Double, y: Double, innerWidth: Double, text: String): Boolean {
+        if (quiet || android.os.Build.VERSION.SDK_INT < 29) return false
+        if (!CoglasWeb.realTapOn(false, x, y, innerWidth)) return false
+        SelectPick.choose(text)
+        return true
+    }
+
     /** Вспомогательные уведомления приложения включены: false — сообщения сайта показываются как на самом сайте. */
     @JavascriptInterface
     fun noticesOn(): Boolean = noticesNative
@@ -1223,7 +1232,7 @@ object CoglasWeb {
         // pin.js только закрепляет её наверху на вертикальном экране; на горизонтальном она уезжает вместе со страницей.
         // sitesearch.js: поисковик сайта на самом верху (кроме заказов и накладных).
         // scanbtn.js добавляет в шапку сайта жёлто-оранжевую кнопку «Скан» (вертикальный экран); плавающая «Скан» остаётся в ландшафте и когда шапки нет (siteBar = false).
-        script = asset(app, "hook.js") + "\n" + asset(app, "rowtap.js") + "\n" + asset(app, "uncheck.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "erfassen.js") + "\n" + asset(app, "fit.js")
+        script = asset(app, "hook.js") + "\n" + asset(app, "rowtap.js") + "\n" + asset(app, "uncheck.js") + "\n" + asset(app, "sitesearch.js") + "\n" + asset(app, "receipt.js") + "\n" + asset(app, "app.js").replace("__DICT__", dict) + "\n" + asset(app, "unload.js") + "\n" + asset(app, "scanctx.js") + "\n" + asset(app, "erfassen.js") + "\n" + asset(app, "shelf.js") + "\n" + asset(app, "fit.js")
 
         val w = WebView(MutableContextWrapper(ctx))
         // ВАЖНО: без match_parent WebView внутри Compose считает свою высоту «по содержимому» (0),
