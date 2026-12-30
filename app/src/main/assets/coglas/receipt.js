@@ -673,7 +673,7 @@
       var b = e.target && e.target.closest && e.target.closest('button,a.btn,[role=button],input[type=submit]');
       if (!b || !/verarbeiten|обработать|buchen|провести/.test(txt(b) || norm(b.value))) return;
       loadCounts();
-      var wrong = rowStates(setKeys(collectRows())).filter(function(x){ return x.k === 'bad' || x.k === 'wait' || (x.k === 'none' && !byHand(x.r.qty)); });
+      var wrong = rowStates(setKeys(collectRows())).filter(function(x){ return x.k === 'bad' || x.k === 'wait' || (x.k === 'none' && !byHand(x.r.qty) && qtyOf(x.r.qty) !== 1); });   // не сканирован, но на сайте 1 шт. — не спрашиваем
       if (!wrong.length) return;
       e.preventDefault(); e.stopImmediatePropagation();
       stopDialog(wrong, function(){ passing = true; try { b.click(); } finally { passing = false; } });
