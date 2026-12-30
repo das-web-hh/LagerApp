@@ -149,6 +149,16 @@ class CgBridge {
         main.post { CoglasWeb.onRecord(id) }
     }
 
+    /** Тип упаковки, выбранный человеком в окне «Оприходование» последним ("" — ещё не выбирали, ставится EURO). */
+    @JavascriptInterface
+    fun lastType(): String = CoglasWeb.lastType()
+
+    @JavascriptInterface
+    fun saveLastType(type: String) {
+        if (quiet) return
+        CoglasWeb.saveLastType(type)
+    }
+
     /** Страницу только что обновили долгим нажатием «←»: receipt.js возвращает введённое. */
     @JavascriptInterface
     fun restoring(): Boolean = !quiet && System.currentTimeMillis() < CoglasWeb.restoreUntil
@@ -416,6 +426,10 @@ object CoglasWeb {
     val bridge = CgBridge()
     private var web: WebView? = null
     private var appCtx: Context? = null
+
+    private fun typePrefs() = appCtx?.getSharedPreferences("coglas_type", Context.MODE_PRIVATE)
+    fun lastType(): String = typePrefs()?.getString("last", "") ?: ""
+    fun saveLastType(type: String) { typePrefs()?.edit()?.putString("last", type.take(80))?.apply() }
     private var script = ""
     private var docStart = false
     private val main = Handler(Looper.getMainLooper())

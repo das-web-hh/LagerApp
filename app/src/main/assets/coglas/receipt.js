@@ -1,7 +1,8 @@
 /*
  * Окно «Оприходование» (позиции с количеством, сроком годности, грузовой единицей и типом).
  * Когда окно открылось, в каждой строке:
- *  - сначала «Грузовая единица» ставится на A («A (neu)»), затем «Тип» — на EURO (работает и на немецком, и на русском сайте);
+ *  - сначала «Грузовая единица» ставится на A («A (neu)»), затем «Тип» — на тот, что человек выбирал в прошлый раз
+ *    (ещё не выбирал — на EURO); работает и на немецком, и на русском сайте;
  *  - количество = сколько раз товар отсканировали в этой партии (по артикулу строки): число вписывается в поле,
  *    потом одно нажатие на пустое место страницы, чтобы сайт сам сохранил цифру; если не вышло — кнопки «+» / «−».
  * Срок годности (MHD) и остальные кнопки (Разделить, Ввод и т.д.) НЕ трогаются.
@@ -95,8 +96,12 @@
   function setSelect(sel, opt){
     if (sel.value === opt.value) return;
     window.__wmsAllowFocus = true;
+    setting = true;
+    try { sel.focus({ preventScroll: true }); } catch (x) {}
     sel.value = opt.value;
     fire(sel, ['input', 'change']);
+    try { sel.blur(); } catch (x) {}
+    setting = false;
     setTimeout(function(){ window.__wmsAllowFocus = false; }, 500);
   }
 
@@ -311,11 +316,24 @@
     }
     return null;
   }
+  // Тип по умолчанию — последний выбранный человеком (хранит приложение), пока не выбирал — EURO.
+  // У строки он берётся один раз, когда окно открылось: выбор в одной строке не переделывает уже заполненные соседние.
+  function lastType(){ try { return norm(window.WmsBridge.lastType()); } catch (x) { return ''; } }
+  function saveLastType(t){ try { window.WmsBridge.saveLastType(t); } catch (x) {} }
+  function defOf(r){ var s = states[r.key]; return (s && s.def) || ''; }
+  // какой вариант списка ставить самим; если запомненного типа в этом списке нет — EURO
+  function defOption(r){ var d = defOf(r); return (d && exact(r.type, d)) || pickOption(r.type, RX_EURO); }
+  function isDef(r){
+    var t = selText(r.type), d = defOf(r);
+    return d && exact(r.type, d) ? t === d : RX_EURO.test(t);
+  }
+  function typeName(r){ var o = r.type && defOption(r); return o ? String(o.text).trim() : 'EURO'; }
+  var setting = false;        // список меняет само приложение: это не нажатие человека
   // пока человек открыл список и выбирает, приложение в эту строку не вмешивается
   var holdUntil = 0;
   ['pointerdown', 'touchstart', 'mousedown', 'focusin'].forEach(function(t){
     document.addEventListener(t, function(e){
-      if (e.isTrusted && e.target && e.target.tagName === 'SELECT') holdUntil = Date.now() + 8000;
+      if (!setting && e.isTrusted && e.target && e.target.tagName === 'SELECT') holdUntil = Date.now() + 8000;
     }, true);
   });
   ['input', 'change'].forEach(function(t){
@@ -326,6 +344,7 @@
       if (!hit) return;
       var h = hand[hit.r.key] || (hand[hit.r.key] = {});
       h[hit.field] = selText(e.target);
+      if (hit.field === 'type' && !RX_PH.test(h.type)) saveLastType(h.type);
       states[hit.r.key] = null;
     }, true);
   });
@@ -361,7 +380,7 @@
     }
     if (!r.type) return false;
     if (h.type !== undefined && RX_PH.test(h.type)) return false;
-    var ok = function(){ var t = selText(r.type); return h.type !== undefined ? t === h.type : RX_EURO.test(t); };
+    var ok = function(){ var t = selText(r.type); return h.type !== undefined ? t === h.type : isDef(r); };
     if (r.type.disabled) {
       // заблокированное «EURO» ещё не значит, что выбрано: сайт может открыть поле пустым. Ждём до ~8 с
       st.stable = 0;
@@ -371,7 +390,7 @@
     st.off = 0;
     if (ok()) return ++st.stable < 3;
     st.stable = 0;
-    var to = h.type !== undefined ? exact(r.type, h.type) : pickOption(r.type, RX_EURO);
+    var to = h.type !== undefined ? exact(r.type, h.type) : defOption(r);
     if (!to) return ++st.wait < 45;
     if (st.typeTries >= 10) {                     // сайт упорно очищает «Typ»: пауза и снова, насовсем не бросаем
       if (now - st.at < 15000) return false;
@@ -464,7 +483,7 @@
     return sec < 60 ? 'Осталось примерно ' + Math.max(5, Math.ceil(sec / 5) * 5) + ' сек.' : 'Осталось примерно ' + Math.ceil(sec / 60) + ' мин.';
   }
   // ok — строки, где всё стоит; settled — из них уже перепроверенные; working — приложение ещё что-то делает
-  function showProg(total, ok, settled, working, why){
+  function showProg(total, ok, settled, working, why, type){
     var now = Date.now(), failed = total - ok;
     if (prog && prog.phase === 'done') {
       // после сообщения показываем ход снова только если появились новые незаполненные строки
@@ -478,7 +497,7 @@
     if (working) {
       prog.pct = Math.max(prog.pct, Math.min(99, Math.floor(settled * 100 / total)));
       var made = settled - prog.ok0;
-      paint(prog.pct, '#0099d0', prog.pct + '%', 'Заполняю A / EURO…',
+      paint(prog.pct, '#0099d0', prog.pct + '%', 'Заполняю A / ' + type + '…',
         'Готово ' + settled + ' из ' + total + '. ' + (made > 0 ? timeLeft((total - settled) * (now - prog.t0) / made / 1000) : 'Считаю время…'), false);
       return;
     }
@@ -486,7 +505,7 @@
     progBox().style.display = '';
     if (failed) paint(Math.floor(ok * 100 / total), '#f5a623', '!', 'Закончено, но не всё',
       'Заполнено ' + ok + ' из ' + total + '. Проверьте вручную: ' + failed + '. ' + (why || ''), true);
-    else paint(100, '#2e9e44', '\u2713', 'Готово!', 'A / EURO заполнены: ' + total + '. Количество из сканов: ' + scanned + ' из ' + total + '.', true);
+    else paint(100, '#2e9e44', '\u2713', 'Готово!', 'A / ' + type + ' заполнены: ' + total + '. Количество из сканов: ' + scanned + ' из ' + total + '.', true);
   }
   // что сейчас стоит в строке: то ли это, что должно быть
   function selectsOk(r){
@@ -494,7 +513,7 @@
     if (h.unit !== undefined ? !(RX_PH.test(h.unit) || u === h.unit) : !(RX_A.test(u) || (r.split && !RX_PH.test(u)))) return false;
     if (!r.type) return true;
     var t = selText(r.type);
-    return h.type !== undefined ? (RX_PH.test(h.type) || t === h.type) : RX_EURO.test(t);
+    return h.type !== undefined ? (RX_PH.test(h.type) || t === h.type) : isDef(r);
   }
 
   // ---- значок у каждого «Menge», счётчик внизу и проверка перед проведением ----
@@ -706,7 +725,7 @@
       var one = careful || !aReady;
       var busy = [], act = { left: one ? 1 : BATCH }, qtyLeft = 1;
       rows.forEach(function(r){
-        var pk = states[r.key] || (states[r.key] = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0, off: 0 });
+        var pk = states[r.key] || (states[r.key] = { at: 0, unitTries: 0, typeTries: 0, stable: 0, locked: 0, wait: 0, off: 0, def: lastType() });
         // сайт построил список заново — попытки считаем с нуля (выбор человека при этом помнится в hand)
         if (pk.sel !== r.type) { pk.sel = r.type; pk.unitTries = 0; pk.typeTries = 0; pk.stable = 0; pk.locked = 0; pk.wait = 0; pk.off = 0; }
         var qk = r.qty || r.el;                   // счётчики количества — на само поле
@@ -748,10 +767,11 @@
       if (!working && ok < total) why = rows.filter(function(r){ return r.unit && !selectsOk(r); }).slice(0, 3).map(function(r){
         var t = r.type;
         return r.article + ': ' + (!RX_A.test(selText(r.unit)) ? 'не выбрана «A»' : t.disabled ? 'поле Typ заблокировано сайтом' :
-          !pickOption(t, RX_EURO) ? 'в списке Typ нет EURO' : 'сайт не сохранил EURO');
+          !defOption(r) ? 'в списке Typ нет EURO' : 'сайт не сохранил ' + typeName(r));
       }).join('; ');
       scanned = rows.filter(function(r){ var e = r.unit && entryFor(r); return e && e.count > 0; }).length;
-      showProg(total, ok, settled, working, why);
+      var first = rows.filter(function(r){ return r.unit && r.type; })[0];
+      showProg(total, ok, settled, working, why, first ? typeName(first) : 'EURO');
       drawBadges(rows);
       saveSnap(rows);
     } catch (x) {}
