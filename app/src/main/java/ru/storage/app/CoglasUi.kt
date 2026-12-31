@@ -594,12 +594,6 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 MoveAllFab(Modifier.align(Alignment.TopEnd))
             }
 
-            if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.articleOnPage.isNotEmpty() && CoglasWeb.loadError.isEmpty()) {
-                val labelCtx = LocalContext.current
-                Box(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                    ShelfButton("Etikett в Chrome") { ChromeLabel.open(labelCtx, CoglasWeb.articleOnPage) }
-                }
-            }
 
             // плавающие стрелки выключены: кнопки перемещения всё равно показывает приложение
             if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.shelfOnPage && CoglasWeb.loadError.isEmpty()) {
@@ -1638,10 +1632,6 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
                 ShelfButton("Переместить отмеченные") { CoglasWeb.shelfStart("sel") }
                 ShelfButton("Переместить всё") { CoglasWeb.shelfStart("total") }
             } else moveAll?.invoke()
-            if (CoglasWeb.articleOnPage.isNotEmpty()) {
-                val labelCtx = LocalContext.current
-                ShelfButton("Etikett в Chrome") { ChromeLabel.open(labelCtx, CoglasWeb.articleOnPage) }
-            }
             HomeArrow()
         }, onLongClick = onBackLong) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
