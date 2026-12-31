@@ -445,6 +445,9 @@ private fun ScannerSettings(prefs: Prefs, onBack: () -> Unit) {
         }
 
         Spacer(Modifier.height(16.dp))
+        PickVoiceSettings()
+
+        Spacer(Modifier.height(16.dp))
         Text("Типы кодов", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
