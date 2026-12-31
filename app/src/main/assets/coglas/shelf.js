@@ -158,24 +158,14 @@
     note('Перемещаю на полку…', true);
     tick();
   }
-  function make(id, text, color, rx){
-    var b = document.createElement('button'); b.type = 'button'; b.id = id; b.textContent = text;
-    b.style.cssText = 'flex:1;padding:14px 8px;border:0;border-radius:8px;color:#fff;font-size:17px;font-weight:bold;background:' + color;
-    b.addEventListener('click', function(ev){ ev.preventDefault(); ev.stopPropagation(); begin(rx); });
-    return b;
+  // Кнопки рисует приложение (над «домиком»), на сайте ничего не добавляется: сообщаем, есть ли окно LE-Details
+  var told = null;
+  function report(){
+    var on = !!button(RX_TOTAL);
+    if (on === told) return;
+    window.WmsBridge.shelf(on);
+    told = on;
   }
-  // две кнопки — там, где есть «Gesamten Bestand umlagern» (окно LE-Details)
-  function place(){
-    var mine = document.getElementById('__cgShelfBtns');
-    var total = button(RX_TOTAL);
-    if (!total) { if (mine) mine.remove(); return; }
-    if (mine) return;
-    mine = document.createElement('div'); mine.id = '__cgShelfBtns';
-    mine.style.cssText = 'display:flex;gap:8px;width:100%;margin:8px 0;clear:both';
-    mine.appendChild(make('__cgShelfBtn', '📥 Всё на полку', '#f0920f', RX_TOTAL));
-    mine.appendChild(make('__cgShelfSel', '☑ Отмеченное на полку', '#2e8b57', RX_SEL));
-    var row = total.parentElement;
-    row.parentElement.insertBefore(mine, row);
-  }
-  setInterval(function(){ try { if (document.body) place(); } catch (x) {} }, 500);
+  window.__cgShelfStart = function(which){ begin(which === 'sel' ? RX_SEL : RX_TOTAL); };
+  setInterval(function(){ try { if (document.body) report(); } catch (x) {} }, 500);
 })();

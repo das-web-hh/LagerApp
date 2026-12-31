@@ -84,7 +84,9 @@ private const val CONFIRM_WINDOW_MS = 3000L
 private const val REARM_MS = 600L
 
 /** Из результатов кадра берём только код, у которого сходится контрольная цифра (EAN/UPC), — ошибочные чтения отбрасываются. */
-private fun validValue(list: List<Barcode>, any: Boolean = false): String? = if (any) {
+private fun validValue(list: List<Barcode>, any: Boolean = false): String? =
+    // на этикетке возврата несколько штрих-кодов: номер AB берётся раньше остальных
+    list.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf { v -> ReturnRef.find(v) != null } } ?: if (any) {
     list.firstNotNullOfOrNull { it.rawValue?.trim()?.takeIf { v -> v.isNotEmpty() } }
 } else list.firstOrNull { b ->
     val v = b.rawValue?.trim()
@@ -150,9 +152,12 @@ fun ScannerScreen(
     /** false — код не сверяется с «Регистром» (когда сканируют в сам регистр) */
     watchRegister: Boolean = true,
     /** true — без фильтра: все типы кодов, значение отдаётся как есть */
-    anyCode: Boolean = false
+    anyCode: Boolean = false,
+    /** true — открыт список заказов: ищем номер возврата AB, коды маршрута DHL пропускаем, «Снимок» читает номер текстом */
+    returnRef: Boolean = false
 ) {
     val context = LocalContext.current
+    val wantRef by rememberUpdatedState(returnRef)
     // каждый код с камеры сверяется с «Регистром», потом уходит в окно, открывшее сканер
     val deliver: (String) -> Unit = { c ->
         if (watchRegister && !onlyQr) Register.check(context, c)
@@ -270,7 +275,10 @@ fun ScannerScreen(
                                 val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
                                 scanner.process(image)
                                     .addOnSuccessListener { result ->
-                                        val value = validValue(result, anyCode)
+                                        // на списке заказов длинные цифровые коды DHL (12, 14, 20 знаков) не нужны
+                                        val value = validValue(result, anyCode)?.takeUnless { v ->
+                                            wantRef && v.length >= 12 && v.length != 13 && v.all { it.isDigit() }
+                                        }
                                         if (alive.get() && !done.get()) {
                                             val now = SystemClock.elapsedRealtime()
                                             if (value == null) {
@@ -386,25 +394,39 @@ fun ScannerScreen(
             Button(
                 enabled = !aiBusy,
                 onClick = {
-                    if (!AiCfg.ready(context)) { hint = "Ключ ИИ не настроен (Ещё → Настройки)"; return@Button }
+                    if (!wantRef && !AiCfg.ready(context)) { hint = "Ключ ИИ не настроен (Ещё → Настройки)"; return@Button }
                     val cap = captureRef[0]
                     if (cap == null) { hint = "Снимок на этом телефоне недоступен"; return@Button }
                     aiBusy = true
                     hint = "Снимаю…"
                     cap.takePicture(ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageCapturedCallback() {
                         override fun onCaptureSuccess(image: ImageProxy) {
-                            hint = "ИИ распознаёт код…"
+                            hint = if (wantRef) "Читаю номер AB…" else "ИИ распознаёт код…"
+                            val textRef = wantRef
                             Thread {
                                 var msg = ""
                                 var found: String? = null
                                 try {
                                     val jpg = try { jpegFromProxy(image) } finally { image.close() }
+                                    if (textRef) {
+                                        // номер читает сам телефон с напечатанного текста, без ИИ
+                                        val bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size)
+                                        val ocr = com.google.mlkit.vision.text.TextRecognition.getClient(
+                                            com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+                                        )
+                                        val text = try {
+                                            com.google.android.gms.tasks.Tasks.await(ocr.process(InputImage.fromBitmap(bmp, 0))).text
+                                        } finally { ocr.close() }
+                                        found = ReturnRef.find(text)
+                                        if (found == null) msg = "Номер AB не виден — снимите ближе"
+                                    } else {
                                     val ans = Ai.task(context, "barcode", org.json.JSONObject(), jpg, json = false) { AI_BARCODE_PROMPT }
                                     val digits = Regex("\\d[\\d\\s-]{6,20}\\d").find(ans)?.value?.filter { it.isDigit() }.orEmpty()
                                     msg = when {
                                         digits.isEmpty() -> "ИИ не смог разобрать код — снимите ближе и без бликов"
                                         !gs1Valid(digits) -> "ИИ прочитал $digits, но контрольная цифра не сходится — снимите ещё раз"
                                         else -> { found = digits; "" }
+                                    }
                                     }
                                 } catch (e: Exception) {
                                     msg = "Ошибка ИИ: " + (e.message ?: e.javaClass.simpleName)

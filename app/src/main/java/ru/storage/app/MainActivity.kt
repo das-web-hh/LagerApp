@@ -142,6 +142,8 @@ class MainActivity : FragmentActivity() {
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
         // касание экрана убирает большое число после скана; само нажатие работает как обычно
         if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) OrderScan.hideBig()
+        // мини-окно после «Buchen» закрывается от касания в любом другом месте
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) BuchenScan.onTouchDown(event.x, event.y)
         return super.dispatchTouchEvent(event)
     }
 

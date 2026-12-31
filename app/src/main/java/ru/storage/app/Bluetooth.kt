@@ -108,7 +108,9 @@ object BtScan {
         // номер палеты: 4–7 цифр (например 02389) — принимается всегда, кроме окна проверки Bluetooth
         val palletLike = c.length in 4..7 && c.all { it in '0'..'9' }
         val forPanel = palletPanel && handler != null && !testing && c.length in 4..30 && c.all { it in '0'..'9' }
-        if (!any && !forPanel && !ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing)) {
+        if (!any && !forPanel && !ScanKinds.accepts(c) && !(lenient && handler != null && !testing && digitsOnly) && !(palletLike && !testing) &&
+            // номер возврата AB для поиска заказа проходит на сайт при любом фильтре
+            !(!testing && handler != null && handler === siteHandler && ReturnRef.find(c) != null)) {
             log.add(0, fmt.format(Date()) + "  ✗ пропущен: " + c.take(40))
             while (log.size > 30) log.removeAt(log.size - 1)
             version++

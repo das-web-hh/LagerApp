@@ -572,6 +572,28 @@ fun SetupLockScreen(user: AppUser, cancelable: Boolean, onDone: () -> Unit) {
 
 // ============================================================ разблокировка
 
+/**
+ * Пока на экране свои кнопки цифр, клавиатура телефона не нужна: снимаем курсор с поля под этим экраном
+ * (в том числе на странице сайта) и прячем клавиатуру, если что-то открыло её снова.
+ */
+@Composable
+internal fun NoKeyboard() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    LaunchedEffect(Unit) {
+        val imm = view.context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+        focus.clearFocus(true)
+        while (true) {
+            view.context.findFragmentActivity()?.currentFocus?.let {
+                imm.hideSoftInputFromWindow(it.windowToken, 0)
+                if (it.onCheckIsTextEditor() || it is android.webkit.WebView) it.clearFocus()
+            }
+            imm.hideSoftInputFromWindow(view.windowToken, 0)
+            delay(250)
+        }
+    }
+}
+
 /*
  * Вход: сначала заставка (логотип и название), поверх неё — системный запрос отпечатка / лица.
  * «Войти с паролем» в системном окне открывает свою цифровую клавиатуру.
@@ -625,6 +647,7 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
     }
 
     BackHandler { if (keypad && bio) { keypad = false; pin = ""; msg = "" } }
+    NoKeyboard()
 
     if (!keypad) {
         // заставка: сплошной фон, значок и название приложения
@@ -731,7 +754,7 @@ fun UnlockScreen(user: AppUser, onUnlocked: () -> Unit, onForced: () -> Unit) {
 }
 
 @Composable
-private fun RowScope.PinKey(height: Dp, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun RowScope.PinKey(height: Dp, onClick: () -> Unit, content: @Composable () -> Unit) {
     Box(
         Modifier.weight(1f).height(height).clip(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center

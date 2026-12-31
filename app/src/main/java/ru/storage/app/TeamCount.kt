@@ -101,15 +101,14 @@ object TeamCount {
 
     fun units(list: List<Receipt>): Double = list.sumOf { r -> r.items.sumOf { num(it.qty) } }
 
-    /** Проведён: не идущий сеанс и не его автосохранение. */
-    fun isDone(r: Receipt) = !ManualLive.isLive(r.id) && r.docHash != DRAFT_MARK
-
     /**
      * Проведённое на сайте (Buchen) записывается приёмкой «site-…» и ещё раз попадает в сеанс «Приём товаров» того же человека.
      * Чтобы не считать дважды, из «site-…» вычитается то, что уже есть у него в остальных приёмках этого дня.
      */
     fun countable(input: List<Receipt>): List<Receipt> {
-        val all = input.filter { isDone(it) }
+        // идущий и автосохранённый «Приём товаров» тоже считаются: кнопки «Сохранить приём» для этого не нужно
+        // (двойного счёта нет: ManualLive.merge оставляет одну запись на сеанс)
+        val all = input
         fun slot(r: Receipt, i: ReceiptItem) = ScanLog.dayKey(r.receivedAt) + "|" + who(r).lowercase() + "|" + key(i)
         val (site, rest) = all.partition { it.id.startsWith("site-") }
         if (site.isEmpty()) return all

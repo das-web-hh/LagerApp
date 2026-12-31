@@ -1126,7 +1126,35 @@
     } catch (e) { return 'err:' + e; }
   };
 
+  // Строка поиска на странице списка заказов (Bestellungen); на открытом заказе и других страницах — null
+  function orderSearch(){
+    try {
+      if (window.__cgScanCtx && window.__cgScanCtx()) return null;
+      var vis = function(e){ return e.getClientRects().length > 0; };
+      var h = [].slice.call(document.querySelectorAll('.page-heading-title,.navbar-mobile-title,h1,h2,[role=heading]')).filter(vis)[0];
+      if (!h || !/^(bestellungen|заказы)$/i.test((h.innerText || '').replace(/\s+/g, ' ').trim())) return null;
+      return [].slice.call(document.querySelectorAll('input')).filter(function(e){
+        return vis(e) && !e.disabled && !e.readOnly && /suche|поиск/i.test(e.getAttribute('placeholder') || '');
+      })[0] || null;
+    } catch (x) { return null; }
+  }
+  window.__cgOrderList = function(){ return !!orderSearch(); };
+
   window.__cgScanResult = function(code){
+    // номер возврата с этикетки «(Y)AB26145184-PZ…»: на списке заказов в поиск идёт только AB + 8 цифр
+    try {
+      var ab = /AB\s?(\d{8})(?!\d)/i.exec(String(code));
+      var box = ab && orderSearch();
+      if (box) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, 'AB' + ab[1]);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        ['keydown', 'keypress', 'keyup'].forEach(function(t){
+          box.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+        });
+        return 'ok';
+      }
+    } catch (e) {}
     try { if (window.__cgListScan) window.__cgListScan(code); } catch (e) {}
     // форма перемещения: код вводится через значок клавиатуры и галочку (scanctx.js)
     try { if (window.__cgTransferScan && window.__cgTransferScan(code)) return 'ok'; } catch (e) {}
@@ -3063,4 +3091,16 @@
       if (window.WmsBridge && window.WmsBridge.buchenPresent && now !== last) { last = now; window.WmsBridge.buchenPresent(now); }
     } catch (x) {}
   }, 600);
+
+  // Открыта карточка артикула (есть «Artikeletikett drucken»): сообщаем приложению номер для «Etikett в Chrome»
+  var toldArticle = '';
+  setInterval(function(){
+    try {
+      if (!window.WmsBridge || !window.WmsBridge.article || !document.body) return;
+      var text = document.body.innerText || '';
+      var m = /Artikel[- ]?etikett drucken/i.test(text) && /Nummer\s+(\S+)\s+Bezeichnung/.exec(text);
+      var nr = m ? m[1] : '';
+      if (nr !== toldArticle) { window.WmsBridge.article(nr); toldArticle = nr; }
+    } catch (x) {}
+  }, 700);
 })();

@@ -313,9 +313,16 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
     if (scanFor.isNotEmpty()) {
         val target = scanFor
         ScanKinds.load(ctx)
+        // список заказов (сайт или окно «Заказы»): сканируем номер возврата AB
+        var siteList by remember(target) { mutableStateOf(false) }
+        LaunchedEffect(target) {
+            if (target == "site") CoglasWeb.runJs("window.__cgOrderList && window.__cgOrderList() ? 'yes' : 'no'") { siteList = it == "yes" }
+        }
+        val returnRef = siteList || (target == "wl" && mode == "orders" && WorkLists.st(mode).detail == null)
         ScannerScreen(
             prefs = prefs,
-            anyCode = (target == "site" || target == "wl") && !ScanKinds.siteFilter,
+            returnRef = returnRef,
+            anyCode = returnRef || ((target == "site" || target == "wl") && !ScanKinds.siteFilter),
             onResult = { code ->
                 scanFor = ""
                 CoglasWeb.scanClosed()
@@ -331,7 +338,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                     // окна «Заказы» / «Накладные»: с включённой автоматикой код идёт на сайт, иначе вставляется в строку поиска
                     val wd = WorkLists.st(mode).detail
                     if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
-                    else WorkLists.setQuery(mode, code)
+                    else WorkLists.setQuery(mode, (if (mode == "orders") ReturnRef.find(code) else null) ?: code)
                 } else if (target == "app") {
                     // код попадает в строку поиска того окна App, где нажали значок сканера
                     val lr = st.listRec
@@ -361,7 +368,7 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
                 if (isList) {
                     val wd = WorkLists.st(mode).detail
                     if (wd != null && OrderScan.isOn(ctx)) OrderScan.scan(ctx, OrderScan.sess(mode, wd.id, wd.title), code)
-                    else WorkLists.setQuery(mode, code)
+                    else WorkLists.setQuery(mode, (if (mode == "orders") ReturnRef.find(code) else null) ?: code)
                 } else {
                     CoglasWeb.deliverExternal(code)
                     try { OrderRecv.afterSiteScan(ctx, code) } catch (e: Exception) { }
@@ -585,6 +592,24 @@ fun CoglasScreen(prefs: Prefs, mode: String = "site", onBack: () -> Unit) {
 
             if (tab == 1 && !CoglasWeb.fabs && MoveAll.visible && (CoglasWeb.buchenOnPage || CoglasWeb.homeMode) && CoglasWeb.loadError.isEmpty()) {
                 MoveAllFab(Modifier.align(Alignment.TopEnd))
+            }
+
+            if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.articleOnPage.isNotEmpty() && CoglasWeb.loadError.isEmpty()) {
+                val labelCtx = LocalContext.current
+                Box(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                    ShelfButton("Etikett в Chrome") { ChromeLabel.open(labelCtx, CoglasWeb.articleOnPage) }
+                }
+            }
+
+            // плавающие стрелки выключены: кнопки перемещения всё равно показывает приложение
+            if (tab == 1 && !CoglasWeb.fabs && CoglasWeb.shelfOnPage && CoglasWeb.loadError.isEmpty()) {
+                androidx.compose.foundation.layout.Column(
+                    Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ShelfButton("Переместить отмеченные") { CoglasWeb.shelfStart("sel") }
+                    ShelfButton("Переместить всё") { CoglasWeb.shelfStart("total") }
+                }
             }
 
             if (tab == 1 && !landscape && !CoglasWeb.fabs && CoglasWeb.loadError.isEmpty() && !CoglasWeb.siteBar) {
@@ -1583,17 +1608,14 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
                     shadowElevation = 6.dp
                 ) { Box(contentAlignment = Alignment.Center) { Text("Скан", fontSize = 13.sp) } }
             }
-            // вторая «→» (когда нужны обе) встаёт над первой
             Box(Modifier.size(48.dp)) {
-                // после «Buchen» на этом месте «домик»
-                if (homeMode) HomeArrow() else if (buchen) BuchenArrow()
-                if (dn) SiteArrow(if (buchen || homeMode) Modifier.offset(y = (-56).dp) else Modifier)
+                if (buchen) BuchenArrow() else if (dn) SiteArrow()
                 // действия на странице нет: «→» возвращает в окно, закрытое «←»; некуда — серая
-                if (!dn && !buchen && !homeMode) ForwardArrow()
+                else ForwardArrow()
             }
         }
-        // «Переместить всё»: постоянное место над «←» и «Скан», правая колонка остаётся для стрелок
-        val above: (@Composable () -> Unit)? = if (MoveAll.visible && (buchen || homeMode)) ({
+        // крест: «домик» всегда над «Скан», «Переместить всё» над «домиком», по бокам стрелки, остальное — под «Скан»
+        val moveAll: (@Composable () -> Unit)? = if (MoveAll.visible && (buchen || homeMode)) ({
             Surface(
                 onClick = { MoveAll.start(ctx) },
                 modifier = Modifier.size(width = 104.dp, height = 48.dp),
@@ -1606,9 +1628,22 @@ private fun FloatingButtons(onBack: () -> Unit, onBackLong: () -> Unit, onScan: 
                 }
             }
         }) else null
-        // под стрелками «← →»
-        val skipped: (@Composable () -> Unit)? = if (Skipped.visible) ({ SkippedButton() }) else null
-        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, skipped, above = above, onLongClick = onBackLong) {
+        val below: @Composable () -> Unit = {
+            // вторая «→», когда нужны обе
+            if (buchen && dn) SiteArrow()
+            if (Skipped.visible) SkippedButton()
+        }
+        DragFab(sp, "fab_back", 0.78f, 0.90f, w, h, onBack, next, below, above = {
+            if (CoglasWeb.shelfOnPage) {
+                ShelfButton("Переместить отмеченные") { CoglasWeb.shelfStart("sel") }
+                ShelfButton("Переместить всё") { CoglasWeb.shelfStart("total") }
+            } else moveAll?.invoke()
+            if (CoglasWeb.articleOnPage.isNotEmpty()) {
+                val labelCtx = LocalContext.current
+                ShelfButton("Etikett в Chrome") { ChromeLabel.open(labelCtx, CoglasWeb.articleOnPage) }
+            }
+            HomeArrow()
+        }, onLongClick = onBackLong) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
         }
     }
@@ -1718,6 +1753,19 @@ private fun MoveAllFab(modifier: Modifier) {
 }
 
 @Composable
+private fun ShelfButton(text: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.size(width = 104.dp, height = 48.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shadowElevation = 6.dp
+    ) {
+        Box(contentAlignment = Alignment.Center) { Text(text, fontSize = 12.sp, lineHeight = 14.sp, textAlign = TextAlign.Center) }
+    }
+}
+
+@Composable
 private fun DragFab(
     sp: android.content.SharedPreferences, key: String, defX: Float, defY: Float,
     w: Float, h: Float, onClick: () -> Unit, next: (@Composable (Modifier) -> Unit)? = null, below: (@Composable () -> Unit)? = null,
@@ -1734,30 +1782,46 @@ private fun DragFab(
     // ширина всегда на три кнопки, чтобы у края экрана ничего не прыгало
     val rowPx = if (next != null) with(androidx.compose.ui.platform.LocalDensity.current) { 160.dp.toPx() } else sizePx
     // место под кнопкой, что висит ниже: у нижнего края стрелки чуть приподнимаются, чтобы она поместилась
-    val belowPx = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.toPx() }
+    val belowPx = with(androidx.compose.ui.platform.LocalDensity.current) { 112.dp.toPx() }
     val belowWidth = with(androidx.compose.ui.platform.LocalDensity.current) { 220.dp.toPx() }
-    // сверху всегда оставлено место под «Переместить всё», чтобы группа не сдвигалась при её появлении
-    val abovePx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+    // сверху всегда место под «Переместить всё» и «домик», снизу постоянно оставлено место, чтобы группа не сдвигалась
+    val abovePx = with(androidx.compose.ui.platform.LocalDensity.current) { 168.dp.toPx() }
     fun top() = (fy.coerceIn(0f, 1f) * maxY).coerceAtLeast(abovePx).coerceAtMost((maxY - belowPx).coerceAtLeast(0f))
     if (above != null) {
         Box(
             Modifier.offset {
                 androidx.compose.ui.unit.IntOffset(
-                    (fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - rowPx).coerceAtLeast(0f)).toInt(),
+                    // колонка шириной 104 по середине над «Скан» (середина ряда — 80)
+                    ((fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - rowPx).coerceAtLeast(0f)) + 28.dp.toPx()).toInt(),
                     (top() - abovePx).toInt()
                 )
             }
-        ) { above() }
+        ) {
+            // прижата к низу: «домик» стоит на одном месте, есть «Переместить всё» или нет
+            androidx.compose.foundation.layout.Column(
+                Modifier.width(104.dp).height(160.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) { above() }
+        }
     }
     if (below != null) {
         Box(
             Modifier.offset {
                 androidx.compose.ui.unit.IntOffset(
-                    (fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - belowWidth).coerceAtLeast(0f)).toInt(),
+                    // по середине под «Скан»
+                    ((fx.coerceIn(0f, 1f) * maxX).coerceAtMost((w - rowPx).coerceAtLeast(0f)) + (rowPx - belowWidth) / 2)
+                        .coerceIn(0f, (w - belowWidth).coerceAtLeast(0f)).toInt(),
                     (top() + sizePx + 8.dp.toPx()).toInt()
                 )
             }
-        ) { below() }
+        ) {
+            androidx.compose.foundation.layout.Column(
+                Modifier.width(220.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) { below() }
+        }
     }
     val dragMod = Modifier.pointerInput(key, tick, maxX, maxY) {
                 detectDragGestures(

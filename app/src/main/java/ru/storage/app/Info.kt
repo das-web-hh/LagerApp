@@ -202,6 +202,7 @@ fun InfoScreen(onBack: () -> Unit) {
     // при открытии подтягиваем новые приёмки из Firebase, а пока окно открыто — перечитываем данные
     LaunchedEffect(Unit) {
         try { SendCloud.pull(sdb) } catch (e: Exception) { }
+        ManualHolder.autoSave() // свои свежие сканы сразу входят в цифры
         try { Cloud.runReceipts(db, sync, true) } catch (e: Exception) { }
     }
     LaunchedEffect(Unit) {
@@ -215,7 +216,7 @@ fun InfoScreen(onBack: () -> Unit) {
             val from = iAddDays(anchor, -(periodDays[period] - 1))
             val to = iAddDays(anchor, 1)
             val prevFrom = iAddDays(from, -periodDays[period])
-                        // только проведённое («Buchen» или «Сохранить приём»), без двойного счёта
+                        // всё принятое, включая идущий «Приём товаров», без двойного счёта
             val prev = TeamCount.countable(db.receiptsBetween(prevFrom, from))
             // новые товары: название, которое за этот период встретилось в истории впервые (по всем приёмкам из базы)
             val firstSeen = HashMap<String, Long>()

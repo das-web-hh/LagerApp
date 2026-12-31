@@ -360,6 +360,18 @@ class CgBridge {
 
     /** На окне подсчёта открыта панель «Bereit zum scannen»: внешний сканер принимает любой цифровой код (и длинный номер палеты). */
     @JavascriptInterface
+    fun article(nr: String) {
+        if (quiet) return
+        CoglasWeb.articleOnPage = nr.take(40)
+    }
+
+    @JavascriptInterface
+    fun shelf(on: Boolean) {
+        if (quiet) return
+        CoglasWeb.shelfOnPage = on
+    }
+
+    @JavascriptInterface
     fun codePanel(open: Boolean) {
         if (quiet) return
         BtScan.palletPanel = open
@@ -452,6 +464,13 @@ object CoglasWeb {
 
     /** Кнопка «Buchen» видна на текущей странице сайта: только тогда показывается «Переместить всё». */
     var buchenOnPage by mutableStateOf(false)
+
+    /** Номер артикула открытой карточки товара; пусто — открыта другая страница. */
+    var articleOnPage by mutableStateOf("")
+
+    /** Открыто окно палеты / коробки (после Infoscan): показываются кнопки «Переместить отмеченные» и «Переместить всё». */
+    var shelfOnPage by mutableStateOf(false)
+    fun shelfStart(which: String) { runJs("window.__cgShelfStart && window.__cgShelfStart('$which')") { } }
 
     /** Кнопка «→» для «Buchen»: 0 — обычная, 1 — жёлто-оранжевая (готова), 2 — зелёная (нажимает сайт). */
     var buchenStep by mutableIntStateOf(0)

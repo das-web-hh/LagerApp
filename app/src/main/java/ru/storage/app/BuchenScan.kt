@@ -3,9 +3,7 @@ package ru.storage.app
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -14,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +27,17 @@ object BuchenScan {
     var open by mutableStateOf(false)
     var lastCode by mutableStateOf("")
     var scans by mutableStateOf(0)
+
+    /** Где на экране стоит мини-окно (координаты окна приложения); null — окна на экране нет. */
+    var bounds: androidx.compose.ui.geometry.Rect? = null
+    /** Пока палета ждёт или нужен ответ о повторной палете, касание мимо окно не закрывает. */
+    var busy = false
+
+    /** Любое касание мимо мини-окна закрывает его; само нажатие проходит дальше (кнопка или сайт срабатывают). */
+    fun onTouchDown(x: Float, y: Float) {
+        val r = bounds ?: return
+        if (open && !busy && !r.contains(androidx.compose.ui.geometry.Offset(x, y))) close()
+    }
 
     fun scan(ctx: Context, code: String, external: Boolean) {
         lastCode = code.trim()
@@ -54,19 +65,19 @@ fun BuchenScanOverlay(onCamera: () -> Unit) {
     // после скана окно закрывается само через 2 секунды, без скана (и пока человек печатает) — через 20 секунд;
     // новый скан или ввод начинает отсчёт заново. Пока палета ждёт или нужен ответ о повторной палете — не закрываем.
     val waiting = counter.pallets.size + counter.repeatPallets.size
+    SideEffect { BuchenScan.busy = waiting > 0 }
+    DisposableEffect(Unit) { onDispose { BuchenScan.bounds = null } }
     LaunchedEffect(BuchenScan.scans, waiting, query) {
         if (waiting == 0) { delay(if (BuchenScan.scans > 0 && query.isEmpty()) 2000L else 20_000L); BuchenScan.close() }
     }
     LaunchedEffect(session.rows.size, counter.searching.size) { session.refreshPlans() }
     LaunchedEffect(counter.banner) { if (counter.banner != null) { delay(2500); counter.banner = null } }
-    // затемнение забирает касания: нажатие мимо окна только закрывает его, сайт при этом не нажимается
-    Box(
-        Modifier.fillMaxSize().background(Color(0x66000000))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (waiting == 0) BuchenScan.close() }
-    ) {
+    // затемнение касания не забирает: нажатие мимо окна закрывает его (см. onTouchDown) и сразу срабатывает
+    Box(Modifier.fillMaxSize().background(Color(0x33000000))) {
         Column(
             Modifier.align(Alignment.TopCenter).padding(10.dp).widthIn(max = 420.dp).fillMaxWidth(0.85f)
-                // нажатия по самому окну не должны его закрывать
+                .onGloballyPositioned { BuchenScan.bounds = it.boundsInWindow() }
+                // нажатия по самому окну не проходят на сайт под ним
                 .pointerInput(Unit) { detectTapGestures { } }
         ) {
             Surface(shape = RoundedCornerShape(18.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth()) {

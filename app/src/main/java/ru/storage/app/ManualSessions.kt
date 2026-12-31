@@ -174,6 +174,7 @@ object ManualHolder {
         soon = scope.launch {
             delay(60_000L)
             syncScans()
+            autoSave() // через минуту после скана приём виден и на других телефонах
         }
     }
 

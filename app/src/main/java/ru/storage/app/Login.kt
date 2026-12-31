@@ -1,5 +1,6 @@
 package ru.storage.app
 
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -365,11 +366,36 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(8.dp))
-                        Field(
-                            pin, { pin = it.filter(Char::isDigit).take(4); error = null; if (pin.length == 4) submit() },
-                            "PIN-код (4 цифры)", password = true, keyboard = KeyboardType.NumberPassword,
-                            ime = ImeAction.Done, focus = focus, onDone = { submit() }
-                        )
+                        // свои кнопки цифр: клавиатура телефона здесь не открывается
+                        NoKeyboard()
+                        fun press(d: String) {
+                            if (busy || pin.length >= 4) return
+                            pin += d
+                            error = null
+                            if (pin.length == 4) submit()
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally)
+                        ) {
+                            repeat(4) { i ->
+                                Box(
+                                    Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape).background(
+                                        if (i < pin.length) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                                    )
+                                )
+                            }
+                        }
+                        listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9")).forEach { row ->
+                            Row(Modifier.fillMaxWidth()) {
+                                row.forEach { d -> PinKey(60.dp, { press(d) }) { Text(d, fontSize = 28.sp) } }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth()) {
+                            Spacer(Modifier.weight(1f))
+                            PinKey(60.dp, { press("0") }) { Text("0", fontSize = 28.sp) }
+                            PinKey(60.dp, { pin = pin.dropLast(1) }) { Text("⌫", fontSize = 26.sp) }
+                        }
                     }
                     Mode.REG_EMAIL -> {
                         Field(email, { email = it; error = null }, "Email", keyboard = KeyboardType.Email, ime = ImeAction.Done, focus = focus, onDone = { if (emailOk(email)) submit() })
@@ -410,7 +436,7 @@ fun LoginScreen(onSuccess: (AppUser) -> Unit) {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             Spacer(Modifier.height(18.dp))
-            Appear(1000, Modifier.fillMaxWidth()) {
+            if (mode != Mode.PIN || busy) Appear(1000, Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { submit() },
                     // «Получить код» загорается только при правильном адресе
