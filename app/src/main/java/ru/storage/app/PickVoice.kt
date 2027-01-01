@@ -19,6 +19,7 @@ object PickVoice {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var queued: List<Pair<String, String>>? = null
+    private var lead = 0L      // тишина перед фразой: ждём гудок сайта
     private var prev = ""      // order|pos|step последнего озвученного экрана
 
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("pick_voice", Context.MODE_PRIVATE)
@@ -26,6 +27,9 @@ object PickVoice {
     fun lang(c: Context) = sp(c).getString("lang", "de") ?: "de"
     fun rate(c: Context) = sp(c).getFloat("rate", 1f)
     fun pause(c: Context) = sp(c).getInt("pause", 0)
+    fun muteSite(c: Context) = sp(c).getBoolean("mute", false)
+    fun muted(): Boolean = app?.let { muteSite(it) } ?: false
+    fun errorDelay(c: Context) = sp(c).getInt("errDelay", 1500)
     fun put(c: Context, block: android.content.SharedPreferences.Editor.() -> Unit) = sp(c).edit().apply(block).apply()
 
     fun init(c: Context) {
@@ -47,10 +51,6 @@ object PickVoice {
         val o = try { JSONObject(json) } catch (e: Exception) { return }
         val step = o.optString("step")
         val error = o.optString("ev") == "error"
-        if (error) {
-            val s = ScanSounds.cfg()
-            if (!ScanSounds.playFor(s, false)) ScanFeedback.systemBeep(false)
-        }
         if (!enabled(c)) return
         init(c)
         val l = lang(c)
@@ -88,6 +88,7 @@ object PickVoice {
             }
             "done" -> out.add(t("Auftrag abgeschlossen.", "Заказ закончен.", "Order completed."))
         }
+        lead = if (error && !muteSite(c)) errorDelay(c).toLong() else 0L
         if (ready) speak(out) else queued = out
     }
 
@@ -99,6 +100,7 @@ object PickVoice {
             t.setSpeechRate(rate(c))
             val gap = pause(c).toLong()
             var id = 0
+            if (lead > 0) t.playSilentUtterance(lead, TextToSpeech.QUEUE_ADD, "lead")
             for ((l, text) in parts) {
                 if (text.isBlank()) continue
                 t.language = when (l) { "ru" -> Locale("ru", "RU"); "en" -> Locale.US; else -> Locale.GERMANY }
@@ -120,6 +122,8 @@ fun PickVoiceSettings() {
     var lang by remember { mutableStateOf(PickVoice.lang(ctx)) }
     var rate by remember { mutableStateOf(PickVoice.rate(ctx)) }
     var pause by remember { mutableStateOf(PickVoice.pause(ctx).toFloat()) }
+    var mute by remember { mutableStateOf(PickVoice.muteSite(ctx)) }
+    var errDelay by remember { mutableStateOf(PickVoice.errorDelay(ctx).toFloat()) }
     Text("Голос при сборке", style = MaterialTheme.typography.titleMedium)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Называть адрес, товар и количество", Modifier.weight(1f))
@@ -128,6 +132,10 @@ fun PickVoiceSettings() {
             PickVoice.put(ctx) { putBoolean("on", it) }
             if (it) PickVoice.init(ctx) else PickVoice.stop()
         })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Глушить гудок сайта", Modifier.weight(1f))
+        Switch(checked = mute, onCheckedChange = { mute = it; PickVoice.put(ctx) { putBoolean("mute", it) } })
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         for ((code, title) in listOf("de" to "Deutsch", "ru" to "Русский", "en" to "English")) {
@@ -139,4 +147,6 @@ fun PickVoiceSettings() {
     Slider(value = rate, valueRange = 0.5f..2f, onValueChange = { rate = it; PickVoice.put(ctx) { putFloat("rate", it) } })
     Text("Пауза между словами: ${pause.toInt()} мс")
     Slider(value = pause, valueRange = 0f..600f, onValueChange = { pause = it; PickVoice.put(ctx) { putInt("pause", it.toInt()) } })
+    Text("Ждать после гудка ошибки: ${"%.1f".format(errDelay / 1000)} с")
+    Slider(value = errDelay, valueRange = 0f..4000f, onValueChange = { errDelay = it; PickVoice.put(ctx) { putInt("errDelay", it.toInt()) } })
 }

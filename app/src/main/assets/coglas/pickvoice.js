@@ -8,7 +8,7 @@
     m = /Nr\.\s*([A-Z]{2}\d+-[A-Z]{2}\d+)/.exec(t);
     if (!m || !/Quelllagerplatz|Lagereinheit|Ziellagereinheit/.test(t)) return r;
     r.order = m[1];
-    m = /Pos\.\s*(\d+)\s*von\s*(\d+)/.exec(t);
+    m = /Pos\.\s*(\d+)\s*(?:von|\/)\s*(\d+)/.exec(t);
     r.pos = m ? +m[1] : 0; r.total = m ? +m[2] : 0;
     if (/Falscher\s+Scan/i.test(t)) r.fail = true;
     r.ruesten = /Lagereinheit rüsten/.test(t) && !/Quelllagerplatz/.test(t);
@@ -24,6 +24,26 @@
   }
   window.__cgPick = { parse: parse };
   if (typeof document === 'undefined') return;
+
+  // «Глушить гудок сайта»: на экране сборки не даём странице играть звук
+  function muted(){
+    try { return !!last && window.WmsBridge.pickMute(); } catch (e) { return false; }
+  }
+  if (window.HTMLMediaElement) {
+    var play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function(){
+      return muted() ? Promise.resolve() : play.apply(this, arguments);
+    };
+  }
+  [window.OscillatorNode, window.AudioBufferSourceNode].forEach(function(N){
+    if (!N) return;
+    var start = N.prototype.start || (window.AudioScheduledSourceNode && AudioScheduledSourceNode.prototype.start);
+    if (start) N.prototype.start = function(){
+      if (!muted()) return start.apply(this, arguments);
+      this.disconnect();
+      return start.apply(this, arguments);
+    };
+  });
 
   function yellow(el){
     for (var i = 0; el && i < 3; i++, el = el.parentElement) {

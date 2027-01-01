@@ -96,6 +96,9 @@ class CgBridge {
         main.post { PickVoice.event(json) }
     }
 
+    @JavascriptInterface
+    fun pickMute(): Boolean = PickVoice.muted()
+
     /** Новый скан прерывает речь. */
     @JavascriptInterface
     fun pickStop() {
