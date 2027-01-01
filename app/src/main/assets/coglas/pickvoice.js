@@ -5,13 +5,16 @@
   function parse(t){
     var r = {}, m;
     if (/Auftrag abgeschlossen/i.test(t)) r.done = true;
-    m = /Nr\.\s*([A-Z]{2}\d+-[A-Z]{2}\d+)\s*,\s*Pos\.\s*(\d+)\s*von\s*(\d+)/.exec(t);
-    if (!m) return r;
-    r.order = m[1]; r.pos = +m[2]; r.total = +m[3];
+    m = /Nr\.\s*([A-Z]{2}\d+-[A-Z]{2}\d+)/.exec(t);
+    if (!m || !/Quelllagerplatz|Lagereinheit|Ziellagereinheit/.test(t)) return r;
+    r.order = m[1];
+    m = /Pos\.\s*(\d+)\s*von\s*(\d+)/.exec(t);
+    r.pos = m ? +m[1] : 0; r.total = m ? +m[2] : 0;
+    if (/Falscher\s+Scan/i.test(t)) r.fail = true;
     r.ruesten = /Lagereinheit rüsten/.test(t) && !/Quelllagerplatz/.test(t);
     m = /\b(FB|R)\s?(\d+)-\s*F(\d+)-\s*E(\d+)-\s*P(\d+)/.exec(t);
     if (m) r.addr = [m[1], +m[2], +m[3], +m[4], +m[5]];
-    m = /Artikel Nr\.?\s*\n\s*(\S+)\s*\n([\s\S]*?)\n\s*(?:\d{2}\.\d{2}\.\d{4}|MHD\b|-\s*(?:\n|$))/.exec(t);
+    m = /Artikel Nr\.?\s*(\S+)\s+([\s\S]*?)\n\s*(?:\d{2}\.\d{2}\.\d{4}|MHD\b|-\s*(?:\n|$))/.exec(t);
     if (m) { r.art = m[1]; r.name = m[2].replace(/\s+/g, ' ').trim(); }
     m = /Entnehmen\s+Sie\s+(\d+)\s*(\S+)/.exec(t);
     if (m) r.qty = +m[1];
@@ -29,19 +32,20 @@
     }
     return false;
   }
-  function highlighted(text){
+  function highlighted(re){
     var all = document.body.getElementsByTagName('*');
     for (var i = 0; i < all.length; i++) {
       var e = all[i];
-      if (e.childElementCount === 0 && e.getClientRects().length && (e.textContent || '').trim().indexOf(text) === 0 && yellow(e)) return true;
+      if (e.childElementCount === 0 && e.getClientRects().length && re.test((e.textContent || '').trim()) && yellow(e)) return true;
     }
     return false;
   }
   function stepOf(r){
     if (r.box) return 'box';
     if (r.qty) return 'qty';
-    if (r.art && highlighted(r.art)) return 'art';
-    if (r.addr && (highlighted(r.addr[0] + ' F') || highlighted('E' + r.addr[3] + ' '))) return 'loc';
+    if (r.art && highlighted(new RegExp('(^|\\s)' + r.art.replace(/[^\w-]/g, '') + '$'))) return 'art';
+    // FB F07 F3, E1 F1 P1, HRL R08 F7 E2 P4
+    if (r.addr && highlighted(/\b[FE]\d+\b/)) return 'loc';
     return '';
   }
   function counters(){
@@ -51,7 +55,7 @@
     });
     return out.join(',');
   }
-  var clicked = '', last = '', pending = '', doneSaid = false, lastScan = 0, timer = 0;
+  var clicked = '', last = '', pending = '', doneSaid = false, lastScan = 0, timer = 0, wasFail = false, failedAt = 0;
   function bridge(){ return window.WmsBridge; }
 
   function autoBox(r){
@@ -77,6 +81,16 @@
     setTimeout(function(){ d.remove(); }, 2000);
   }
 
+  // сайт сам пишет «Falscher Scan» — ошибку берём только оттуда
+  function fail(){
+    if (!last || Date.now() - failedAt < 1500) return;
+    var s = JSON.parse(last);
+    if (s.step !== 'loc' && s.step !== 'art' && s.step !== 'qty') return;
+    failedAt = Date.now();
+    banner();
+    s.ev = 'error';
+    try { bridge().pickEvent(JSON.stringify(s)); } catch (e) {}
+  }
   function onScan(){
     var now = Date.now();
     if (now - lastScan < 400 || !last) return;
@@ -84,14 +98,10 @@
     var before = last + counters();
     try { bridge().pickStop(); } catch (e) {}
     clearTimeout(timer);
+    // прежняя надпись ещё висит, а экран не сменился — снова неверный скан
     timer = setTimeout(function(){
-      if (!last || last + counters() !== before) return;
-      var s = JSON.parse(last);
-      if (s.step !== 'loc' && s.step !== 'art' && s.step !== 'qty') return;
-      banner();
-      s.ev = 'error';
-      try { bridge().pickEvent(JSON.stringify(s)); } catch (e) {}
-    }, 2500);
+      if (wasFail && last + counters() === before) fail();
+    }, 1500);
   }
   window.addEventListener('keydown', function(e){ if (e.key === 'Enter') onScan(); }, true);
   var orig = window.__cgScanResult;
@@ -106,6 +116,10 @@
       return;
     }
     doneSaid = false;
+    var appeared = r.fail && !wasFail;
+    wasFail = !!r.fail;
+    delete r.fail;
+    if (appeared) fail();
     if (!r.order) { last = pending = ''; return; }
     if (r.ruesten) { autoBox(r); return; }
     r.step = stepOf(r);
